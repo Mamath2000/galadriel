@@ -51,7 +51,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.get("/api/photos/{pid}/preview")
     def preview(pid: str):
         _get(pid)
-        return Response(svc.preview(pid), media_type="image/jpeg")
+        try:
+            data, source = svc.preview(pid)
+        except RuntimeError as e:
+            raise HTTPException(422, str(e)) from None
+        return Response(data, media_type="image/jpeg", headers={"X-Galadriel-Source": source})
+
+    @app.get("/api/photos/{pid}/info")
+    def info(pid: str):
+        """Source de l'image affichée : `preview` signale un RAW non développé (aperçu intégré utilisé)."""
+        _get(pid)
+        try:
+            _, source = svc.preview(pid)
+        except RuntimeError as e:
+            raise HTTPException(422, str(e)) from None
+        return {"source": source}
 
     @app.post("/api/photos/{pid}/detect")
     def detect(pid: str):

@@ -15,16 +15,37 @@ def is_supported(path: Path) -> bool:
     return path.suffix.lower() in IMAGE_EXTS
 
 
-def load_image(path: Path) -> Image.Image:
-    """Charge une image en RGB, orientation EXIF appliquée. Les RAW sont développés avec rawpy."""
-    if path.suffix.lower() in RAW_EXTS:
+def load_image_ex(path: Path) -> tuple[Image.Image, str]:
+    """Charge une image en RGB, orientation appliquée, et dit d'où elle vient.
+
+    Source : `image` (JPEG, PNG…), `raw` (LibRaw), `raw-jxl` (DNG linéaire JPEG XL, ex. Galaxy S25)
+    ou `preview` (aperçu JPEG intégré, faute de pouvoir développer le RAW).
+    """
+    if path.suffix.lower() not in RAW_EXTS:
+        with Image.open(path) as img:
+            return ImageOps.exif_transpose(img).convert("RGB"), "image"
+    try:
         import rawpy
 
         with rawpy.imread(str(path)) as raw:
             rgb = raw.postprocess(use_camera_wb=True, no_auto_bright=False, output_bps=8)
-        return Image.fromarray(rgb)
-    with Image.open(path) as img:
-        return ImageOps.exif_transpose(img).convert("RGB")
+        return Image.fromarray(rgb), "raw"
+    except Exception as raw_error:  # noqa: BLE001 - LibRaw refuse certains DNG (JPEG XL)
+        from . import dng
+
+        if dng.is_linear_dng(path):
+            try:
+                return dng.develop_linear_dng(path), "raw-jxl"
+            except dng.DngUnsupported:
+                pass
+        preview = dng.embedded_preview(path)
+        if preview is None:
+            raise RuntimeError(f"RAW illisible : {raw_error}") from raw_error
+        return preview, "preview"
+
+
+def load_image(path: Path) -> Image.Image:
+    return load_image_ex(path)[0]
 
 
 def order_corners(pts: np.ndarray) -> np.ndarray:

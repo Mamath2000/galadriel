@@ -11,7 +11,7 @@ from pathlib import Path
 from PIL import Image
 
 from .config import Settings
-from .images import detect_corners, is_supported, load_image, warp_quad
+from .images import detect_corners, is_supported, load_image, load_image_ex, warp_quad
 from .metadata import Metadata, write_metadata
 
 _BAD_PART = re.compile(r'[\\:*?"<>|\x00-\x1f]')
@@ -80,17 +80,20 @@ class Service:
             raise FileNotFoundError(pid) from None
 
     # --- aperçu ---
-    def preview(self, pid: str, max_side: int = 1800) -> bytes:
+    def preview(self, pid: str, max_side: int = 1800) -> tuple[bytes, str]:
+        """Aperçu JPEG et source de l'image (`image`, `raw`, `raw-jxl`, `preview`), mis en cache."""
         src = self.path_of(pid)
         cache = self.s.data / "previews" / f"{pid}-{int(src.stat().st_mtime)}-{max_side}.jpg"
-        if cache.exists():
-            return cache.read_bytes()
-        img = load_image(src)
+        meta = cache.with_suffix(".src")
+        if cache.exists() and meta.exists():
+            return cache.read_bytes(), meta.read_text()
+        img, source = load_image_ex(src)
         img.thumbnail((max_side, max_side))
         buf = io.BytesIO()
         img.save(buf, "JPEG", quality=88)
         cache.write_bytes(buf.getvalue())
-        return buf.getvalue()
+        meta.write_text(source)
+        return buf.getvalue(), source
 
     # --- export ---
     def export(

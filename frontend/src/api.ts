@@ -35,6 +35,7 @@ export interface BatchResult {
 
 export const api = {
   photos: () => call<Photo[]>("/api/photos"),
+  info: (id: string) => call<{ source: "image" | "raw" | "raw-jxl" | "preview" }>(`/api/photos/${id}/info`),
   previewUrl: (id: string) => `/api/photos/${id}/preview`,
   detect: (id: string) => call<{ corners: Point[] | null }>(`/api/photos/${id}/detect`, { method: "POST" }),
   export: (id: string, corners: Point[] | null, group: string, metadata: Meta) =>

@@ -14,7 +14,8 @@ Téléphone ──Syncthing──► data/inbox ──► Galadriel (détection 
 ```
 
 - **Ingestion** : tout fichier JPG/PNG/TIFF/DNG (et autres RAW) déposé dans `data/inbox` apparaît dans la file.
-  Les RAW sont développés avec LibRaw (`rawpy`).
+  Les RAW sont développés avec LibRaw (`rawpy`) ; les DNG du Galaxy S25 (« Linear Raw » compressé en JPEG XL, que LibRaw ne lit pas)
+  sont décodés par `imagecodecs` puis développés (balance des blancs et matrice du DNG). En dernier recours, l'aperçu JPEG intégré est utilisé et l'interface le signale.
 - **Détection automatique** des bords de la photo (OpenCV), 4 poignées pour corriger, redressement de perspective.
 - **Métadonnées** : date (partielle acceptée : `1985`, `1985-07`, `1985-07-14`), description, mots-clés, GPS.
 - **Export non destructif** : les originaux ne sont jamais touchés.

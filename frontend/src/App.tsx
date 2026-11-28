@@ -27,6 +27,8 @@ export default function App() {
     setCorners(FULL);
     setMsg(null);
     try {
+      const { source } = await api.info(p.id);
+      if (source === "preview") setMsg("RAW non décodé : l'aperçu JPEG intégré du fichier est utilisé (sans développement RAW).");
       const { corners } = await api.detect(p.id);
       if (corners) setCorners(corners);
     } catch (e) {
