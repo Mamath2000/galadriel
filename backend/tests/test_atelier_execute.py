@@ -1,0 +1,221 @@
+import json
+import subprocess
+
+import pytest
+from conftest import make_scan, make_slide
+from fastapi.testclient import TestClient
+from PIL import Image
+from sqlalchemy import select
+
+from app.atelier import execute
+from app.atelier.files import photo_id
+from app.db import Database
+from app.db.models import DatePrecision, Photo
+from app.library import Scanner
+from app.library.writer import WRITE_LOCK
+from app.main import create_app
+from app.metadata import exiftool_available
+
+pytestmark = pytest.mark.skipif(not exiftool_available(), reason="exiftool absent")
+
+LOT = "2026-11-28 14:05"
+CORNERS = [[0.125, 0.122], [0.875, 0.122], [0.875, 0.878], [0.125, 0.878]]  # cadre de make_slide
+
+
+def put(settings, lot, name, maker=make_scan, **data):
+    d = settings.atelier / lot
+    d.mkdir(parents=True, exist_ok=True)
+    maker(d / f"{name}.jpg")
+    if data:
+        (d / f"{name}.json").write_text(json.dumps({"version": 1, **data}))
+    return photo_id(f"{lot}/{name}")
+
+
+def group(client, ids, **kw):
+    g = client.post("/api/atelier/groups", json={"date": "1987-07-xx", "label": "Vacances", **kw}).json()
+    if ids:
+        r = client.post(f"/api/atelier/groups/{g['id']}/photos", json={"ids": ids})
+        assert r.status_code == 200, r.text
+    return g
+
+
+def run(client, groups=None):
+    r = client.post("/api/atelier/execute", json={"groups": groups})
+    assert r.status_code == 202, r.text
+    client.app.state.plan_run.wait(60)
+    st = client.get("/api/atelier/execute").json()
+    assert st["running"] is False and st["status"]["error"] is None, st
+    return st["status"]
+
+
+def meta(path):
+    out = subprocess.run(["exiftool", "-json", "-G", "-a", str(path)], capture_output=True, text=True, check=True)
+    return json.loads(out.stdout)[0]
+
+
+def test_export_group(client, settings):
+    a = put(
+        settings, LOT, "a", make_slide, state="checked", corners=CORNERS, rotate=90, bw=True, description="Sur la jetée"
+    )
+    b = put(
+        settings,
+        LOT,
+        "b",
+        state="checked",
+        date={"year": 1987, "month": 7, "day": 14},
+        place="Quiberon",
+        tags=[{"category": "person", "name": "Paul"}, {"category": "theme", "name": "plage"}],
+    )
+    c = put(settings, LOT, "c")  # à vérifier : reste dans l'atelier et dans le groupe
+    put(settings, LOT, "d")  # hors groupe
+    g = group(client, [b, a], place="Bretagne")
+    plan = json.loads((settings.atelier / "plan.json").read_text())
+    plan["groups"][0]["photos"].append(f"{LOT}/c")  # repassée à vérifier après le regroupement
+    (settings.atelier / "plan.json").write_text(json.dumps(plan))
+
+    pre = client.get("/api/atelier/execute/preview", params={"group": g["id"]}).json()
+    assert pre["ready"] == []  # une photo à vérifier : le groupe n'est pas prêt
+    [pg] = pre["groups"]
+    assert [f["file"] for f in pg["files"]] == ["1987-07-xx - Vacances - 001.jpg", "1987-07-xx - Vacances - 002.jpg"]
+    assert pg["files"][0]["date"] == "1987-07-14" and pg["files"][0]["place"] == "Quiberon"
+    assert pg["files"][1]["date"] == "1987-07-xx" and pg["files"][1]["place"] == "Bretagne"
+    assert pg["skipped"] == [{"id": c, "name": "c", "reason": "à vérifier"}]
+
+    st = run(client, [g["id"]])
+    [res] = st["groups"]
+    assert [x["file"] for x in res["exported"]] == [
+        "1987-07-xx - Vacances - 001.jpg",
+        "1987-07-xx - Vacances - 002.jpg",
+    ]
+    assert res["failed"] == [] and st["warnings"] == []
+
+    folder = settings.library / "1987" / "1987-07-xx - Vacances"
+    first, second = folder / "1987-07-xx - Vacances - 001.jpg", folder / "1987-07-xx - Vacances - 002.jpg"
+    m = meta(first)
+    assert "EXIF:Model" not in m  # EXIF du téléphone effacé
+    assert m["XMP:DateCreated"] in ("1987:07:14", "1987-07-14")
+    assert m["XMP:Location"] == "Quiberon"
+    assert set(m["XMP:Subject"]) == {"Paul", "plage"} and "Personnes|Paul" in m["XMP:HierarchicalSubject"]
+    m = meta(second)
+    assert str(m["XMP:DateCreated"]) in ("1987:07", "1987-07") and m["XMP:Location"] == "Bretagne"
+    assert m["XMP:Description"] == "Sur la jetée"
+    with Image.open(second) as img:  # recadrée, pivotée (portrait), noir et blanc
+        assert img.mode == "L" and img.height > img.width and img.height < 1200
+
+    # Index à jour sans scan.
+    db: Database = client.app.state.db
+    with db.session() as s:
+        rows = list(s.scalars(select(Photo).order_by(Photo.rel_path)))
+        assert [p.rel_path.rsplit("/", 1)[1] for p in rows] == [first.name, second.name]
+        assert rows[1].date_precision == DatePrecision.MONTH and rows[0].place == "Quiberon"
+        assert {t.name for t in rows[0].tags} == {"Paul", "plage"}
+    assert (settings.thumbs / rows[0].uid[:2] / f"{rows[0].uid}-320.webp").is_file()
+
+    # Archive : originaux et JSON ; l'atelier garde la photo à vérifier et celle hors groupe.
+    assert sorted(p.name for p in (settings.archive / LOT).iterdir()) == ["a.jpg", "a.json", "b.jpg", "b.json"]
+    assert sorted(p.name for p in (settings.atelier / LOT).iterdir()) == ["c.jpg", "d.jpg"]
+    plan = client.get("/api/atelier/plan").json()["groups"]
+    assert len(plan) == 1 and plan[0]["photos"] == [c] and plan[0]["first"] == 3
+
+
+def ordered(db):
+    """Noms des fichiers dans l'ordre de la chronologie (date, puis identifiant)."""
+    with db.session() as s:
+        return [p.rel_path.rsplit(" - ", 1)[1] for p in s.scalars(select(Photo).order_by(Photo.taken_at, Photo.id))]
+
+
+def test_same_date_order_follows_file_name(client, settings, tmp_path):
+    ids = [put(settings, LOT, n, state="checked") for n in ("z", "y", "x")]
+    g = group(client, ids)
+    run(client, [g["id"]])
+    assert ordered(client.app.state.db) == ["001.jpg", "002.jpg", "003.jpg"]  # index mis à jour directement
+    db = Database(f"sqlite:///{tmp_path / 'fresh.db'}")
+    db.upgrade()
+    Scanner(db, settings.library, tmp_path / "thumbs", make_thumbs=False).scan()
+    assert ordered(db) == ["001.jpg", "002.jpg", "003.jpg"]  # index reconstruit
+
+
+def test_numbering_continues(client, settings):
+    folder = settings.library / "1987" / "1987-07-xx - Vacances"
+    folder.mkdir(parents=True)
+    make_scan(folder / "1987-07-xx - Vacances - 004.jpg")
+    make_scan(folder / "autre.jpg")
+    g = group(client, [put(settings, LOT, "a", state="checked")])
+    pre = client.get("/api/atelier/execute/preview").json()
+    assert pre["ready"] == [g["id"]] and pre["groups"][0]["exists"] is True and pre["groups"][0]["first"] == 5
+    st = run(client)
+    assert st["groups"][0]["exported"][0]["file"] == "1987-07-xx - Vacances - 005.jpg"
+    assert client.get("/api/atelier/plan").json()["groups"] == []  # groupe exporté : retiré du plan
+
+
+def test_ready_groups_and_discarded(client, settings):
+    a = put(settings, LOT, "a", state="checked")
+    put(settings, LOT, "x", state="discarded")
+    other = "2026-11-29 09:00"
+    b = put(settings, other, "b", state="checked")
+    put(settings, other, "y", state="discarded")
+    put(settings, other, "t")  # lot pas fini : ses écartées restent
+    (settings.atelier / LOT / "notes.txt").write_text("non pris en charge")
+    g1 = group(client, [a])
+    g2 = group(client, [b], label="Autre")
+    client.post("/api/atelier/groups", json={"date": "1990", "label": "Vide"})
+
+    pre = client.get("/api/atelier/execute/preview").json()
+    assert sorted(pre["ready"]) == sorted([g1["id"], g2["id"]])
+    assert pre["discarded"] == [{"lot": LOT, "count": 1}] and pre["total"] == 2
+    st = run(client)
+    assert st["discarded"] == 1 and st["lots_removed"] == [LOT]
+    assert not (settings.atelier / LOT).exists()
+    assert sorted(p.name for p in (settings.archive / LOT).iterdir()) == [
+        "a.jpg",
+        "a.json",
+        "notes.txt",
+        "x.jpg",
+        "x.json",
+    ]
+    assert sorted(p.name for p in (settings.atelier / other).iterdir()) == ["t.jpg", "y.jpg", "y.json"]
+    assert [g["label"] for g in client.get("/api/atelier/plan").json()["groups"]] == ["Vide"]
+
+
+def test_failed_photo_stays(client, settings, monkeypatch):
+    a = put(settings, LOT, "a", state="checked")
+    b = put(settings, LOT, "b", state="checked")
+    g = group(client, [a, b])
+    real = execute.render
+
+    def render(entry):
+        if entry.stem == "a":
+            raise OSError("image tronquée")
+        return real(entry)
+
+    monkeypatch.setattr(execute, "render", render)
+    st = run(client, [g["id"]])
+    assert st["groups"][0]["failed"] == [{"id": a, "name": "a", "error": "image tronquée"}]
+    assert st["groups"][0]["exported"][0]["file"] == "1987-07-xx - Vacances - 001.jpg"
+    assert (settings.atelier / LOT / "a.jpg").is_file() and (settings.atelier / LOT / "a.json").is_file()
+    assert client.get(f"/api/atelier/groups/{g['id']}").json()["group"]["photos"] == [a]
+    assert not list((settings.library / "1987" / "1987-07-xx - Vacances").glob(".*"))  # pas de fichier temporaire
+
+
+def test_never_overwrites(tmp_path):
+    tmp, dest = tmp_path / ".t.jpg", tmp_path / "d.jpg"
+    tmp.write_bytes(b"new")
+    dest.write_bytes(b"old")
+    with pytest.raises(FileExistsError):
+        execute.place_file(tmp, dest)
+    assert dest.read_bytes() == b"old"
+
+
+def test_refusals(client, settings):
+    assert client.post("/api/atelier/execute", json={"groups": None}).status_code == 422  # rien à exporter
+    assert client.post("/api/atelier/execute", json={"groups": ["inconnu0"]}).status_code == 404
+    g = group(client, [put(settings, LOT, "a", state="checked")])
+    with WRITE_LOCK:  # scan ou écriture en cours
+        assert client.post("/api/atelier/execute", json={"groups": [g["id"]]}).status_code == 409
+    (settings.atelier / "plan.json").write_text("{")
+    assert client.get("/api/atelier/execute/preview").status_code == 409
+
+
+def test_status_before_any_run(settings):
+    client = TestClient(create_app(settings))
+    assert client.get("/api/atelier/execute").json() == {"running": False, "status": None}

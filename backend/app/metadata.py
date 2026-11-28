@@ -1,30 +1,11 @@
-"""Écriture des métadonnées (EXIF/XMP) via exiftool."""
+"""Dates EXIF / XMP à partir d'une date partielle, et présence d'exiftool."""
 
 from __future__ import annotations
 
 import re
 import shutil
-import subprocess
-from pathlib import Path
-
-from pydantic import BaseModel, Field, field_validator
 
 _DATE_RE = re.compile(r"^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?(?:[T ](\d{2}):(\d{2})(?::(\d{2}))?)?$")
-
-
-class Metadata(BaseModel):
-    date_taken: str | None = Field(None, description="AAAA, AAAA-MM, AAAA-MM-JJ ou AAAA-MM-JJ HH:MM[:SS]")
-    description: str | None = None
-    keywords: list[str] = []
-    latitude: float | None = Field(None, ge=-90, le=90)
-    longitude: float | None = Field(None, ge=-180, le=180)
-
-    @field_validator("date_taken")
-    @classmethod
-    def _check_date(cls, v: str | None) -> str | None:
-        if v is not None and not _DATE_RE.match(v.strip()):
-            raise ValueError("date invalide")
-        return v.strip() if v else v
 
 
 def exif_datetime(value: str) -> str:
@@ -53,31 +34,3 @@ def xmp_date(value: str) -> str:
 
 def exiftool_available() -> bool:
     return shutil.which("exiftool") is not None
-
-
-def build_args(meta: Metadata) -> list[str]:
-    args: list[str] = []
-    if meta.date_taken:
-        dt = exif_datetime(meta.date_taken)
-        args += [f"-DateTimeOriginal={dt}", f"-CreateDate={dt}", f"-ModifyDate={dt}"]
-        args += [f"-XMP-photoshop:DateCreated={xmp_date(meta.date_taken)}"]
-    if meta.description:
-        args += [f"-ImageDescription={meta.description}", f"-XMP-dc:Description={meta.description}"]
-    for kw in meta.keywords:
-        args += [f"-XMP-dc:Subject+={kw}", f"-IPTC:Keywords+={kw}"]
-    if meta.latitude is not None and meta.longitude is not None:
-        args += [
-            f"-GPSLatitude={abs(meta.latitude)}",
-            f"-GPSLatitudeRef={'N' if meta.latitude >= 0 else 'S'}",
-            f"-GPSLongitude={abs(meta.longitude)}",
-            f"-GPSLongitudeRef={'E' if meta.longitude >= 0 else 'W'}",
-        ]
-    return args
-
-
-def write_metadata(path: Path, meta: Metadata) -> None:
-    """Efface toute métadonnée existante puis écrit celles demandées."""
-    cmd = ["exiftool", "-overwrite_original", "-all=", *build_args(meta), str(path)]
-    result = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    if result.returncode != 0:
-        raise RuntimeError(f"exiftool a échoué : {result.stderr.strip()}")

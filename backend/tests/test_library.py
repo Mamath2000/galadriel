@@ -14,7 +14,7 @@ from app.db import Database
 from app.db.models import DatePrecision, DateSource, Folder, Photo, Tag, TagCategory
 from app.library import Scanner, dates, thumbs
 from app.library.scanner import parse_tags, walk
-from app.metadata import build_args, exiftool_available, xmp_date
+from app.metadata import exiftool_available, xmp_date
 
 needs_exiftool = pytest.mark.skipif(not exiftool_available(), reason="exiftool absent")
 
@@ -89,9 +89,6 @@ def test_xmp_date_keeps_precision():
         "1985:07:14",
         "1985:07:14 08:30:00",
     ]
-    from app.metadata import Metadata
-
-    assert "-XMP-photoshop:DateCreated=1985:07" in build_args(Metadata(date_taken="1985-07"))
 
 
 def test_tags_from_keywords():

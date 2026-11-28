@@ -4,7 +4,7 @@ import { href } from "../router";
 import { atelier } from "./api";
 
 /** Étapes de l'atelier (Vérifier, Regrouper, Exporter) avec leurs compteurs ; `version` : recharger les compteurs. */
-export function Steps({ current, version = 0 }: { current: "verify" | "group"; version?: number }) {
+export function Steps({ current, version = 0 }: { current: "verify" | "group" | "export"; version?: number }) {
   const [c, setC] = useState<{ todo: number; ungrouped: number; groups: number; grouped: number } | null>(null);
   useEffect(() => {
     let live = true;
@@ -36,10 +36,10 @@ export function Steps({ current, version = 0 }: { current: "verify" | "group"; v
         {c && <span className="at-meta">{c.ungrouped ? `${fmt(c.ungrouped)} sans groupe` : "tout est regroupé"}</span>}
       </a>
       <span className="at-chevron" aria-hidden="true">›</span>
-      <span className="at-step disabled" title="Arrive avec homelab#412">
+      <a className="at-step" href={href({ name: "atelier-export" })} aria-current={current === "export" ? "page" : undefined}>
         <span className="num">3</span>Exporter
         {c && <span className="at-meta">{c.groups ? `${fmt(c.groups)} groupe(s), ${photos(c.grouped).toLowerCase()}` : "aucun groupe"}</span>}
-      </span>
+      </a>
     </nav>
   );
 }

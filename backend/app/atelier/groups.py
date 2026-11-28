@@ -133,9 +133,12 @@ class Group(BaseModel):
         """Chemin relatif dans la bibliothèque : `1987/1987-07-xx - Vacances`."""
         return safe_group(f"{self.date.year:04d}/{self.name}")
 
-    def file_name(self, rank: int, ext: str = ".jpg") -> str:
-        """Nom du fichier exporté de rang `rank` (1, 2…) : `1987-07-xx - Vacances - 001.jpg`."""
-        width = max(3, len(str(len(self.photos))))
+    def file_name(self, rank: int, ext: str = ".jpg", last: int | None = None) -> str:
+        """Nom du fichier exporté de rang `rank` (1, 2…) : `1987-07-xx - Vacances - 001.jpg`.
+
+        `last` : plus grand numéro de la série (par défaut le nombre de photos), qui fixe le nombre de chiffres.
+        """
+        width = max(3, len(str(last if last is not None else len(self.photos))))
         return f"{self.name} - {rank:0{width}d}{ext}"
 
 

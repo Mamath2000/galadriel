@@ -195,6 +195,7 @@ export function Regroup() {
                   Ajouter{chosen.length ? ` (${chosen.length})` : ""}
                 </button>
                 <a className="btn small" href={href({ name: "atelier-review", id: g.id })}>Revoir</a>
+                <a className="btn small" href={href({ name: "atelier-export", group: g.id })}>Exporter</a>
                 <button className="icon-btn small" aria-label={`Supprimer le groupe ${g.name}`} disabled={busy} onClick={() => remove(g)}>
                   ×
                 </button>

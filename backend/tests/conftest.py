@@ -11,7 +11,6 @@ from app.main import create_app
 def settings(tmp_path):
     return Settings(
         inbox=tmp_path / "inbox",
-        export=tmp_path / "export",
         data=tmp_path / "state",
         library=tmp_path / "library",
         atelier=tmp_path / "atelier",

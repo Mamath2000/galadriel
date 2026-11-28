@@ -78,3 +78,10 @@ class Previews:
             _save(img, out, "JPEG", quality=88)
             meta.write_text(source)
         return out, meta.read_text()
+
+    def drop(self, uid: str) -> None:
+        """Supprime les vignettes et aperçus d'une photo (archivée)."""
+        d = self.root / uid[:2]
+        if d.is_dir():
+            for p in d.glob(f"{uid}-*"):
+                p.unlink(missing_ok=True)

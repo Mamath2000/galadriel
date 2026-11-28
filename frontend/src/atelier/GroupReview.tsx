@@ -7,7 +7,8 @@ import "./atelier.css";
 import { DateFields, Thumb } from "./Regroup";
 import { Steps } from "./Steps";
 
-const num = (i: number, n: number) => String(i + 1).padStart(Math.max(3, String(n).length), "0");
+/** Numéro du fichier de la photo `i` : la numérotation part de `first` (elle continue dans un dossier existant). */
+const num = (i: number, n: number, first = 1) => String(first + i).padStart(Math.max(3, String(first + n - 1).length), "0");
 
 /** Atelier, écran 4 : revoir un groupe — date, label, lieu ; ordre des photos (glisser-déposer, Alt+← →) ;
  * date et lieu propres à une photo ; tags. */
@@ -113,6 +114,7 @@ export function GroupReview({ id }: { id: string }) {
             <div className="at-grow" />
             {prev && <a className="btn small" href={href({ name: "atelier-review", id: prev.id })}>← Précédent</a>}
             {next && <a className="btn small" href={href({ name: "atelier-review", id: next.id })}>Suivant →</a>}
+            <a className="btn small primary" href={href({ name: "atelier-export", group: id })}>Exporter ce groupe</a>
           </div>
 
           <GroupForm key={`${group.id}-${group.date}-${group.label}-${group.place}`} group={group} busy={busy} onSave={(body) => run(async () => {
@@ -124,12 +126,12 @@ export function GroupReview({ id }: { id: string }) {
             <span>Dossier <code>{group.path}/</code></span>
             {n > 0 && (
               <span>
-                Fichiers <code>{group.name} - {num(0, n)}.jpg</code>{n > 1 && <> à <code>- {num(n - 1, n)}.jpg</code></>}
+                Fichiers <code>{group.name} - {num(0, n, group.first)}.jpg</code>{n > 1 && <> à <code>- {num(n - 1, n, group.first)}.jpg</code></>}
               </span>
             )}
             {group.lots > 1 && <span>Photos de {group.lots} lots</span>}
           </div>
-          {group.exists && <p className="at-warn">Ce dossier existe déjà dans la bibliothèque : la numérotation y continuera à l'export.</p>}
+          {group.exists && <p className="at-warn">Ce dossier existe déjà dans la bibliothèque : la numérotation y continue à partir de {num(0, n, group.first)}.</p>}
           {group.missing.length > 0 && <p className="error">Absentes de l'atelier (fichiers retirés à la main) : {group.missing.join(", ")}.</p>}
           {error && <p className="error">{error}</p>}
 
@@ -180,7 +182,7 @@ export function GroupReview({ id }: { id: string }) {
                   }}
                 >
                   <Thumb photo={p} />
-                  <span className="at-num">{num(i, n)}</span>
+                  <span className="at-num">{num(i, n, group.first)}</span>
                   {(p.date || p.place) && <span className="at-own">date propre</span>}
                   {p.state !== "checked" && <span className="at-own warn">{STATE_LABEL[p.state].toLowerCase()}</span>}
                 </div>
@@ -196,7 +198,7 @@ export function GroupReview({ id }: { id: string }) {
                 <Thumb photo={photo} />
               </div>
               <div className="at-block">
-                <span className="at-name">Position {num(idx, n)} · {photo.files.join(" + ")}</span>
+                <span className="at-name">Position {idx + 1} · fichier {num(idx, n, group.first)} · {photo.files.join(" + ")}</span>
                 <span className="at-meta">Lot {photo.lot_name} · {STATE_LABEL[photo.state].toLowerCase()}</span>
                 {photo.state !== "checked" && <span className="at-warn">Repassée à vérifier : elle ne sera pas exportée tant qu'elle n'est pas vérifiée.</span>}
               </div>

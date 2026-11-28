@@ -12,11 +12,11 @@ export type Route =
   | { name: "folders" }
   | { name: "albums"; edit?: number | "new" }
   | { name: "album"; id: number }
-  | { name: "import" }
   | { name: "atelier" }
   | { name: "atelier-lot"; id: string; n?: number } // n : rang de la photo (0, 1…), gardé à la reprise
   | { name: "atelier-group" } // regrouper
-  | { name: "atelier-review"; id: string }; // revoir un groupe
+  | { name: "atelier-review"; id: string } // revoir un groupe
+  | { name: "atelier-export"; group?: string }; // exécuter le plan (un groupe, ou tous les groupes prêts)
 
 /** Filtres de la chronologie, tels qu'écrits dans l'URL (`?filtre=lieu`). */
 export type TimelineFilter = "lieu" | "a-preciser" | "favoris";
@@ -57,12 +57,11 @@ export function parse(hash: string): Route {
       const id = num(a);
       return id ? { name: "album", id } : { name: "albums" };
     }
-    case "importer":
-      return { name: "import" };
     case "atelier": {
       if (a === "lot" && b && /^[0-9a-f]{16}$/.test(b)) return { name: "atelier-lot", id: b, n: num(new URLSearchParams(query).get("n") ?? undefined) };
       if (a === "regrouper") return { name: "atelier-group" };
       if (a === "groupe" && b && /^[0-9a-z]{6,32}$/.test(b)) return { name: "atelier-review", id: b };
+      if (a === "exporter") return { name: "atelier-export", group: b && /^[0-9a-z]{6,32}$/.test(b) ? b : undefined };
       return { name: "atelier" };
     }
     default:
@@ -95,8 +94,6 @@ export function href(r: Route): string {
       return r.edit === undefined ? "#/albums" : `#/albums?modifier=${r.edit === "new" ? "nouveau" : r.edit}`;
     case "album":
       return `#/album/${r.id}`;
-    case "import":
-      return "#/importer";
     case "atelier":
       return "#/atelier";
     case "atelier-lot":
@@ -105,6 +102,8 @@ export function href(r: Route): string {
       return "#/atelier/regrouper";
     case "atelier-review":
       return `#/atelier/groupe/${r.id}`;
+    case "atelier-export":
+      return `#/atelier/exporter${r.group ? `/${r.group}` : ""}`;
   }
 }
 

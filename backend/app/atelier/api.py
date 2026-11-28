@@ -8,13 +8,16 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import FileResponse
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..images import DETECT_MODES, detect_corners, is_supported
+from ..images import DETECT_MODES, RAW_EXTS, detect_corners, is_supported
+from ..metadata import exiftool_available
+from .execute import Busy, PlanRun, Prepared, next_rank
 from .files import InvalidFile, PhotoEntry, PhotoFile, PhotoState, PhotoTag, Source
 from .groups import Group, PartialDate, Plan
 from .inbox import Inbox, lot_id
@@ -55,6 +58,12 @@ class GroupBody(BaseModel):
 
 class PhotoIds(BaseModel):
     ids: list[str] = Field(min_length=1, max_length=5000)
+
+
+class RunBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    groups: list[str] | None = Field(None, max_length=1000)  # None = tous les groupes prêts
 
 
 def _rank(e: PhotoEntry) -> int:
@@ -122,10 +131,44 @@ def _group_out(g: Group, entries: dict[str, PhotoEntry], library: Path) -> dict:
         "unchecked": sum(e.data.state != PhotoState.CHECKED for e in present),
         "lots": len({e.lot for e in present}),
         "exists": (library / g.path).is_dir(),  # dossier déjà dans la bibliothèque
+        "first": next_rank(library / g.path, g.name),  # premier numéro de fichier à l'export
     }
 
 
-def create_router(inbox: Inbox, previews: Previews, library: Path) -> APIRouter:
+def _prepared_out(p: Prepared) -> dict:
+    g = p.group
+    return {
+        "id": g.id,
+        "name": g.name,
+        "path": g.path.as_posix(),
+        "date": g.date.label,
+        "place": g.place,
+        "exists": p.exists,
+        "first": p.first,
+        "files": [
+            {
+                "id": it.entry.id,
+                "name": it.entry.stem,
+                "lot_name": it.entry.lot,
+                "file": p.file_name(i),
+                "date": it.date.label,
+                "place": it.place,
+                "own_date": it.entry.data.date is not None,
+                "own_place": it.entry.data.place is not None,
+                "tags": [t.model_dump(mode="json") for t in it.entry.data.tags],
+                "description": it.entry.data.description,
+                "source": "raw" if it.entry.source_file.suffix.lower() in RAW_EXTS else "jpeg",
+                "cropped": it.entry.data.corners is not None,
+                "rotate": it.entry.data.rotate,
+                "bw": it.entry.data.bw,
+            }
+            for i, it in enumerate(p.items)
+        ],
+        "skipped": p.skipped,
+    }
+
+
+def create_router(inbox: Inbox, previews: Previews, library: Path, runner: PlanRun) -> APIRouter:
     r = APIRouter(prefix="/api/atelier", tags=["atelier"])
     atelier = inbox.atelier
 
@@ -436,6 +479,48 @@ def create_router(inbox: Inbox, previews: Previews, library: Path) -> APIRouter:
             except (InvalidFile, ValueError, OSError) as err:
                 failed.append({"id": e.id, "error": getattr(err, "reason", str(err))})
         return {"updated": updated, "failed": failed}
+
+    # --- exécution du plan ---
+    @r.get("/execute/preview")
+    def execute_preview(group: Annotated[list[str] | None, Query()] = None):
+        """Récapitulatif : groupes demandés (absents = tous les groupes prêts), fichiers et métadonnées écrits,
+        photos laissées dans l'atelier, écartées archivées ; `ready` : identifiants des groupes prêts."""
+        try:
+            prepared, discarded, ready = runner.preview(group)
+        except InvalidFile as e:
+            raise HTTPException(409, f"plan.json illisible, à corriger à la main : {e.reason}") from None
+        except KeyError:
+            raise HTTPException(404, "groupe introuvable") from None
+        return {
+            "groups": [_prepared_out(p) for p in prepared],
+            "total": sum(len(p.items) for p in prepared),
+            "discarded": [{"lot": lot, "count": len(es)} for lot, es in sorted(discarded.items())],
+            "ready": ready,
+            "running": runner.running,
+            "exiftool": exiftool_available(),
+        }
+
+    @r.post("/execute", status_code=202)
+    def execute(body: RunBody):
+        """Lance l'exécution en tâche de fond ; suivre avec `GET /execute`."""
+        if not exiftool_available():
+            raise HTTPException(503, "exiftool absent")
+        try:
+            runner.start(body.groups)
+        except Busy as e:
+            raise HTTPException(409, str(e)) from None
+        except InvalidFile as e:
+            raise HTTPException(409, f"plan.json illisible, à corriger à la main : {e.reason}") from None
+        except KeyError:
+            raise HTTPException(404, "groupe introuvable") from None
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+        return runner.status()
+
+    @r.get("/execute")
+    def execute_status():
+        """Progression et résultat de la dernière exécution (depuis le démarrage de l'API)."""
+        return runner.status()
 
     return r
 

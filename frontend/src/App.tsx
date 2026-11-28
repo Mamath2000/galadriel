@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Export } from "./atelier/Export";
 import { GroupReview } from "./atelier/GroupReview";
 import { Lots } from "./atelier/Lots";
 import { Regroup } from "./atelier/Regroup";
 import { Verify } from "./atelier/Verify";
-import ImportView from "./import/ImportView";
 import { fmt, library, photos, type ScanStatus, type Summary } from "./library/api";
 import { YearsView, YearView } from "./library/Explorer";
 import { PhotoGrid } from "./library/PhotoGrid";
@@ -19,7 +19,7 @@ const VIEWS: { label: string; route: Route; match: Route["name"][] }[] = [
   { label: "Chronologie", route: { name: "timeline" }, match: ["timeline"] },
   { label: "Dossiers", route: { name: "folders" }, match: ["folders", "folder"] },
   { label: "Albums", route: { name: "albums" }, match: ["albums", "album"] },
-  { label: "Atelier", route: { name: "atelier" }, match: ["atelier", "atelier-lot", "atelier-group", "atelier-review"] },
+  { label: "Atelier", route: { name: "atelier" }, match: ["atelier", "atelier-lot", "atelier-group", "atelier-review", "atelier-export"] },
 ];
 
 export default function App() {
@@ -112,14 +112,9 @@ export default function App() {
             />
           </label>
         </form>
-        <a className="btn" href={href({ name: "import" })} aria-current={route.name === "import" ? "page" : undefined}>
-          Importer
-        </a>
       </header>
 
-      {route.name === "import" ? (
-        <ImportView />
-      ) : route.name === "atelier" ? (
+      {route.name === "atelier" ? (
         <Lots />
       ) : route.name === "atelier-lot" ? (
         <Verify key={route.id} id={route.id} n={route.n} />
@@ -127,6 +122,8 @@ export default function App() {
         <Regroup />
       ) : route.name === "atelier-review" ? (
         <GroupReview key={route.id} id={route.id} />
+      ) : route.name === "atelier-export" ? (
+        <Export key={route.group ?? "all"} group={route.group} onDone={changed} />
       ) : route.name === "timeline" ? (
         <Timeline year={route.year} month={route.month} filter={route.filter} version={version} />
       ) : route.name === "albums" ? (

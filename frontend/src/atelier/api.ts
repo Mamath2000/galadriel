@@ -79,6 +79,69 @@ export interface Group {
   unchecked: number;
   lots: number;
   exists: boolean; // dossier déjà dans la bibliothèque
+  first: number; // premier numéro de fichier à l'export (la numérotation continue dans un dossier existant)
+}
+
+/** Récapitulatif de l'exécution du plan : ce qui sera écrit dans la bibliothèque. */
+export interface ExportFile {
+  id: string;
+  name: string; // nom de base d'origine
+  lot_name: string;
+  file: string; // `1987-07-xx - Vacances - 001.jpg`
+  date: string; // `1987-07-xx`
+  place: string | null;
+  own_date: boolean;
+  own_place: boolean;
+  tags: TagRef[];
+  description: string | null;
+  source: "jpeg" | "raw";
+  cropped: boolean;
+  rotate: number;
+  bw: boolean;
+}
+
+export interface ExportGroup {
+  id: string;
+  name: string;
+  path: string;
+  date: string;
+  place: string | null;
+  exists: boolean;
+  first: number;
+  files: ExportFile[];
+  skipped: { id: string | null; name: string; reason: string }[]; // laissées dans l'atelier
+}
+
+export interface ExportPreview {
+  groups: ExportGroup[];
+  total: number;
+  discarded: { lot: string; count: number }[]; // écartées archivées (lots sans photo à vérifier)
+  ready: string[]; // groupes prêts
+  running: boolean;
+  exiftool: boolean;
+}
+
+export interface RunStatus {
+  running: boolean;
+  status: {
+    started_at: string;
+    finished_at: string | null;
+    total: number;
+    done: number;
+    current: string | null;
+    groups: {
+      id: string;
+      name: string;
+      path: string;
+      total: number;
+      exported: { id: string; name: string; file: string }[];
+      failed: { id: string; name: string; error: string }[];
+    }[];
+    discarded: number;
+    lots_removed: string[];
+    warnings: string[];
+    error: string | null;
+  } | null;
 }
 
 export interface GroupBody {
@@ -118,6 +181,10 @@ export const atelier = {
   reorder: (id: string, ids: string[]) => call<Group>(`${base}/groups/${id}/order`, json("PUT", { ids })),
   tagGroup: (id: string, tag: TagRef) =>
     call<{ updated: number; failed: { id: string; error: string }[] }>(`${base}/groups/${id}/tags`, json("POST", tag)),
+  exportPreview: (groups?: string[]) =>
+    call<ExportPreview>(`${base}/execute/preview${groups?.length ? `?${groups.map((g) => `group=${encodeURIComponent(g)}`).join("&")}` : ""}`),
+  execute: (groups: string[] | null) => call<RunStatus>(`${base}/execute`, json("POST", { groups })),
+  runStatus: () => call<RunStatus>(`${base}/execute`),
   thumb: (id: string) => `${base}/photos/${id}/thumb`,
   image: (id: string) => `${base}/photos/${id}/image`,
 };

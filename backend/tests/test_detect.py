@@ -40,33 +40,6 @@ def test_rotate_image():
         rotate_image(img, 45)
 
 
-def test_api_detect_slide_rotate_and_batch(client, settings):
-    make_slide(settings.inbox / "s.jpg", size=(1200, 900))
-    pid = client.get("/api/photos").json()[0]["id"]
-    assert client.get(f"/api/photos/{pid}/preview?rotate=90").status_code == 200
-    assert client.get(f"/api/photos/{pid}/preview?rotate=45").status_code == 422
-    assert client.post(f"/api/photos/{pid}/detect?mode=nimporte").status_code == 422
-    corners = client.post(f"/api/photos/{pid}/detect?rotate=90&mode=slide").json()["corners"]
-    assert corners is not None
-    xs = [c[0] for c in corners]
-    assert 0.8 < max(xs) - min(xs) + 0.2  # coins en coordonnées de l'image pivotée (portrait)
-
-
-def test_batch_rotates_and_crops(client, settings):
-    from app.metadata import exiftool_available
-
-    if not exiftool_available():
-        pytest.skip("exiftool absent")
-    make_slide(settings.inbox / "s.jpg", size=(1200, 900))
-    pid = client.get("/api/photos").json()[0]["id"]
-    r = client.post("/api/batch/export", json={"ids": [pid], "group": "diapos", "rotate": 90, "mode": "slide"})
-    assert r.json()["ok"] == 1, r.text
-    with Image.open(settings.export / r.json()["results"][0]["path"]) as out:
-        assert out.height > out.width  # pivotée en portrait puis recadrée
-        assert out.height < 1200
-    assert client.post("/api/batch/export", json={"ids": [pid], "group": "d", "rotate": 7}).status_code == 422
-
-
 def test_slide_detection_is_an_upright_rectangle(tmp_path):
     img = Image.open(make_slide(tmp_path / "s.jpg"))
     (x0, y0), (x1, y1), (x2, y2), (x3, y3) = detect_corners(img, "slide")

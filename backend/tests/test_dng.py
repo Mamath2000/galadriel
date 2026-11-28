@@ -7,8 +7,9 @@ from app import dng, images
 
 @pytest.fixture
 def jxl_dng(settings):
-    settings.inbox.mkdir(parents=True, exist_ok=True)
-    return make_linear_dng(settings.inbox / "s25.dng")
+    lot = settings.atelier / "2026-11-28 14:05"
+    lot.mkdir(parents=True, exist_ok=True)
+    return make_linear_dng(lot / "s25.dng")
 
 
 def test_linear_dng_detected(jxl_dng, tmp_path):
@@ -49,7 +50,7 @@ def test_unreadable_raw_is_an_error(jxl_dng, monkeypatch):
 
 
 def test_api_reports_source(client, jxl_dng):
-    pid = client.get("/api/photos").json()[0]["id"]
-    r = client.get(f"/api/photos/{pid}/preview")
+    from app.atelier.files import photo_id
+
+    r = client.get(f"/api/atelier/photos/{photo_id('2026-11-28 14:05/s25')}/image")
     assert r.status_code == 200 and r.headers["X-Galadriel-Source"] == "raw-jxl"
-    assert client.get(f"/api/photos/{pid}/info").json() == {"source": "raw-jxl"}
