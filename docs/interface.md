@@ -38,7 +38,30 @@ La colonne de gauche donne le nombre de photos, de favoris et de photos sans dat
   modification par lot.
 
 Un tag a un nom et une catégorie (thème, personne, lieu) ; un tag existant proposé à la saisie reprend sa catégorie.
-**Les tags sont écrits dans les fichiers** : voir [Écriture des tags](bibliotheque.md#écriture-des-tags).
+**Les tags sont écrits dans les fichiers** : voir [Écriture dans les fichiers](bibliotheque.md#écriture-dans-les-fichiers).
+
+## Visionneuse
+
+Un clic sur une photo (chronologie, dossier, recherche, tag, « date à préciser ») l'ouvre en grand, par-dessus l'écran.
+L'adresse prend `?photo=<uid>` : le retour arrière ferme la visionneuse, le lien peut être partagé (il parcourt alors
+le dossier de la photo).
+
+- **Précédente / suivante** dans la liste d'où l'on vient (chargée au fur et à mesure), bande de miniatures autour de
+  la photo, frise des mois de son année avec son mois en évidence (« mois inconnu » pour une date à l'année).
+- **Clavier** : ← et → (photo précédente / suivante), Échap (fermer), F (favori).
+- **Informations**, modifiables :
+
+| | |
+|---|---|
+| Date | à sa précision, avec sa source (fichier, dossier, saisie). **Modifier** : `1985`, `1985-07`, `1985-07-14` ou `1985-07-14 15:30` ; vide efface la date |
+| Lieu | texte libre ; coordonnées GPS et lien vers OpenStreetMap quand la photo en a |
+| Description | texte libre (Entrée enregistre, Échap annule) |
+| Tags | « × » retire, « + tag » ajoute |
+| Albums | ceux dont la règle retient la photo (d'après ses tags) |
+| Fichier | nom (téléchargement de l'original), dimensions, RAW conservé (téléchargement), dossier |
+
+Date, lieu, description et tags sont **écrits dans le fichier** ([Écriture dans les fichiers](bibliotheque.md#écriture-dans-les-fichiers)).
+Le **favori** (étoile) reste dans la base, sauvegardé par l'export JSON ([Base de données](base-de-donnees.md#sauvegarde-et-reconstruction)).
 
 ## Chronologie
 

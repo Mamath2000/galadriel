@@ -6,6 +6,7 @@ import { PhotoGrid } from "./library/PhotoGrid";
 import { Folders } from "./library/Folders";
 import { SearchPage, TagPage } from "./library/Results";
 import { Timeline } from "./library/Timeline";
+import { ViewerProvider } from "./library/viewer";
 import { href, useRoute, type Route } from "./router";
 
 const VIEWS: { label: string; route: Route; match: Route["name"][] }[] = [
@@ -59,7 +60,13 @@ export default function App() {
     }
   };
 
+  const changed = useCallback(() => {
+    refresh();
+    setVersion((v) => v + 1);
+  }, [refresh]);
+
   return (
+    <ViewerProvider onChanged={changed}>
     <div className="shell">
       <header className="topbar">
         <a className="brand" href={href({ name: "years" })}>
@@ -120,6 +127,7 @@ export default function App() {
         </div>
       )}
     </div>
+    </ViewerProvider>
   );
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 /** Routage par le fragment d'URL : pas de configuration serveur, liens partageables, retour arrière du navigateur. */
 export type Route =
@@ -81,15 +81,31 @@ export function href(r: Route): string {
   }
 }
 
+/** L'adresse sans `photo=` (visionneuse) : ouvrir ou fermer une photo ne change pas d'écran. */
+function screenKey(hash: string): string {
+  const [path, q = ""] = hash.split("?");
+  const params = new URLSearchParams(q);
+  params.delete("photo");
+  return `${path}?${params}`;
+}
+
 export function useRoute(): Route {
   const [route, setRoute] = useState(() => parse(location.hash));
+  const last = useRef(screenKey(location.hash));
   useEffect(() => {
     const on = () => {
+      const key = screenKey(location.hash);
+      if (key === last.current) return;
+      last.current = key;
       setRoute(parse(location.hash));
       window.scrollTo(0, 0);
     };
     addEventListener("hashchange", on);
-    return () => removeEventListener("hashchange", on);
+    addEventListener("popstate", on);
+    return () => {
+      removeEventListener("hashchange", on);
+      removeEventListener("popstate", on);
+    };
   }, []);
   return route;
 }

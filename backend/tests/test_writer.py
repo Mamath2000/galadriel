@@ -10,7 +10,7 @@ from sqlalchemy import select
 
 from app.db.models import Photo, Tag, TagCategory
 from app.library import Scanner
-from app.library.tagging import TagError, apply_tags, check_name, hierarchical
+from app.library.writer import WriteError, apply_tags, check_name, hierarchical
 from app.main import create_app
 from app.metadata import exiftool_available
 
@@ -72,7 +72,7 @@ def db_tags(app, rel):
 def test_names_and_hierarchy():
     assert check_name("  Saint   Malo ") == "Saint Malo"
     for bad in ("", "a|b", "a,b", "x" * 101):
-        with pytest.raises(TagError):
+        with pytest.raises(WriteError):
             check_name(bad)
     assert hierarchical(TagCategory.PERSON, "Paul") == "Personnes|Paul"
     assert hierarchical(TagCategory.PLACE, "Bretagne") == "Lieux|Bretagne"
@@ -207,3 +207,87 @@ def test_sort_by_name_paginates(lib):
     with app.state.db.session() as s:
         expected = list(s.scalars(select(Photo.uid).order_by(Photo.rel_path)))
     assert seen == expected
+
+
+# --- date, lieu, description ---------------------------------------------------------------------------------------
+
+
+def file_fields(path):
+    out = subprocess.run(
+        [
+            "exiftool",
+            "-j",
+            "-G",
+            "-XMP:DateCreated",
+            "-EXIF:DateTimeOriginal",
+            "-XMP:Location",
+            "-XMP:Description",
+            "-EXIF:ImageDescription",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    row = json.loads(out.stdout)[0]
+    row.pop("SourceFile")
+    return {k: str(v) for k, v in row.items()}
+
+
+def test_edit_fields_in_file(lib):
+    app, root = lib
+    c = TestClient(app)
+    u = uid(app, "1980/d.jpg")
+    r = c.patch(f"/api/library/photos/{u}", json={"date": "1979-07", "place": "Saint-Malo", "description": "Plage"})
+    assert r.status_code == 200, r.text
+    d = r.json()
+    assert (d["taken_at"], d["precision"], d["date_source"]) == ("1979-07-01T00:00:00", "month", "manual")
+    assert (d["place"], d["description"]) == ("Saint-Malo", "Plage")
+    assert file_fields(root / "1980/d.jpg") == {
+        "XMP:DateCreated": "1979:07",
+        "EXIF:DateTimeOriginal": "1979:07:01 12:00:00",
+        "XMP:Location": "Saint-Malo",
+        "XMP:Description": "Plage",
+        "EXIF:ImageDescription": "Plage",
+    }
+    # Un rescan ne relit rien ; la recherche trouve la description.
+    st = Scanner(app.state.db, root, root.parent / "thumbs", make_thumbs=False).scan()
+    assert st.updated == 0
+    assert [p["uid"] for p in c.get("/api/library/search", params={"q": "plage malo"}).json()["items"]] == [u]
+
+    # Champ absent = inchangé ; null = effacé (la date retombe sur le dossier : 1980, précision année).
+    d = c.patch(f"/api/library/photos/{u}", json={"description": None, "date": None}).json()
+    assert (d["description"], d["place"]) == (None, "Saint-Malo")
+    assert (d["taken_at"], d["precision"], d["date_source"]) == ("1980-01-01T00:00:00", "year", "path")
+    assert file_fields(root / "1980/d.jpg") == {"XMP:Location": "Saint-Malo"}
+
+
+def test_edit_raw_goes_to_sidecar(lib):
+    app, root = lib
+    c = TestClient(app)
+    before = (root / "1980/f.dng").read_bytes()
+    d = c.patch(f"/api/library/photos/{uid(app, '1980/f.dng')}", json={"date": "1981-05-14", "place": "Brest"}).json()
+    assert (d["taken_at"], d["precision"], d["place"]) == ("1981-05-14T00:00:00", "day", "Brest")
+    assert (root / "1980/f.dng").read_bytes() == before
+    assert file_fields(root / "1980/f.xmp") == {"XMP:DateCreated": "1981:05:14", "XMP:Location": "Brest"}
+
+
+@pytest.mark.parametrize(
+    "body", [{"date": "14/07/1985"}, {"date": "1985-13"}, {"date": "1985-02-30"}, {}, {"place": "x" * 300}]
+)
+def test_edit_rejects_bad_input(lib, body):
+    app, _ = lib
+    assert TestClient(app).patch(f"/api/library/photos/{uid(app, '1980/d.jpg')}", json=body).status_code == 422
+
+
+def test_favorite(lib):
+    app, _ = lib
+    c = TestClient(app)
+    u = uid(app, "1980/d.jpg")
+    assert c.put(f"/api/library/photos/{u}/favorite").status_code == 204
+    assert c.put(f"/api/library/photos/{u}/favorite").status_code == 204  # idempotent
+    assert c.get(f"/api/library/photos/{u}").json()["favorite"] is True
+    assert c.get("/api/library/summary").json()["favorites"] == 1
+    assert c.delete(f"/api/library/photos/{u}/favorite").status_code == 204
+    assert c.get(f"/api/library/photos/{u}").json()["favorite"] is False
+    assert c.put("/api/library/photos/0000000000000000/favorite").status_code == 404

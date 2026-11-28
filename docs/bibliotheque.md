@@ -86,6 +86,8 @@ Une photo déplacée ou renommée est vue comme une suppression suivie d'un ajou
 | `GET /api/library/photos` | Photos dans l'ordre chronologique, sans date à la fin. Filtres `year`, `month` (`0` = mois inconnu), `undated`, `folder` (sous-dossiers compris), `tag`, `favorites`, `place` (lieu ou GPS), `imprecise` (date à l'année ou au mois) ; tri `sort=date` (défaut) ou `sort=name` (chemin) ; chaque photo porte son dossier (`folder_id`, `folder`) ; pagination par curseur opaque (`next`), `limit` ≤ 500 |
 | `GET /api/library/folders` | Tous les dossiers : nombre de photos directes (`count`), sous-dossiers compris (`total`), nombre de sous-dossiers ; `?parent=` pour un seul niveau |
 | `GET /api/library/folders/{id}` | Un dossier : fil d'Ariane, sous-dossiers (total, 4 photos de couverture), tags de ses photos avec leur nombre, première et dernière date (sous-dossiers compris) |
+| `PATCH /api/library/photos/{uid}` | Modifie `date`, `place`, `description` (champ absent : inchangé ; `null` : effacé), écrits dans le fichier ; rend le détail à jour |
+| `PUT` / `DELETE /api/library/photos/{uid}/favorite` | Pose / retire le favori (base seulement) |
 | `POST /api/library/tags/apply` | Ajoute (`add`) et retire (`remove`) des tags `{name, category}` sur des photos (`uids`) ou tout un dossier (`folder`, sous-dossiers compris), 5 000 photos au plus ; `409` pendant un scan |
 | `GET /api/library/tags` | Tags avec leur nombre de photos ; `?category=theme\|place\|person` |
 | `GET /api/library/search?q=` | Recherche (voir ci-dessous), paginée comme `photos` ; la première page porte des suggestions (années, dossiers, tags) |
@@ -113,12 +115,12 @@ Tous les critères se cumulent (`juillet 1977 plage`). Les mots sont cherchés s
 mot comme au milieu (`bret` trouve « Bretagne »). Le texte de chaque photo est normalisé au scan dans
 `photo.search_text`, ce qui ramène la recherche à un `LIKE` portable entre SQLite et PostgreSQL.
 
-## Écriture des tags
+## Écriture dans les fichiers
 
-Les fichiers sont la référence : un tag ajouté depuis l'interface est **écrit dans le fichier**, puis relu, et l'index
-ne reprend que ce que le fichier contient vraiment (un rescan ne relit rien et garde les tags).
+Les fichiers sont la référence : un tag, une date, un lieu ou une description modifiés depuis l'interface sont **écrits
+dans le fichier**, puis relus, et l'index recalcule la photo exactement comme au scan (un rescan ne relit rien).
 
-| Photo | Où le tag est écrit |
+| Photo | Où l'on écrit |
 |---|---|
 | JPEG, PNG, TIFF, WebP sans XMP annexe | dans le fichier |
 | photo qui a déjà un XMP annexe (`x.xmp`, `x.jpg.xmp`, `x.dng.xmp`) | dans l'annexe (le fichier n'est pas touché) |
@@ -130,7 +132,16 @@ ne reprend que ce que le fichier contient vraiment (un rescan ne relit rien et g
 | `XMP-lr:HierarchicalSubject` | `Personnes\|Paul`, `Lieux\|Bretagne`, ou le nom seul pour un thème |
 | `IPTC:Keywords` | le nom du tag (dans les fichiers, pas dans les annexes) |
 
-Ce sont les champs que relit le scan ([Tags, description, lieu](#tags-description-lieu)) ; PhotoPrism lit
+| Donnée | Champs écrits |
+|---|---|
+| Date | `XMP-photoshop:DateCreated` à sa précision (`1985`, `1985:07`, `1985:07:14`…) ; dans les fichiers aussi `EXIF:DateTimeOriginal` et `CreateDate` (date complétée, voir [règle de date](#date-de-prise-de-vue)) |
+| Lieu | `XMP-iptcCore:Location` (l'effacer efface aussi ville et pays) |
+| Description | `XMP-dc:Description` ; dans les fichiers aussi `EXIF:ImageDescription` et `IPTC:Caption-Abstract` |
+
+Une date saisie est notée « saisie » (`manual`) dans l'index ; après une reconstruction complète de la base, elle est
+relue du fichier et notée « métadonnées du fichier » (`exif`), avec la même valeur et la même précision.
+
+Tags : ce sont les champs que relit le scan ([Tags, description, lieu](#tags-description-lieu)) ; PhotoPrism lit
 `dc:Subject`. exiftool écrit dans un fichier temporaire puis le substitue (jamais de fichier à moitié écrit), par lots
 de 200 fichiers avec un seul processus (~280 fichiers/s mesurés). Un tag retiré de sa dernière photo, et qu'aucun album
 n'utilise, disparaît de l'index. Pas d'écriture pendant un scan, ni de scan pendant une écriture.

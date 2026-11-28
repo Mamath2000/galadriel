@@ -34,7 +34,7 @@ class ScanJob:
             return True
 
     def _run(self) -> None:
-        from .tagging import WRITE_LOCK  # pas de scan pendant une écriture de tags
+        from .writer import WRITE_LOCK  # pas de scan pendant une écriture dans les fichiers
 
         try:
             with WRITE_LOCK:

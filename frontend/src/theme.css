@@ -88,7 +88,9 @@ a.side-item:hover { color: var(--text); }
 .card:hover { border-color: var(--accent); transform: translateY(-2px); }
 .card.empty { border-style: dashed; border-color: var(--line-3); opacity: .5; cursor: default; }
 .card.empty:hover { transform: none; border-color: var(--line-3); }
-.tile { background: var(--field); overflow: hidden; }
+.tile { background: var(--field); overflow: hidden; position: relative; }
+.tile-open { position: absolute; inset: 0; z-index: 1; padding: 0; border: 0; background: none; cursor: zoom-in; }
+.tile-open:focus-visible { outline-offset: -3px; }
 .tile img { display: block; width: 100%; height: 100%; object-fit: cover; }
 
 /* Explorer : décennies */
@@ -272,6 +274,70 @@ a.side-item:hover { color: var(--text); }
 .seg label:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
+/* Visionneuse (écran 6) */
+.viewer { position: fixed; inset: 0; z-index: 40; display: flex; background: #0a0b0d; color: var(--text); }
+.vw-stage { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.vw-head { height: 60px; flex: none; padding: 0 20px; display: flex; align-items: center; gap: 16px; }
+.vw-title { display: flex; flex-direction: column; gap: 2px; min-width: 0; margin-right: auto; }
+.vw-title .t { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vw-title .s { font-size: 12px; color: var(--muted); }
+.vw-actions { display: flex; gap: 8px; }
+.vw-actions .icon-btn { width: 38px; height: 38px; background: none; color: var(--text); cursor: pointer; }
+.vw-actions .icon-btn:hover { color: var(--accent); }
+.vw-actions .icon-btn.fav { color: var(--accent); border-color: var(--accent); }
+.vw-image { flex: 1; min-height: 0; position: relative; display: flex; align-items: center; justify-content: center; padding: 0 72px; }
+.vw-image img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 4px; box-shadow: 0 24px 70px rgba(0, 0, 0, .6); transition: opacity .15s; }
+.vw-loading { position: absolute; font-size: 13px; color: var(--muted); }
+.vw-nav {
+  position: absolute; top: 50%; transform: translateY(-50%); width: 46px; height: 46px; border-radius: 50%;
+  border: 1px solid var(--line-3); background: rgba(18, 21, 26, .85); color: var(--text); cursor: pointer;
+  display: flex; align-items: center; justify-content: center;
+}
+.vw-nav:hover { border-color: var(--accent); }
+.vw-nav.prev { left: 18px; }
+.vw-nav.next { right: 18px; }
+.vw-strip { flex: none; padding: 14px 20px 8px; display: flex; gap: 6px; justify-content: center; overflow: hidden; }
+.vw-thumb { flex: none; width: 88px; height: 66px; padding: 0; border-radius: 4px; border: 2px solid transparent; background: var(--field); opacity: .6; cursor: pointer; overflow: hidden; }
+.vw-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.vw-thumb:hover { opacity: 1; }
+.vw-thumb.on { border-color: var(--accent); opacity: 1; }
+.vw-frise { flex: none; padding: 6px 20px 18px; display: flex; align-items: center; gap: 16px; }
+.vw-frise .y { width: 64px; font-size: 15px; font-weight: 700; }
+.vw-frise .bars { flex: 1; display: flex; gap: 3px; align-items: flex-end; height: 40px; }
+.vw-frise .m { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; gap: 4px; height: 100%; }
+.vw-frise .bar { border-radius: 2px; background: #4a5361; }
+.vw-frise .abbr { font-size: 10px; text-align: center; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.vw-frise .m.on .bar { background: var(--accent); }
+.vw-frise .m.on .abbr { color: var(--accent); font-weight: 700; }
+.vw-frise .d { width: 200px; text-align: right; font-size: 12px; color: var(--muted); }
+.vw-info { width: 352px; flex: none; border-left: 1px solid var(--line); background: var(--surface); padding: 20px 22px; display: flex; flex-direction: column; gap: 20px; overflow-y: auto; }
+.vw-info h2 { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.vw-block { display: flex; flex-direction: column; gap: 6px; }
+.vw-row { display: flex; align-items: center; justify-content: space-between; }
+.vw-block .lbl { font-size: 12px; color: var(--muted); }
+.vw-date { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
+.vw-block .hint, .vw-edit .hint { font-size: 12px; color: var(--muted); line-height: 1.4; }
+.mini { padding: 3px 10px; border-radius: 8px; border: 1px solid var(--line-3); background: none; font-size: 12px; cursor: pointer; }
+.mini:hover { border-color: var(--accent); color: var(--accent); }
+.mini.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+.mini:disabled { opacity: .5; cursor: default; }
+.vw-edit { display: flex; flex-direction: column; gap: 8px; }
+.vw-input, .vw-edit input {
+  box-sizing: border-box; width: 100%; padding: 9px 12px; border-radius: 9px; border: 1px solid var(--line-3);
+  background: var(--field); color: var(--text); font: inherit; font-size: 14px; line-height: 1.4; resize: vertical;
+}
+.vw-input::placeholder, .vw-edit input::placeholder { color: var(--muted); }
+.vw-edit-actions { display: flex; justify-content: flex-end; gap: 6px; }
+.vw-gps { font-size: 12px; color: var(--accent); }
+.vw-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.vw-chips .tag { font-size: 13px; padding: 4px 4px 4px 11px; }
+.vw-chips .album { padding: 5px 11px; border-radius: 8px; background: var(--active); font-size: 13px; }
+.vw-chips .muted { font-size: 13px; color: var(--muted); }
+.vw-file { margin: auto 0 0; display: grid; grid-template-columns: 74px 1fr; gap: 6px 10px; font-size: 12px; border-top: 1px solid var(--line); padding-top: 14px; }
+.vw-file dt { color: var(--muted); }
+.vw-file dd { margin: 0; overflow-wrap: anywhere; }
+.vw-file a:hover { color: var(--accent); }
+
 @media (max-width: 1100px) {
   .decade-years { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
   .decade-years .card { grid-column: auto; }
@@ -284,6 +350,13 @@ a.side-item:hover { color: var(--text); }
   .side, .frise { display: none; }
   .tl-main { padding: 18px 16px 32px; }
   .tl-head h1 { font-size: 40px; }
+  .viewer { flex-direction: column; overflow-y: auto; }
+  .vw-stage { flex: none; height: 80vh; }
+  .vw-image { padding: 0 8px; }
+  .vw-nav.prev { left: 8px; }
+  .vw-nav.next { right: 8px; }
+  .vw-frise .d { display: none; }
+  .vw-info { width: auto; border-left: 0; border-top: 1px solid var(--line); overflow: visible; }
   .page { padding: 18px 16px 32px; }
   .page-head .hint { text-align: left; }
   .decade { flex-direction: column; gap: 8px; }

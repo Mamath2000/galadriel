@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { href } from "../router";
 import {
   CATEGORIES,
@@ -11,8 +11,10 @@ import {
   type TagRef,
   type TagResult,
 } from "./api";
+import { useInfinite, usePager } from "./pager";
 import { TagPicker } from "./TagPicker";
 import { Tile } from "./Tile";
+import { useViewer } from "./viewer";
 
 const SIZES = [96, 120, 136, 168, 208];
 const store = {
@@ -342,45 +344,18 @@ function SelectableGrid(p: {
   onItems: (items: PhotoItem[]) => void;
   onToggle: (uid: string, index: number, shift: boolean) => void;
 }) {
-  const [items, setItems] = useState<PhotoItem[]>([]);
-  const [next, setNext] = useState<string | null | undefined>(undefined);
   const sentinel = useRef<HTMLDivElement>(null);
-  const loading = useRef(false);
-
-  const load = useCallback(
-    async (cursor: string | null) => {
-      if (loading.current) return;
-      loading.current = true;
-      try {
-        const page = await library.photos({ folder: p.folder, sort: p.sort }, cursor, 200);
-        setItems((prev) => {
-          const all = [...prev, ...page.items];
-          p.onItems(all);
-          return all;
-        });
-        setNext(page.next);
-      } finally {
-        loading.current = false;
-      }
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [p.folder, p.sort],
+  const viewer = useViewer();
+  const { items, next, loadMore, started } = usePager(
+    (cursor) => library.photos({ folder: p.folder, sort: p.sort }, cursor, 200),
+    `${p.folder}-${p.sort}`,
   );
-
-  useEffect(() => {
-    load(null);
-  }, [load]);
-
-  useEffect(() => {
-    const el = sentinel.current;
-    if (!el || !next) return;
-    const io = new IntersectionObserver((e) => e[0].isIntersecting && load(next), { rootMargin: "1000px 0px" });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [next, load]);
+  const onItems = p.onItems;
+  useEffect(() => onItems(items), [items, onItems]);
+  useInfinite(sentinel, !!next, loadMore);
 
   const selecting = p.selected.size > 0;
-  if (next === undefined && !items.length) return null;
+  if (!started && !items.length) return null;
   if (!items.length) return <div className="notice">Aucune photo dans ce dossier.</div>;
   return (
     <>
@@ -390,7 +365,7 @@ function SelectableGrid(p: {
           const label = `${on ? "Désélectionner" : "Sélectionner"} la photo ${i + 1} (${formatDate(it)})`;
           return (
             <div key={it.uid} className={`sel-cell ${on ? "on" : ""}`} style={it.width && it.height && it.width / it.height > 1.3 ? { gridColumn: "span 2" } : undefined}>
-              <Tile uid={it.uid} />
+              <Tile uid={it.uid} label={`Ouvrir la photo ${i + 1} (${formatDate(it)})`} onOpen={() => viewer.open(it.uid, { items, more: loadMore })} />
               <button
                 className="sel-box"
                 aria-pressed={on}

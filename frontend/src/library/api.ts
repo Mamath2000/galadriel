@@ -64,6 +64,28 @@ export interface FolderInfo {
   children: number;
 }
 
+export interface PhotoDetail {
+  uid: string;
+  rel_path: string;
+  file_name: string;
+  folder: { id: number; rel_path: string; name: string };
+  raw_path: string | null;
+  size: number;
+  width: number | null;
+  height: number | null;
+  taken_at: string | null;
+  precision: PhotoItem["precision"];
+  date_source: "exif" | "path" | "manual" | "unknown";
+  description: string | null;
+  place: string | null;
+  lat: number | null;
+  lon: number | null;
+  tags: { id: number; name: string; category: TagCategory }[];
+  favorite: boolean;
+  albums: { id: number; name: string }[];
+  indexed_at: string | null;
+}
+
 export interface FolderDetail {
   id: number;
   name: string;
@@ -159,6 +181,19 @@ export const library = {
   folders: () => call<FolderInfo[]>("/api/library/folders"),
   tags: () => call<TagInfo[]>("/api/library/tags"),
   folder: (id: number) => call<FolderDetail>(`/api/library/folders/${id}`),
+  photo: (uid: string) => call<PhotoDetail>(`/api/library/photos/${uid}`),
+  editPhoto: (uid: string, fields: { date?: string | null; place?: string | null; description?: string | null }) =>
+    call<PhotoDetail>(`/api/library/photos/${uid}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(fields),
+    }),
+  favorite: async (uid: string, on: boolean) => {
+    const r = await fetch(`/api/library/photos/${uid}/favorite`, { method: on ? "PUT" : "DELETE" });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail ?? r.statusText);
+  },
+  image: (uid: string) => `/api/library/photos/${uid}/image`,
+  original: (uid: string, raw = false) => `/api/library/photos/${uid}/original${raw ? "?raw=true" : ""}`,
   applyTags: (target: { uids: string[] } | { folder: number }, add: TagRef[], remove: TagRef[] = []) =>
     call<TagResult>("/api/library/tags/apply", {
       method: "POST",

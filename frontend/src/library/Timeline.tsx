@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { href, type TimelineFilter } from "../router";
 import { library, MONTHS, photos, type PhotoFilter, type PhotoItem, type YearDetail, type YearInfo } from "./api";
+import { useInfinite, usePager } from "./pager";
 import { Tile } from "./Tile";
+import { useViewer } from "./viewer";
 
 const ABBR = ["Jan", "Fév", "Mar", "Avr", "Mai", "Juin", "Juil", "Août", "Sep", "Oct", "Nov", "Déc"];
 const ROW = 128; // hauteur d'une rangée de la grille (px), gap compris à part
@@ -234,23 +236,15 @@ interface Group {
 function MonthSection(p: { year: number; month: number; count: number; filter: PhotoFilter; eager: boolean }) {
   const ref = useRef<HTMLElement>(null);
   const sentinel = useRef<HTMLDivElement>(null);
-  const [items, setItems] = useState<PhotoItem[]>([]);
-  const [next, setNext] = useState<string | null | undefined>(undefined); // undefined : rien de chargé
   const [visible, setVisible] = useState(p.eager);
   const [width, setWidth] = useState(1000);
-  const loading = useRef(false);
-
-  const load = async (cursor: string | null | undefined) => {
-    if (loading.current) return;
-    loading.current = true;
-    try {
-      const page = await library.photos({ ...p.filter, year: p.year, month: p.month }, cursor, 200);
-      setItems((prev) => [...prev, ...page.items]);
-      setNext(page.next);
-    } finally {
-      loading.current = false;
-    }
-  };
+  const viewer = useViewer();
+  const pager = usePager(
+    (cursor) => library.photos({ ...p.filter, year: p.year, month: p.month }, cursor, 200),
+    JSON.stringify([p.year, p.month, p.filter]),
+    false,
+  );
+  const { items, next, loadMore } = pager;
 
   // Approche de l'écran (marge large) : premier chargement.
   useEffect(() => {
@@ -262,19 +256,12 @@ function MonthSection(p: { year: number; month: number; count: number; filter: P
   }, [visible]);
 
   useEffect(() => {
-    if (visible && next === undefined) load(null);
+    if (visible && !pager.started) loadMore();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
 
   // Pages suivantes au défilement.
-  useEffect(() => {
-    const el = sentinel.current;
-    if (!el || !next) return;
-    const io = new IntersectionObserver((e) => e[0].isIntersecting && load(next), { rootMargin: "1200px 0px" });
-    io.observe(el);
-    return () => io.disconnect();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [next]);
+  useInfinite(sentinel, !!next, loadMore);
 
   // Largeur de la grille, pour estimer la hauteur du mois avant chargement complet.
   useEffect(() => {
@@ -316,7 +303,11 @@ function MonthSection(p: { year: number; month: number; count: number; filter: P
           <div className="tl-grid">
             {g.items.map((it) => (
               <div key={it.uid} className="tl-cell" style={wide(it) ? { gridColumn: "span 2" } : undefined}>
-                <Tile uid={it.uid} />
+                <Tile
+                  uid={it.uid}
+                  label={`Ouvrir la photo, ${g.folder || "Bibliothèque"}`}
+                  onOpen={() => viewer.open(it.uid, { items: groups.flatMap((x) => x.items), more: loadMore })}
+                />
               </div>
             ))}
           </div>

@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 from ..db import Database, queries
 from ..db.models import Album, DatePrecision, Favorite, Folder, Photo, PhotoTag, Tag, TagCategory
 from ..images import load_image
-from . import search, tagging, thumbs
+from . import search, thumbs, writer
 from .job import ScanJob
 
 COVERS_PER_YEAR = 4
@@ -146,10 +146,18 @@ class TagRef(BaseModel):
 
 
 class TagRequest(BaseModel):
-    uids: list[str] | None = Field(None, max_length=tagging.MAX_PHOTOS)
+    uids: list[str] | None = Field(None, max_length=writer.MAX_PHOTOS)
     folder: int | None = None
     add: list[TagRef] = []
     remove: list[TagRef] = []
+
+
+class PhotoEdit(BaseModel):
+    """Champs modifiés d'une photo : absent = inchangé, `null` ou "" = effacé."""
+
+    date: str | None = Field(None, description="AAAA, AAAA-MM, AAAA-MM-JJ ou AAAA-MM-JJ HH:MM")
+    place: str | None = Field(None, max_length=255)
+    description: str | None = Field(None, max_length=2000)
 
 
 def _photo_item_date(p: Photo | None) -> dict | None:
@@ -369,14 +377,14 @@ def create_router(
                 if len(ids) != len(set(req.uids)):
                     raise HTTPException(404, "photo introuvable")
         try:
-            result = tagging.apply_tags(
+            result = writer.apply_tags(
                 db,
                 library,
                 ids,
                 add=[(t.category, t.name) for t in req.add],
                 remove=[(t.category, t.name) for t in req.remove],
             )
-        except tagging.TagError as e:
+        except writer.WriteError as e:
             raise HTTPException(422, str(e)) from None
         except BlockingIOError as e:
             raise HTTPException(409, str(e)) from None
@@ -450,6 +458,45 @@ def create_router(
                 "albums": albums,
                 "indexed_at": p.indexed_at.isoformat() if p.indexed_at else None,
             }
+
+    @r.patch("/photos/{uid}")
+    def edit_photo(uid: str, req: PhotoEdit):
+        """Modifie la date, le lieu ou la description d'une photo : écrit dans le fichier (XMP), relu, puis indexé."""
+        if scan_job is not None and scan_job.running:
+            raise HTTPException(409, "un scan est en cours")
+        given = req.model_fields_set
+        change = writer.Change(
+            date=req.date if "date" in given else writer.UNSET,
+            place=req.place if "place" in given else writer.UNSET,
+            description=req.description if "description" in given else writer.UNSET,
+        )
+        with db.session() as s:
+            pid = get_photo(s, uid).id
+        try:
+            result = writer.write(db, library, [pid], change)
+        except writer.WriteError as e:
+            raise HTTPException(422, str(e)) from None
+        except BlockingIOError as e:
+            raise HTTPException(409, str(e)) from None
+        if result.failed:
+            raise HTTPException(500, result.failed[0]["error"])
+        return photo_detail(uid)
+
+    @r.put("/photos/{uid}/favorite", status_code=204)
+    def add_favorite(uid: str):
+        """Favori : gardé dans la base seulement (sauvegardé par l'export JSON, voir db.backup)."""
+        with db.session() as s:
+            p = get_photo(s, uid)
+            if s.get(Favorite, p.id) is None:
+                s.add(Favorite(photo_id=p.id))
+
+    @r.delete("/photos/{uid}/favorite", status_code=204)
+    def remove_favorite(uid: str):
+        with db.session() as s:
+            p = get_photo(s, uid)
+            fav = s.get(Favorite, p.id)
+            if fav is not None:
+                s.delete(fav)
 
     @r.get("/photos/{uid}/thumb/{size}")
     def thumb(uid: str, size: int, request: Request):

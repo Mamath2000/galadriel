@@ -1,0 +1,300 @@
+"""Écriture dans les fichiers de la bibliothèque (tags, date, lieu, description), puis dans l'index.
+
+Les fichiers sont la référence (le scan les relit) : une modification n'existe que si elle est écrite dans le fichier.
+
+- JPEG, PNG, TIFF, WebP : XMP (et EXIF / IPTC) écrits **dans le fichier** ;
+- photo qui a déjà un XMP annexe : écrit **dans l'annexe** ;
+- RAW seul : XMP **annexe** créé au besoin (`photo.xmp`), le RAW n'est jamais touché.
+
+Champs : tags `XMP-dc:Subject`, `XMP-lr:HierarchicalSubject` (`Personnes|Paul`, `Lieux|Bretagne`, le nom seul pour un
+thème), `IPTC:Keywords` ; date `XMP-photoshop:DateCreated` à sa précision (`1985`, `1985:07`…) et, dans les fichiers,
+`EXIF:DateTimeOriginal` / `CreateDate` ; lieu `XMP-iptcCore:Location` ; description `XMP-dc:Description` et, dans les
+fichiers, `EXIF:ImageDescription` / `IPTC:Caption-Abstract`. exiftool écrit dans un fichier temporaire, puis
+le substitue. Après écriture, chaque fichier est relu et la photo recalculée comme au scan (`Scanner.fill`).
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path, PurePosixPath
+
+from sqlalchemy import exists, select
+
+from ..db import Database
+from ..db.models import AlbumTag, DateSource, Photo, PhotoTag, Tag, TagCategory
+from ..images import RAW_EXTS
+from ..metadata import _DATE_RE, exif_datetime, xmp_date
+from . import dates
+from .exiftool import ExifTool
+from .scanner import Entry, Scanner, merge_sidecar, parse_tags
+
+BATCH = 200
+MAX_PHOTOS = 5000
+ROOTS = {TagCategory.PERSON: "Personnes", TagCategory.PLACE: "Lieux"}
+# Une écriture à la fois (et pas pendant un scan) : voir library.job et l'API.
+WRITE_LOCK = threading.Lock()
+UNSET = object()  # champ non modifié (None ou "" = effacé)
+
+
+class WriteError(ValueError):
+    pass
+
+
+def check_name(name: str) -> str:
+    name = " ".join(name.split())
+    if not name or len(name) > 100 or "|" in name or "," in name:
+        raise WriteError(f"nom de tag invalide : {name!r} (1 à 100 caractères, sans « | » ni « , »)")
+    return name
+
+
+def check_text(value: str | None, what: str, limit: int) -> str | None:
+    if value is None:
+        return None
+    value = value.strip()
+    if "\n" in value or "\r" in value:
+        value = " ".join(value.split())
+    if len(value) > limit:
+        raise WriteError(f"{what} trop long ({limit} caractères au plus)")
+    return value or None
+
+
+def check_date(value: str | None) -> str | None:
+    if value is None or not value.strip():
+        return None
+    value = value.strip()
+    m = _DATE_RE.match(value)
+    if m:
+        y, mo, d, hh, mm, ss = (int(v) if v else None for v in m.groups())
+        try:
+            datetime(y, mo or 1, d or 1, hh or 0, mm or 0, ss or 0)  # mois 13, 31 février…
+            return value
+        except ValueError:
+            pass
+    raise WriteError("date invalide : AAAA, AAAA-MM, AAAA-MM-JJ ou AAAA-MM-JJ HH:MM")
+
+
+def hierarchical(category: TagCategory, name: str) -> str:
+    root = ROOTS.get(category)
+    return f"{root}|{name}" if root else name
+
+
+@dataclass
+class Change:
+    """Ce qu'on écrit : tags ajoutés / retirés et champs remplacés (`UNSET` = inchangé, `None` = effacé)."""
+
+    add: list[tuple[TagCategory, str]] = field(default_factory=list)
+    remove: list[tuple[TagCategory, str]] = field(default_factory=list)
+    date: str | None | object = UNSET
+    place: str | None | object = UNSET
+    description: str | None | object = UNSET
+
+    def normalized(self) -> Change:
+        add = sorted({(c, check_name(n)) for c, n in self.add})
+        remove = sorted({(c, check_name(n)) for c, n in self.remove} - set(add))
+        return Change(
+            add=add,
+            remove=remove,
+            date=self.date if self.date is UNSET else check_date(self.date),  # type: ignore[arg-type]
+            place=self.place if self.place is UNSET else check_text(self.place, "lieu", 255),  # type: ignore[arg-type]
+            description=(
+                self.description if self.description is UNSET else check_text(self.description, "description", 2000)  # type: ignore[arg-type]
+            ),
+        )
+
+    def empty(self) -> bool:
+        return not self.add and not self.remove and all(v is UNSET for v in (self.date, self.place, self.description))
+
+    def args(self, in_file: bool) -> list[str]:
+        """Options exiftool. `in_file` : écriture dans l'image (EXIF / IPTC possibles), sinon XMP annexe."""
+        a: list[str] = []
+        for op, tags in (("-=", self.remove), ("+=", self.add)):
+            for category, name in tags:
+                fields = [("XMP-dc:Subject", name), ("XMP-lr:HierarchicalSubject", hierarchical(category, name))]
+                if in_file:
+                    fields.append(("IPTC:Keywords", name))
+                for tag, value in fields:
+                    if op == "+=":
+                        a.append(f"-{tag}-={value}")  # -= avant += : pas de doublon
+                    a.append(f"-{tag}{op}{value}")
+        if self.date is not UNSET:
+            d = self.date
+            a.append(f"-XMP-photoshop:DateCreated={xmp_date(d) if d else ''}")
+            if in_file:
+                full = exif_datetime(d) if d else ""
+                a += [f"-EXIF:DateTimeOriginal={full}", f"-EXIF:CreateDate={full}"]
+        if self.place is not UNSET:
+            a.append(f"-XMP-iptcCore:Location={self.place or ''}")
+            if self.place is None:  # effacer le lieu affiché, quelle que soit sa source
+                a += ["-XMP-photoshop:City=", "-XMP-photoshop:Country="]
+        if self.description is not UNSET:
+            a.append(f"-XMP-dc:Description={self.description or ''}")
+            if in_file:
+                a += [
+                    f"-EXIF:ImageDescription={self.description or ''}",
+                    f"-IPTC:Caption-Abstract={self.description or ''}",
+                ]
+        if in_file and (self.add or self.remove or self.description is not UNSET):
+            a.append("-codedcharacterset=utf8")
+        return a
+
+    def verify(self, meta: dict) -> str | None:
+        """Erreur si le fichier relu ne contient pas ce qui a été écrit."""
+        tags = parse_tags(meta)
+        if not set(self.add) <= tags or tags & set(self.remove):
+            return "tags non écrits"
+        if self.date is not UNSET:
+            got = dates.parse_xmp(meta.get("XMP:DateCreated"))
+            want = dates.parse_xmp(xmp_date(self.date)) if self.date else None  # type: ignore[arg-type]
+            if got != want:
+                return "date non écrite"
+        if self.place is not UNSET and (meta.get("XMP:Location") or None) != self.place:
+            return "lieu non écrit"
+        if self.description is not UNSET and (str(meta.get("XMP:Description") or "") or None) != self.description:
+            return "description non écrite"
+        return None
+
+
+def find_sidecar(src: Path, raw_name: str | None) -> Path | None:
+    """XMP annexe existant d'une photo, avec les mêmes noms que le scanner (`x.xmp`, `x.jpg.xmp`, `x.dng.xmp`)."""
+    try:
+        names = {n.lower(): n for n in os.listdir(src.parent)}
+    except OSError:
+        return None
+    for cand in (f"{src.stem.lower()}.xmp", f"{src.name.lower()}.xmp", f"{(raw_name or '').lower()}.xmp"):
+        if cand in names:
+            return src.parent / names[cand]
+    return None
+
+
+@dataclass
+class Target:
+    photo_id: int
+    uid: str
+    src: Path
+    sidecar: Path | None  # où écrire si annexe (existant ou à créer)
+    create_sidecar: bool = False
+
+
+@dataclass
+class WriteResult:
+    photos: int = 0
+    updated: int = 0
+    failed: list[dict] = field(default_factory=list)
+
+    def as_dict(self) -> dict:
+        return {"photos": self.photos, "updated": self.updated, "failed": self.failed}
+
+
+def plan(library: Path, photos: list[Photo]) -> list[Target]:
+    out = []
+    for p in photos:
+        src = library / p.rel_path
+        raw_name = p.raw_path.rsplit("/", 1)[-1] if p.raw_path else None
+        side = find_sidecar(src, raw_name)
+        if side is not None:
+            out.append(Target(p.id, p.uid, src, side))
+        elif src.suffix.lower() in RAW_EXTS:
+            out.append(Target(p.id, p.uid, src, src.with_suffix(".xmp"), create_sidecar=True))
+        else:
+            out.append(Target(p.id, p.uid, src, None))
+    return out
+
+
+def write(db: Database, library: Path, photo_ids: list[int], change: Change, exiftool: str = "exiftool") -> WriteResult:
+    """Écrit `change` dans les fichiers des photos, les relit, puis met l'index à jour."""
+    change = change.normalized()
+    if change.empty():
+        raise WriteError("rien à modifier")
+    if len(photo_ids) > MAX_PHOTOS:
+        raise WriteError(f"au plus {MAX_PHOTOS} photos à la fois")
+    result = WriteResult(photos=len(photo_ids))
+    if not photo_ids:
+        return result
+    if not WRITE_LOCK.acquire(blocking=False):
+        raise BlockingIOError("une écriture est déjà en cours")
+    try:
+        with db.session() as s:
+            targets = plan(library, list(s.scalars(select(Photo).where(Photo.id.in_(photo_ids)))))
+        with ExifTool(exiftool) as et:
+            for i in range(0, len(targets), BATCH):
+                _batch(db, library, et, targets[i : i + BATCH], change, result)
+        with db.session() as s:
+            _drop_orphans(s, [n for _, n in change.remove])
+    finally:
+        WRITE_LOCK.release()
+    return result
+
+
+def apply_tags(
+    db: Database,
+    library: Path,
+    photo_ids: list[int],
+    add: list[tuple[TagCategory, str]],
+    remove: list[tuple[TagCategory, str]],
+    exiftool: str = "exiftool",
+) -> WriteResult:
+    return write(db, library, photo_ids, Change(add=add, remove=remove), exiftool)
+
+
+def _batch(db: Database, library: Path, et: ExifTool, targets: list[Target], change: Change, result: WriteResult):
+    embedded = [t for t in targets if t.sidecar is None and t.src.is_file()]
+    existing_side = [t for t in targets if t.sidecar is not None and not t.create_sidecar]
+    new_side = [t for t in targets if t.create_sidecar and t.src.is_file()]
+    written = embedded + existing_side + new_side
+    for t in targets:
+        if t not in written:
+            result.failed.append({"uid": t.uid, "error": "fichier absent de la bibliothèque"})
+
+    if embedded:
+        et.run(["-overwrite_original", *change.args(in_file=True), *(str(t.src) for t in embedded)])
+    if existing_side:
+        et.run(["-overwrite_original", *change.args(in_file=False), *(str(t.sidecar) for t in existing_side)])
+    if new_side:
+        # XMP annexe créé à partir du XMP du RAW (s'il en a), plus les changements : `-o %d%f.xmp` = même dossier.
+        creation = Change(add=change.add, date=change.date, place=change.place, description=change.description)
+        et.run(["-o", "%d%f.xmp", *creation.args(in_file=False), *(str(t.src) for t in new_side)])
+
+    metas = et.read([t.src for t in written])
+    side_paths = [t.sidecar for t in written if t.sidecar is not None]
+    sides = dict(zip(side_paths, et.read(side_paths), strict=True))
+    refresher = Scanner(db, library, library, make_thumbs=False)
+    with db.session() as s:
+        folders: dict = {}
+        tags: dict = {}
+        for t, meta in zip(written, metas, strict=True):
+            side_meta = sides.get(t.sidecar, {}) if t.sidecar else {}
+            merged = merge_sidecar(meta, side_meta)
+            if err := change.verify(merged):
+                result.failed.append({"uid": t.uid, "error": f"{err} (fichier en lecture seule ?)"})
+                continue
+            p = s.get(Photo, t.photo_id)
+            st = t.src.stat()
+            side_st = t.sidecar.stat() if t.sidecar is not None and t.sidecar.is_file() else None
+            entry = Entry(
+                rel=PurePosixPath(p.rel_path),
+                path=t.src,
+                size=st.st_size,
+                mtime_ns=st.st_mtime_ns,
+                raw_rel=p.raw_path,
+                sidecar=t.sidecar if side_st else None,
+                sidecar_mtime_ns=side_st.st_mtime_ns if side_st else None,
+            )
+            with s.no_autoflush:
+                refresher.fill(s, p, entry, merged, folders, tags)
+            if change.date is not UNSET and change.date:
+                p.date_source = DateSource.MANUAL
+            result.updated += 1
+
+
+def _drop_orphans(s, names: list[str]) -> None:
+    if not names:
+        return
+    for tag in s.scalars(select(Tag).where(Tag.name.in_(names))):
+        used = s.scalar(select(exists().where(PhotoTag.tag_id == tag.id))) or s.scalar(
+            select(exists().where(AlbumTag.tag_id == tag.id))
+        )
+        if not used:
+            s.delete(tag)

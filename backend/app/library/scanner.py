@@ -323,7 +323,7 @@ class Scanner:
                 if is_new:
                     photo = Photo(uid=photo_id(entry.rel), rel_path=rel)
                 with s.no_autoflush:  # la photo n'est écrite qu'une fois complète (dossier, date…)
-                    self._fill(s, photo, entry, meta, folders, tags)
+                    self.fill(s, photo, entry, meta, folders, tags)
                 if is_new:
                     s.add(photo)
                     stats.added += 1
@@ -332,7 +332,8 @@ class Scanner:
                 jobs.append((entry.path, photo.uid))
         return jobs if self.make_thumbs else []
 
-    def _fill(self, s: Session, photo: Photo, entry: Entry, meta: dict, folders: dict, tags: dict) -> None:
+    def fill(self, s: Session, photo: Photo, entry: Entry, meta: dict, folders: dict, tags: dict) -> None:
+        """Renseigne une photo de l'index d'après son fichier (aussi utilisé après une écriture, library.writer)."""
         photo.folder_id = self._folder(s, entry.rel.parent.as_posix() if entry.rel.parent.parts else "", folders)
         photo.size, photo.mtime_ns = entry.size, entry.mtime_ns
         photo.sidecar_mtime_ns, photo.raw_path = entry.sidecar_mtime_ns, entry.raw_rel
