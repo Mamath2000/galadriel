@@ -3,6 +3,7 @@ import ImportView from "./import/ImportView";
 import { fmt, library, photos, type ScanStatus, type Summary } from "./library/api";
 import { YearsView, YearView } from "./library/Explorer";
 import { PhotoGrid } from "./library/PhotoGrid";
+import { AlbumPage, Albums } from "./library/Albums";
 import { Folders } from "./library/Folders";
 import { SearchPage, TagPage } from "./library/Results";
 import { Timeline } from "./library/Timeline";
@@ -13,7 +14,7 @@ const VIEWS: { label: string; route: Route; match: Route["name"][] }[] = [
   { label: "Explorer", route: { name: "years" }, match: ["years", "year"] },
   { label: "Chronologie", route: { name: "timeline" }, match: ["timeline"] },
   { label: "Dossiers", route: { name: "folders" }, match: ["folders", "folder"] },
-  { label: "Albums", route: { name: "albums" }, match: ["albums"] },
+  { label: "Albums", route: { name: "albums" }, match: ["albums", "album"] },
 ];
 
 export default function App() {
@@ -115,6 +116,8 @@ export default function App() {
         <ImportView />
       ) : route.name === "timeline" ? (
         <Timeline year={route.year} month={route.month} filter={route.filter} version={version} />
+      ) : route.name === "albums" ? (
+        <Albums edit={route.edit} version={version} onChanged={changed} />
       ) : route.name === "folders" || route.name === "folder" ? (
         <Folders id={route.name === "folder" ? route.id : undefined} version={version} />
       ) : (
@@ -154,25 +157,11 @@ function Page({ route, version, onScan }: { route: Route; version: number; onSca
       return <SearchPage q={route.q} version={version} />;
     case "tag":
       return <TagPage id={route.id} version={version} />;
-    case "albums":
-      return <Soon title="Albums" ticket="#399" />;
+    case "album":
+      return <AlbumPage id={route.id} version={version} />;
     default:
       return null;
   }
-}
-
-function Soon({ title, ticket }: { title: string; ticket: string }) {
-  return (
-    <>
-      <div className="page-head">
-        <div>
-          <div className="crumb">Galadriel</div>
-          <h1>{title}</h1>
-        </div>
-      </div>
-      <div className="notice">Cet écran n'est pas encore construit (homelab{ticket}).</div>
-    </>
-  );
 }
 
 function Sidebar({ route, summary, scan, onScan }: { route: Route; summary: Summary | null; scan: ScanStatus | null; onScan: () => void }) {
@@ -199,13 +188,16 @@ function Sidebar({ route, summary, scan, onScan }: { route: Route; summary: Summ
         <h2>Albums</h2>
         {summary?.albums.length ? (
           summary.albums.slice(0, 6).map((a) => (
-            <div key={a.id} className="side-item">
+            <a key={a.id} className="side-item" href={href({ name: "album", id: a.id })} aria-current={route.name === "album" && route.id === a.id ? "page" : undefined}>
               {a.name}
-            </div>
+            </a>
           ))
         ) : (
           <div className="side-note">Aucun album pour l'instant.</div>
         )}
+        <a className="side-item accent" href={href({ name: "albums" })}>
+          Voir les albums
+        </a>
       </div>
       <div className="side-foot">
         {running && st ? (

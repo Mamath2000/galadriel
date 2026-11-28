@@ -10,7 +10,7 @@ from __future__ import annotations
 import base64
 import os
 import threading
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Literal
 
@@ -22,7 +22,7 @@ from sqlalchemy import Select, and_, exists, func, or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..db import Database, queries
-from ..db.models import Album, DatePrecision, Favorite, Folder, Photo, PhotoTag, Tag, TagCategory
+from ..db.models import Album, AlbumMatch, DatePrecision, Favorite, Folder, Photo, PhotoTag, Tag, TagCategory
 from ..images import load_image
 from . import search, thumbs, writer
 from .job import ScanJob
@@ -160,6 +160,59 @@ class PhotoEdit(BaseModel):
     description: str | None = Field(None, max_length=2000)
 
 
+class AlbumRule(BaseModel):
+    """Règle d'un album : des tags existants (tous ou l'un d'eux), période facultative en années."""
+
+    match: AlbumMatch = AlbumMatch.ALL
+    tags: list[int] = Field(min_length=1, max_length=20)
+    year_from: int | None = Field(None, ge=1800, le=2100)
+    year_to: int | None = Field(None, ge=1800, le=2100)
+
+
+class AlbumBody(AlbumRule):
+    name: str = Field(min_length=1, max_length=100)
+
+
+def _period(rule: AlbumRule) -> tuple[date | None, date | None]:
+    if rule.year_from and rule.year_to and rule.year_from > rule.year_to:
+        raise HTTPException(422, "période : « de » après « à »")
+    return (
+        date(rule.year_from, 1, 1) if rule.year_from else None,
+        date(rule.year_to, 12, 31) if rule.year_to else None,
+    )
+
+
+def _rule(s: Session, rule: AlbumRule):
+    ids = sorted(set(rule.tags))
+    found = set(s.scalars(select(Tag.id).where(Tag.id.in_(ids))))
+    if found != set(ids):
+        raise HTTPException(422, "tag inconnu dans la règle")
+    return queries.rule_condition(ids, len(ids), rule.match, *_period(rule))
+
+
+def _stats(s: Session, cond, covers: int) -> dict:
+    count, first, last, folders = s.execute(
+        select(
+            func.count(), func.min(Photo.year), func.max(Photo.year), func.count(func.distinct(Photo.folder_id))
+        ).where(cond)
+    ).one()
+    cover = list(s.scalars(select(Photo.uid).where(cond).order_by(Photo.uid).limit(covers)))
+    return {"count": count, "cover": cover, "first_year": first, "last_year": last, "folders": folders}
+
+
+def _album_out(s: Session, a: Album) -> dict:
+    return {
+        "id": a.id,
+        "name": a.name,
+        "match": a.match.value,
+        "year_from": a.date_from.year if a.date_from else None,
+        "year_to": a.date_to.year if a.date_to else None,
+        "tags": [{"id": t.id, "name": t.name, "category": t.category.value} for t in a.tags],
+        "created_at": a.created_at.isoformat() if a.created_at else None,
+        **_stats(s, queries.album_condition(a), 3),
+    }
+
+
 def _photo_item_date(p: Photo | None) -> dict | None:
     if p is None:
         return None
@@ -264,6 +317,7 @@ def create_router(
         month: int | None = Query(None, ge=0, le=12, description="0 = photos datées de l'année seulement"),
         folder: int | None = None,
         tag: int | None = None,
+        album: int | None = None,
         undated: bool = False,
         favorites: bool = False,
         place: bool = False,
@@ -285,6 +339,11 @@ def create_router(
         with db.session() as s:
             if folder is not None and (cond := _in_folder(s, folder)) is not None:
                 q = q.where(cond)
+            if album is not None:
+                a = s.get(Album, album)
+                if a is None:
+                    raise HTTPException(404, "album introuvable")
+                q = q.where(queries.album_condition(a))
             return _page(s, q, cursor, limit, sort)
 
     @r.get("/folders")
@@ -389,6 +448,69 @@ def create_router(
         except BlockingIOError as e:
             raise HTTPException(409, str(e)) from None
         return result.as_dict()
+
+    @r.get("/albums")
+    def albums(sort: Literal["name", "count", "recent"] = "name"):
+        """Albums avec leur règle, leur nombre de photos, 3 photos de couverture et leur période réelle."""
+        with db.session() as s:
+            out = [_album_out(s, a) for a in s.scalars(select(Album).options(selectinload(Album.tags)))]
+        key = {
+            "name": lambda a: a["name"].lower(),
+            "count": lambda a: -a["count"],
+            "recent": lambda a: a["created_at"] or "",
+        }[sort]
+        return sorted(out, key=key, reverse=sort == "recent")
+
+    @r.get("/albums/{album_id}")
+    def album(album_id: int):
+        with db.session() as s:
+            a = s.get(Album, album_id)
+            if a is None:
+                raise HTTPException(404, "album introuvable")
+            return _album_out(s, a)
+
+    @r.post("/albums/preview")
+    def album_preview(rule: AlbumRule):
+        """Ce que donnerait une règle, avant de l'enregistrer : nombre, 8 photos, années et nombre de dossiers."""
+        with db.session() as s:
+            return _stats(s, _rule(s, rule), 8)
+
+    def save_album(s: Session, a: Album, body: AlbumBody) -> dict:
+        name = " ".join(body.name.split())
+        clash = s.scalar(select(Album).where(func.lower(Album.name) == name.lower(), Album.id != (a.id or -1)))
+        if clash is not None:
+            raise HTTPException(409, f"un album s'appelle déjà « {clash.name} »")
+        _rule(s, body)
+        a.name, a.match = name, body.match
+        a.date_from, a.date_to = _period(body)
+        a.tags = list(s.scalars(select(Tag).where(Tag.id.in_(set(body.tags)))))
+        s.add(a)
+        s.flush()
+        s.refresh(a)
+        return _album_out(s, a)
+
+    @r.post("/albums", status_code=201)
+    def create_album(body: AlbumBody):
+        """Crée un album (base seulement : aucun fichier n'est modifié)."""
+        with db.session() as s:
+            return save_album(s, Album(), body)
+
+    @r.put("/albums/{album_id}")
+    def update_album(album_id: int, body: AlbumBody):
+        with db.session() as s:
+            a = s.get(Album, album_id)
+            if a is None:
+                raise HTTPException(404, "album introuvable")
+            return save_album(s, a, body)
+
+    @r.delete("/albums/{album_id}", status_code=204)
+    def delete_album(album_id: int):
+        """Supprime l'album ; ses tags et les photos ne sont pas touchés."""
+        with db.session() as s:
+            a = s.get(Album, album_id)
+            if a is None:
+                raise HTTPException(404, "album introuvable")
+            s.delete(a)
 
     @r.get("/tags")
     def tags(category: TagCategory | None = None):

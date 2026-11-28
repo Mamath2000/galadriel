@@ -111,6 +111,36 @@ export interface TagResult {
   failed: { uid: string; error: string }[];
 }
 
+export interface AlbumInfo {
+  id: number;
+  name: string;
+  match: "all" | "any";
+  year_from: number | null;
+  year_to: number | null;
+  tags: { id: number; name: string; category: TagCategory }[];
+  created_at: string | null;
+  count: number;
+  cover: string[];
+  first_year: number | null;
+  last_year: number | null;
+  folders: number;
+}
+
+export interface AlbumRule {
+  match: "all" | "any";
+  tags: number[];
+  year_from: number | null;
+  year_to: number | null;
+}
+
+export interface AlbumPreview {
+  count: number;
+  cover: string[];
+  first_year: number | null;
+  last_year: number | null;
+  folders: number;
+}
+
 export interface TagInfo {
   id: number;
   name: string;
@@ -133,11 +163,25 @@ export interface ScanStatus {
   } | null;
 }
 
+/** Message d'erreur de l'API : `detail` texte, ou liste d'erreurs de validation (422 de FastAPI). */
+async function failure(r: Response): Promise<Error> {
+  const body = await r.json().catch(() => ({}));
+  const d = body.detail;
+  if (Array.isArray(d)) return new Error(d.map((e: { msg?: string }) => e.msg ?? String(e)).join(" ; "));
+  return new Error(typeof d === "string" ? d : r.statusText);
+}
+
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, init);
-  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail ?? r.statusText);
+  if (!r.ok) throw await failure(r);
   return r.json();
 }
+
+const json = (method: string, body: unknown): RequestInit => ({
+  method,
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
 
 export interface PhotoFilter {
   year?: number;
@@ -145,6 +189,7 @@ export interface PhotoFilter {
   undated?: boolean;
   folder?: number;
   tag?: number;
+  album?: number;
   place?: boolean; // lieu ou GPS
   imprecise?: boolean; // date à l'année ou au mois seulement
   favorites?: boolean;
@@ -157,6 +202,7 @@ function filterParams(f: PhotoFilter, q: URLSearchParams) {
   if (f.undated) q.set("undated", "true");
   if (f.folder !== undefined) q.set("folder", String(f.folder));
   if (f.tag !== undefined) q.set("tag", String(f.tag));
+  if (f.album !== undefined) q.set("album", String(f.album));
   if (f.place) q.set("place", "true");
   if (f.imprecise) q.set("imprecise", "true");
   if (f.favorites) q.set("favorites", "true");
@@ -181,6 +227,15 @@ export const library = {
   folders: () => call<FolderInfo[]>("/api/library/folders"),
   tags: () => call<TagInfo[]>("/api/library/tags"),
   folder: (id: number) => call<FolderDetail>(`/api/library/folders/${id}`),
+  albums: (sort: "name" | "count" | "recent" = "name") => call<AlbumInfo[]>(`/api/library/albums?sort=${sort}`),
+  album: (id: number) => call<AlbumInfo>(`/api/library/albums/${id}`),
+  albumPreview: (rule: AlbumRule) => call<AlbumPreview>("/api/library/albums/preview", json("POST", rule)),
+  saveAlbum: (id: number | null, body: AlbumRule & { name: string }) =>
+    call<AlbumInfo>(id === null ? "/api/library/albums" : `/api/library/albums/${id}`, json(id === null ? "POST" : "PUT", body)),
+  deleteAlbum: async (id: number) => {
+    const r = await fetch(`/api/library/albums/${id}`, { method: "DELETE" });
+    if (!r.ok) throw await failure(r);
+  },
   photo: (uid: string) => call<PhotoDetail>(`/api/library/photos/${uid}`),
   editPhoto: (uid: string, fields: { date?: string | null; place?: string | null; description?: string | null }) =>
     call<PhotoDetail>(`/api/library/photos/${uid}`, {
@@ -190,7 +245,7 @@ export const library = {
     }),
   favorite: async (uid: string, on: boolean) => {
     const r = await fetch(`/api/library/photos/${uid}/favorite`, { method: on ? "PUT" : "DELETE" });
-    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail ?? r.statusText);
+    if (!r.ok) throw await failure(r);
   },
   image: (uid: string) => `/api/library/photos/${uid}/image`,
   original: (uid: string, raw = false) => `/api/library/photos/${uid}/original${raw ? "?raw=true" : ""}`,

@@ -18,6 +18,8 @@ navigateur fonctionne.
 | Recherche | `#/recherche?q=…` | Ce que la requête a compris, suggestions (années, dossiers, tags), photos trouvées. Syntaxe : [Recherche](bibliotheque.md#recherche) |
 | Dossiers | `#/dossiers`, `#/dossier/<id>` | Voir ci-dessous |
 | Tag | `#/tag/<id>` | Photos d'un tag |
+| Albums | `#/albums`, `#/albums?modifier=nouveau\|<id>` | Voir ci-dessous |
+| Album | `#/album/<id>` | Règle de l'album, puis ses photos ; « Modifier la règle » |
 | Date à préciser | `#/a-dater` | Photos sans date |
 | Importer | `#/importer` | Boîte d'arrivée, recadrage, métadonnées, export (en attendant l'assistant d'import) |
 
@@ -39,6 +41,27 @@ La colonne de gauche donne le nombre de photos, de favoris et de photos sans dat
 
 Un tag a un nom et une catégorie (thème, personne, lieu) ; un tag existant proposé à la saisie reprend sa catégorie.
 **Les tags sont écrits dans les fichiers** : voir [Écriture dans les fichiers](bibliotheque.md#écriture-dans-les-fichiers).
+
+## Albums
+
+Un album est **une règle sur des tags**, rien d'autre : il se remplit tout seul, taguer une photo suffit pour qu'elle
+y entre. Les personnes sont des tags (pas de reconnaissance de visage).
+
+- **Tags** à gauche, groupés en Thèmes, Lieux et Personnes, avec leur nombre de photos et un filtre ; un clic ouvre
+  les photos du tag.
+- **Albums** en cartes : 3 photos, nombre de photos, règle (« Noël et Paul », « Bretagne ou Normandie ») et période ;
+  tri par nom, par nombre de photos ou du plus récent.
+- **Nouvel album** / **Modifier la règle** : panneau à droite.
+
+| Champ | |
+|---|---|
+| Nom | unique (sans tenir compte des majuscules) |
+| Tags demandés | parmi les tags existants (pour en créer un, taguer d'abord une photo) |
+| Les photos doivent avoir tous ces tags | coché : tous les tags ; décoché : l'un d'eux suffit |
+| De / À | années, facultatives ; une photo datée moins précisément que la période en reste exclue |
+
+L'aperçu (nombre de photos, 8 photos, années, nombre de dossiers) suit la saisie. Un album n'existe que dans la base,
+sauvegardé par l'export JSON : le créer, le modifier ou le supprimer ne touche à aucun fichier ni à aucun tag.
 
 ## Visionneuse
 

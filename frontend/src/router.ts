@@ -10,7 +10,8 @@ export type Route =
   | { name: "folder"; id: number }
   | { name: "tag"; id: number }
   | { name: "folders" }
-  | { name: "albums" }
+  | { name: "albums"; edit?: number | "new" }
+  | { name: "album"; id: number }
   | { name: "import" };
 
 /** Filtres de la chronologie, tels qu'écrits dans l'URL (`?filtre=lieu`). */
@@ -44,8 +45,14 @@ export function parse(hash: string): Route {
     }
     case "dossiers":
       return { name: "folders" };
-    case "albums":
-      return { name: "albums" };
+    case "albums": {
+      const e = new URLSearchParams(query).get("modifier");
+      return { name: "albums", edit: e === "nouveau" ? "new" : num(e ?? undefined) };
+    }
+    case "album": {
+      const id = num(a);
+      return id ? { name: "album", id } : { name: "albums" };
+    }
     case "importer":
       return { name: "import" };
     default:
@@ -75,7 +82,9 @@ export function href(r: Route): string {
     case "folders":
       return "#/dossiers";
     case "albums":
-      return "#/albums";
+      return r.edit === undefined ? "#/albums" : `#/albums?modifier=${r.edit === "new" ? "nouveau" : r.edit}`;
+    case "album":
+      return `#/album/${r.id}`;
     case "import":
       return "#/importer";
   }

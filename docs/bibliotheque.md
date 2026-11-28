@@ -83,12 +83,16 @@ Une photo déplacée ou renommée est vue comme une suppression suivie d'un ajou
 | `GET /api/library/summary` | Total, photos sans date, favoris, première et dernière année, albums |
 | `GET /api/library/years` | Par année : nombre, répartition sur les 12 mois (frise), photos datées de l'année seulement, 4 photos de couverture |
 | `GET /api/library/years/{année}` | Les 12 mois (nombre, 3 photos de couverture) et le « mois inconnu » (photos datées de l'année seulement) ; filtres `place`, `imprecise`, `favorites` |
-| `GET /api/library/photos` | Photos dans l'ordre chronologique, sans date à la fin. Filtres `year`, `month` (`0` = mois inconnu), `undated`, `folder` (sous-dossiers compris), `tag`, `favorites`, `place` (lieu ou GPS), `imprecise` (date à l'année ou au mois) ; tri `sort=date` (défaut) ou `sort=name` (chemin) ; chaque photo porte son dossier (`folder_id`, `folder`) ; pagination par curseur opaque (`next`), `limit` ≤ 500 |
+| `GET /api/library/photos` | Photos dans l'ordre chronologique, sans date à la fin. Filtres `year`, `month` (`0` = mois inconnu), `undated`, `folder` (sous-dossiers compris), `tag`, `album`, `favorites`, `place` (lieu ou GPS), `imprecise` (date à l'année ou au mois) ; tri `sort=date` (défaut) ou `sort=name` (chemin) ; chaque photo porte son dossier (`folder_id`, `folder`) ; pagination par curseur opaque (`next`), `limit` ≤ 500 |
 | `GET /api/library/folders` | Tous les dossiers : nombre de photos directes (`count`), sous-dossiers compris (`total`), nombre de sous-dossiers ; `?parent=` pour un seul niveau |
 | `GET /api/library/folders/{id}` | Un dossier : fil d'Ariane, sous-dossiers (total, 4 photos de couverture), tags de ses photos avec leur nombre, première et dernière date (sous-dossiers compris) |
 | `PATCH /api/library/photos/{uid}` | Modifie `date`, `place`, `description` (champ absent : inchangé ; `null` : effacé), écrits dans le fichier ; rend le détail à jour |
 | `PUT` / `DELETE /api/library/photos/{uid}/favorite` | Pose / retire le favori (base seulement) |
 | `POST /api/library/tags/apply` | Ajoute (`add`) et retire (`remove`) des tags `{name, category}` sur des photos (`uids`) ou tout un dossier (`folder`, sous-dossiers compris), 5 000 photos au plus ; `409` pendant un scan |
+| `GET /api/library/albums` | Albums (règle, nombre de photos, 3 photos, années, dossiers) ; `?sort=name\|count\|recent` |
+| `GET /api/library/albums/{id}` | Un album |
+| `POST /api/library/albums/preview` | Ce que donnerait une règle `{match, tags, year_from, year_to}` : nombre, 8 photos, années, dossiers |
+| `POST /api/library/albums`, `PUT` / `DELETE /api/library/albums/{id}` | Créer (`{name, match, tags, year_from, year_to}`), modifier, supprimer ; `409` si le nom est pris. Base seulement |
 | `GET /api/library/tags` | Tags avec leur nombre de photos ; `?category=theme\|place\|person` |
 | `GET /api/library/search?q=` | Recherche (voir ci-dessous), paginée comme `photos` ; la première page porte des suggestions (années, dossiers, tags) |
 | `GET /api/library/photos/{uid}` | Détail : fichier, dossier, RAW associé, dimensions, date (précision, source), description, lieu, GPS, tags, favori, albums dont la photo fait partie |
