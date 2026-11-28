@@ -1,4 +1,5 @@
 """API FastAPI de Galadriel."""
+
 from __future__ import annotations
 
 import os
@@ -17,7 +18,10 @@ from .service import Service, safe_group
 
 class ExportRequest(BaseModel):
     corners: list[tuple[float, float]] | None = Field(
-        None, min_length=4, max_length=4, description="4 coins normalisés (0..1) : HG, HD, BD, BG ; absent = image entière"
+        None,
+        min_length=4,
+        max_length=4,
+        description="4 coins normalisés (0..1) : HG, HD, BD, BG ; absent = image entière",
     )
     group: str
     metadata: Metadata = Metadata()
@@ -99,10 +103,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 results.append({"id": pid, "error": "photo introuvable"})
             except Exception as e:  # noqa: BLE001 - on rapporte l'erreur photo par photo
                 results.append({"id": pid, "error": str(e)})
-        return {"results": results, "ok": sum("path" in r for r in results), "failed": sum("error" in r for r in results)}
+        return {
+            "results": results,
+            "ok": sum("path" in r for r in results),
+            "failed": sum("error" in r for r in results),
+        }
 
     static = os.environ.get("GALADRIEL_STATIC")
     if static and Path(static).is_dir():
         app.mount("/", StaticFiles(directory=static, html=True), name="web")
     return app
-

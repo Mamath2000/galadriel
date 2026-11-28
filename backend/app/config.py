@@ -1,4 +1,5 @@
 """Configuration lue depuis les variables d'environnement."""
+
 from __future__ import annotations
 
 import os
@@ -13,7 +14,7 @@ class Settings:
     data: Path
 
     @classmethod
-    def from_env(cls) -> "Settings":
+    def from_env(cls) -> Settings:
         return cls(
             inbox=Path(os.environ.get("GALADRIEL_INBOX", "./data/inbox")).resolve(),
             export=Path(os.environ.get("GALADRIEL_EXPORT", "./data/export")).resolve(),

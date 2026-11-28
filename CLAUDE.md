@@ -14,11 +14,12 @@ Back **FastAPI** (`backend/`), front **React + Vite + TypeScript** (`frontend/`)
 
 ## Commandes
 
-- Back : `cd backend && pip install -e '.[dev]' && pytest` ; lancement : `uvicorn app.main:create_app --factory`.
-- Front : `cd frontend && npm install && npm run dev` (proxy `/api` vers `GALADRIEL_API`) ; `npm run build` vérifie les types.
-- `exiftool` doit être installé (`libimage-exiftool-perl`) ; les tests d'export sont ignorés sans lui.
+`make help` liste tout. `make install`, `make dev` (API + interface), `make demo` (scans fictifs), `make check` (lint + tests + build).
+Back : venv `backend/.venv`, ruff (format + règles) et pytest. Front : `tsc` et vite.
+`exiftool` doit être installé ; les tests d'export sont ignorés sans lui.
 
 ## Ports
 
-Ne pas changer un port sans le dire : si un port est déjà utilisé, s'arrêter, indiquer quel processus l'occupe
+Les ports (API 8000, interface 5173) sont figés dans `.env.local` (gitignoré, `override`) : ne jamais les passer en ligne
+de commande à `make dev` / `make start`. Si un port est déjà utilisé, s'arrêter, indiquer quel processus l'occupe
 (`ss -ltnp`) et demander à l'utilisateur plutôt que d'en prendre un autre.

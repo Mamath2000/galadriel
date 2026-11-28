@@ -7,3 +7,5 @@ frontend/dist/
 .env
 data/
 *.egg-info/
+.env.local
+.ruff_cache/

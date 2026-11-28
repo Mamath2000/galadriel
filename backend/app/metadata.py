@@ -1,4 +1,5 @@
 """Écriture des métadonnées (EXIF/XMP) via exiftool."""
+
 from __future__ import annotations
 
 import re

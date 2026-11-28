@@ -4,6 +4,7 @@ Ces fichiers sont déjà dématricés (3 composantes par pixel, 14 bits). On les
 puis on applique balance des blancs de la prise de vue et matrice de couleur du DNG pour obtenir du sRGB.
 Limites : les opcodes de correction (GainMap : ombrage de l'objectif) ne sont pas appliqués.
 """
+
 from __future__ import annotations
 
 import io

@@ -1,0 +1,87 @@
+# Makefile pour Galadriel — `make` ou `make help` liste les commandes
+.PHONY: help install dev start stop logs demo lint fmt test build check clean docker-build version
+.DEFAULT_GOAL := help
+
+VERSION := $(shell cat VERSION 2>/dev/null || echo 0.1.0)
+# Réglages propres à cette machine (gitignoré) : ports figés par `override`, ex. :
+#   override PORT := 8000
+#   override WEB_PORT := 5173
+-include .env.local
+# Ne jamais passer PORT / WEB_PORT en ligne de commande : les fixer dans .env.local.
+PORT     ?= 8000
+WEB_PORT ?= 5173
+LOG      ?= info
+DATA     ?= $(CURDIR)/data
+LOG_FILE ?= $(DATA)/galadriel.log
+VENV     := $(CURDIR)/backend/.venv
+PY       := $(VENV)/bin/python
+RUN_ENV  := export GALADRIEL_INBOX=$(DATA)/inbox GALADRIEL_EXPORT=$(DATA)/export GALADRIEL_DATA=$(DATA)/state GALADRIEL_API=http://127.0.0.1:$(PORT);
+
+help: ## Affiche cette aide
+	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[32m%-22s\033[0m %s\n", $$1, $$2}'
+
+version: ## Affiche la version courante
+	@echo $(VERSION)
+
+# --- Installation et développement -------------------------------------------
+
+install: ## Installe les dépendances (venv Python backend/.venv, npm ci du front) et vérifie exiftool
+	@command -v exiftool >/dev/null || { echo "exiftool manquant : sudo apt install libimage-exiftool-perl"; exit 1; }
+	@command -v python3 >/dev/null || { echo "python3 manquant (>= 3.11)"; exit 1; }
+	@python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || { echo "Python >= 3.11 requis"; exit 1; }
+	python3 -m venv $(VENV)
+	$(PY) -m pip install --quiet --upgrade pip
+	$(PY) -m pip install --quiet -e 'backend[dev]'
+	cd frontend && npm ci
+
+dev: ## Lance l'API (rechargement auto) + l'interface Vite ; Ctrl-C arrête tout
+	@[ -x $(PY) ] || { echo "Dépendances absentes : make install"; exit 1; }
+	@mkdir -p $(DATA)/inbox $(DATA)/export $(DATA)/state
+	@echo "api : http://localhost:$(PORT)   ·   interface : http://localhost:$(WEB_PORT)   ·   scans à déposer dans $(DATA)/inbox"
+	@$(RUN_ENV) trap 'trap - INT TERM; kill 0' INT TERM; \
+		(cd backend && $(PY) -m uvicorn app.main:create_app --factory --reload --host 0.0.0.0 --port $(PORT) --log-level $(LOG)) & \
+		(cd frontend && npm run dev -- --host 0.0.0.0 --port $(WEB_PORT) --strictPort) & \
+		wait
+
+start: build ## Build du front puis API seule comme en production (interface servie sur le port de l'API)
+	@mkdir -p $(DATA)/inbox $(DATA)/export $(DATA)/state
+	@$(RUN_ENV) export GALADRIEL_STATIC=$(CURDIR)/frontend/dist; \
+		cd backend && $(PY) -m uvicorn app.main:create_app --factory --host 0.0.0.0 --port $(PORT) --log-level $(LOG) 2>&1 | tee -a $(LOG_FILE)
+
+logs: ## Suit le journal de `make start` (data/galadriel.log) : make logs [N=100]
+	@tail -n $${N:-100} -f $(LOG_FILE)
+
+stop: ## Arrête l'API et l'interface lancées par make dev / make start (processus de backend/ et frontend/ de ce dépôt)
+	@pids=$$(for p in $$(pgrep -u "$$(id -u)" -f 'uvicorn|vite|npm'); do \
+		case "$$(readlink /proc/$$p/cwd 2>/dev/null)" in $(CURDIR)/backend|$(CURDIR)/frontend) echo $$p;; esac; \
+	done); \
+	if [ -z "$$pids" ]; then echo "Rien à arrêter"; exit 0; fi; \
+	kill $$pids 2>/dev/null; sleep 1; echo "Arrêté :" $$pids
+
+demo: ## Dépose 3 scans fictifs dans la boîte d'arrivée (data/inbox) pour voir l'interface
+	@mkdir -p $(DATA)/inbox
+	$(PY) tools/demo_scans.py $(DATA)/inbox
+
+# --- Qualité -------------------------------------------------------------------
+
+fmt: ## Formate le code Python (ruff)
+	cd backend && $(PY) -m ruff format app tests
+
+lint: ## Vérifications statiques : ruff (format + règles) et typage du front (tsc)
+	cd backend && $(PY) -m ruff format --check app tests
+	cd backend && $(PY) -m ruff check app tests
+	cd frontend && npx tsc --noEmit
+
+test: ## Tests unitaires du back (pytest)
+	cd backend && $(PY) -m pytest -q
+
+build: ## Build du front (frontend/dist)
+	cd frontend && npm run build
+
+check: lint test build ## Tout ce que lance la CI : lint + tests + build
+
+clean: ## Supprime les artefacts de build
+	rm -rf frontend/dist backend/.pytest_cache backend/.ruff_cache
+
+docker-build: ## Construit l'image locale galadriel:latest
+	docker build -t galadriel:latest .

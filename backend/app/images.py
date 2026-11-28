@@ -1,4 +1,5 @@
 """Lecture des images (JPEG/PNG/HEIC... et RAW DNG) et traitement géométrique."""
+
 from __future__ import annotations
 
 from pathlib import Path

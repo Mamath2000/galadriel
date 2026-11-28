@@ -1,11 +1,11 @@
-import subprocess
 import json
+import subprocess
 
 import pytest
+from conftest import make_scan
 
 from app.metadata import exif_datetime, exiftool_available
 from app.service import safe_group
-from conftest import make_scan
 
 
 def test_exif_datetime_partial():

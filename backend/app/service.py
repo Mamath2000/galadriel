@@ -1,4 +1,5 @@
 """Catalogue de la boîte d'arrivée, aperçus et export."""
+
 from __future__ import annotations
 
 import hashlib

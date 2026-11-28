@@ -32,16 +32,23 @@ Sur Android, utilisez **Syncthing-Fork** et partagez le dossier de scans vers `d
 
 ## Développement
 
-```bash
-# back
-cd backend && pip install -e '.[dev]' && pytest
-uvicorn app.main:create_app --factory --reload
+Prérequis : Python ≥ 3.11, Node.js ≥ 22, `exiftool` (`sudo apt install libimage-exiftool-perl`), GNU Make.
 
-# front (dans un autre terminal)
-cd frontend && npm install && npm run dev
+```bash
+make install   # venv Python (backend/.venv) + npm ci
+make demo      # 3 scans fictifs dans data/inbox (ou déposez vos propres scans, DNG compris)
+make dev       # API (rechargement auto) + interface ; Ctrl-C arrête tout
 ```
 
-Il faut `exiftool` sur la machine (`apt install libimage-exiftool-perl`).
+L'API écoute sur le port 8000 et l'interface sur le 5173. Pour les changer, créez un `.env.local` (gitignoré) :
+
+```make
+override PORT := 8000
+override WEB_PORT := 5173
+```
+
+`make help` liste toutes les commandes (`start`, `stop`, `logs`, `fmt`, `lint`, `test`, `build`, `check`, `docker-build`).
+`make check` (lint + tests + build) est ce que doit lancer la CI.
 
 ## Feuille de route
 

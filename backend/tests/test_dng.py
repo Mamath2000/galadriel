@@ -1,8 +1,8 @@
 import pytest
+from conftest import make_linear_dng
 from PIL import Image
 
 from app import dng, images
-from conftest import make_linear_dng
 
 
 @pytest.fixture
