@@ -12,6 +12,14 @@ class Settings:
     inbox: Path
     export: Path
     data: Path
+    # Bibliothèque : arborescence de référence, indexée par la base (jamais modifiée par l'index).
+    library: Path = Path("./data/library")
+    # URL SQLAlchemy ; vide = SQLite dans `data/galadriel.db`. Ex. : postgresql+psycopg://user@host/galadriel
+    db_url: str = ""
+
+    @property
+    def database_url(self) -> str:
+        return self.db_url or f"sqlite:///{self.data / 'galadriel.db'}"
 
     @classmethod
     def from_env(cls) -> Settings:
@@ -19,4 +27,6 @@ class Settings:
             inbox=Path(os.environ.get("GALADRIEL_INBOX", "./data/inbox")).resolve(),
             export=Path(os.environ.get("GALADRIEL_EXPORT", "./data/export")).resolve(),
             data=Path(os.environ.get("GALADRIEL_DATA", "./data/state")).resolve(),
+            library=Path(os.environ.get("GALADRIEL_LIBRARY", "./data/library")).resolve(),
+            db_url=os.environ.get("GALADRIEL_DB_URL", ""),
         )

@@ -1,5 +1,6 @@
 # Makefile pour Galadriel — `make` ou `make help` liste les commandes
-.PHONY: help install dev start stop logs demo lint fmt test build check clean docker-build version
+.PHONY: help install dev start stop logs demo lint fmt test build check clean docker-build version \
+        db-upgrade db-check db-revision db-reset db-export db-import db-rebuild
 .DEFAULT_GOAL := help
 
 VERSION := $(shell cat VERSION 2>/dev/null || echo 0.1.0)
@@ -12,10 +13,12 @@ PORT     ?= 8000
 WEB_PORT ?= 5173
 LOG      ?= info
 DATA     ?= $(CURDIR)/data
+# Bibliothèque indexée (référence, jamais modifiée par l'index) ; exemple local dans data-images/ (gitignoré)
+LIBRARY  ?= $(CURDIR)/data-images
 LOG_FILE ?= $(DATA)/galadriel.log
 VENV     := $(CURDIR)/backend/.venv
 PY       := $(VENV)/bin/python
-RUN_ENV  := export GALADRIEL_INBOX=$(DATA)/inbox GALADRIEL_EXPORT=$(DATA)/export GALADRIEL_DATA=$(DATA)/state GALADRIEL_API=http://127.0.0.1:$(PORT);
+RUN_ENV  := export GALADRIEL_INBOX=$(DATA)/inbox GALADRIEL_EXPORT=$(DATA)/export GALADRIEL_DATA=$(DATA)/state GALADRIEL_LIBRARY=$(LIBRARY) GALADRIEL_API=http://127.0.0.1:$(PORT);
 
 help: ## Affiche cette aide
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[32m%-22s\033[0m %s\n", $$1, $$2}'
@@ -61,6 +64,33 @@ stop: ## Arrête l'API et l'interface lancées par make dev / make start (proces
 demo: ## Dépose 3 scans fictifs dans la boîte d'arrivée (data/inbox) pour voir l'interface
 	@mkdir -p $(DATA)/inbox
 	$(PY) tools/demo_scans.py $(DATA)/inbox
+
+# --- Base de données (index de la bibliothèque) ------------------------------
+# Tant que l'application n'est pas publiée : une seule migration initiale, régénérée quand le schéma change
+# (supprimer backend/app/db/migrations/versions/*.py, make db-revision MSG="schema initial", make db-reset).
+
+db-upgrade: ## Applique les migrations (aussi fait au démarrage de l'API)
+	@$(RUN_ENV) cd backend && $(PY) -m app.db upgrade
+
+db-check: ## Vérifie que les modèles et les migrations concordent
+	@$(RUN_ENV) cd backend && $(PY) -m app.db check
+
+db-revision: ## Génère une migration depuis les modèles : make db-revision MSG="..."
+	@[ -n "$(MSG)" ] || { echo 'MSG="..." requis'; exit 1; }
+	@$(RUN_ENV) cd backend && $(PY) -m app.db revision -m "$(MSG)" && $(PY) -m ruff format app/db/migrations/versions
+
+db-reset: ## Vide la base locale et la recrée (perd albums et favoris : voir db-rebuild)
+	@$(RUN_ENV) cd backend && $(PY) -m app.db reset
+
+db-export: ## Exporte albums et favoris en JSON (data/state/backups/ par défaut) : make db-export [OUT=fichier]
+	@$(RUN_ENV) cd backend && $(PY) -m app.db export $(OUT)
+
+db-import: ## Réimporte albums et favoris : make db-import IN=fichier
+	@[ -n "$(IN)" ] || { echo 'IN=fichier requis'; exit 1; }
+	@$(RUN_ENV) cd backend && $(PY) -m app.db import "$(abspath $(IN))"
+
+db-rebuild: ## Reconstruit la base : sauvegarde albums et favoris, vide, recrée, rescanne, réimporte
+	@$(RUN_ENV) cd backend && $(PY) -m app.db rebuild
 
 # --- Qualité -------------------------------------------------------------------
 

@@ -17,6 +17,7 @@ COPY --from=web /web/dist /app/static
 ENV GALADRIEL_STATIC=/app/static \
     GALADRIEL_INBOX=/data/inbox \
     GALADRIEL_EXPORT=/data/export \
-    GALADRIEL_DATA=/data/state
+    GALADRIEL_DATA=/data/state \
+    GALADRIEL_LIBRARY=/data/library
 EXPOSE 8000
 CMD ["uvicorn", "app.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8000"]

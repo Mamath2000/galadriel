@@ -9,3 +9,4 @@ data/
 *.egg-info/
 .env.local
 .ruff_cache/
+data-images/

@@ -6,7 +6,8 @@ services:
     volumes:
       - ./data/inbox:/data/inbox     # scans reçus (alimenté par Syncthing)
       - ./data/export:/data/export   # résultat : à indexer dans PhotoPrism / Nextcloud
-      - ./data/state:/data/state
+      - ./data/state:/data/state     # base SQLite, miniatures, sauvegardes
+      - ./data/library:/data/library # bibliothèque de photos (référence)
     restart: unless-stopped
 
   # Réception des scans depuis le téléphone (Syncthing-Fork sur Android).

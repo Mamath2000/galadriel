@@ -1,0 +1,220 @@
+"""Schéma de l'index.
+
+La base est un index reconstructible : la bibliothèque (fichiers + XMP) reste la référence. Seuls les albums et
+les favoris n'existent qu'ici ; ils s'exportent en JSON (`app.db.backup`).
+
+Portabilité SQLite / PostgreSQL : types génériques, énumérations en VARCHAR + CHECK (`native_enum=False`),
+année et mois dénormalisés pour que les comptes soient de simples `GROUP BY` sans fonction de date.
+"""
+
+from __future__ import annotations
+
+import enum
+from datetime import date, datetime
+
+from sqlalchemy import (
+    BigInteger,
+    CheckConstraint,
+    Date,
+    DateTime,
+    Enum,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    MetaData,
+    String,
+    Text,
+    UniqueConstraint,
+    func,
+)
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+# Noms de contraintes déterministes : indispensables pour que les migrations Alembic marchent pareil partout.
+NAMING = {
+    "ix": "ix_%(column_0_label)s",
+    "uq": "uq_%(table_name)s_%(column_0_name)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+    "pk": "pk_%(table_name)s",
+}
+
+
+class Base(DeclarativeBase):
+    metadata = MetaData(naming_convention=NAMING)
+
+
+class DatePrecision(enum.StrEnum):
+    YEAR = "year"
+    MONTH = "month"
+    DAY = "day"
+    TIME = "time"
+
+
+class DateSource(enum.StrEnum):
+    EXIF = "exif"
+    PATH = "path"
+    MANUAL = "manual"
+    UNKNOWN = "unknown"
+
+
+class TagCategory(enum.StrEnum):
+    THEME = "theme"
+    PLACE = "place"
+    PERSON = "person"
+
+
+class AlbumMatch(enum.StrEnum):
+    ALL = "all"
+    ANY = "any"
+
+
+def _enum(cls: type[enum.Enum], name: str) -> Enum:
+    return Enum(
+        cls,
+        name=name,
+        native_enum=False,
+        create_constraint=True,
+        length=16,
+        values_callable=lambda e: [m.value for m in e],
+    )
+
+
+class Folder(Base):
+    __tablename__ = "folder"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    parent_id: Mapped[int | None] = mapped_column(ForeignKey("folder.id", ondelete="CASCADE"), index=True)
+    # Chemin relatif à la bibliothèque, séparateur `/` ; "" = racine.
+    rel_path: Mapped[str] = mapped_column(String(1024), unique=True)
+    name: Mapped[str] = mapped_column(String(255))
+
+    parent: Mapped[Folder | None] = relationship(remote_side=[id], back_populates="children")
+    children: Mapped[list[Folder]] = relationship(back_populates="parent", passive_deletes=True)
+    photos: Mapped[list[Photo]] = relationship(back_populates="folder", passive_deletes=True)
+
+
+class Photo(Base):
+    __tablename__ = "photo"
+    __table_args__ = (
+        CheckConstraint("month IS NULL OR (month >= 1 AND month <= 12)", name="month_range"),
+        CheckConstraint("month IS NULL OR year IS NOT NULL", name="month_needs_year"),
+        CheckConstraint(
+            "(year IS NULL AND date_precision IS NULL AND taken_at IS NULL)"
+            " OR (year IS NOT NULL AND date_precision IS NOT NULL AND taken_at IS NOT NULL)",
+            name="date_consistent",
+        ),
+        # Comptes par année / mois et filtres de l'Explorer.
+        Index("ix_photo_year_month", "year", "month"),
+        # Défilement par curseur (chronologie) : (taken_at, id).
+        Index("ix_photo_taken_at_id", "taken_at", "id"),
+        Index("ix_photo_folder_taken_at", "folder_id", "taken_at"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # Identifiant exposé par l'API : hash du chemin relatif (jamais un chemin fourni par le client).
+    uid: Mapped[str] = mapped_column(String(16), unique=True)
+    rel_path: Mapped[str] = mapped_column(String(1024), unique=True)
+    folder_id: Mapped[int] = mapped_column(ForeignKey("folder.id", ondelete="CASCADE"))
+
+    # Fichier (rescan incrémental).
+    size: Mapped[int] = mapped_column(BigInteger)
+    mtime_ns: Mapped[int] = mapped_column(BigInteger)
+    width: Mapped[int | None] = mapped_column(Integer)
+    height: Mapped[int | None] = mapped_column(Integer)
+
+    # Date de prise de vue. `taken_at` = début de la période connue (1985 → 1985-01-01 00:00), heure locale sans
+    # fuseau comme dans l'EXIF ; `year` / `month` ne sont renseignés que jusqu'à la précision connue.
+    taken_at: Mapped[datetime | None] = mapped_column(DateTime)
+    year: Mapped[int | None] = mapped_column(Integer)
+    month: Mapped[int | None] = mapped_column(Integer)
+    date_precision: Mapped[DatePrecision | None] = mapped_column(_enum(DatePrecision, "date_precision"))
+    date_source: Mapped[DateSource] = mapped_column(
+        _enum(DateSource, "date_source"), default=DateSource.UNKNOWN, server_default=DateSource.UNKNOWN.value
+    )
+
+    description: Mapped[str | None] = mapped_column(Text)
+    place: Mapped[str | None] = mapped_column(String(255))
+    lat: Mapped[float | None] = mapped_column(Float)
+    lon: Mapped[float | None] = mapped_column(Float)
+
+    indexed_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.current_timestamp())
+
+    folder: Mapped[Folder] = relationship(back_populates="photos")
+    tags: Mapped[list[Tag]] = relationship(secondary="photo_tag", back_populates="photos")
+    favorite: Mapped[Favorite | None] = relationship(back_populates="photo", passive_deletes=True)
+
+    def set_date(self, when: datetime | None, precision: DatePrecision | None, source: DateSource) -> None:
+        """Renseigne la date de façon cohérente avec sa précision (tronque ce qui n'est pas connu)."""
+        if when is None or precision is None:
+            self.taken_at = self.year = self.month = self.date_precision = None
+            self.date_source = DateSource.UNKNOWN
+            return
+        if precision is DatePrecision.YEAR:
+            when = datetime(when.year, 1, 1)
+        elif precision is DatePrecision.MONTH:
+            when = datetime(when.year, when.month, 1)
+        elif precision is DatePrecision.DAY:
+            when = datetime(when.year, when.month, when.day)
+        self.taken_at = when.replace(tzinfo=None, microsecond=0)
+        self.year = when.year
+        self.month = None if precision is DatePrecision.YEAR else when.month
+        self.date_precision = precision
+        self.date_source = source
+
+
+class Tag(Base):
+    __tablename__ = "tag"
+    __table_args__ = (UniqueConstraint("category", "name", name="uq_tag_category_name"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(255))
+    category: Mapped[TagCategory] = mapped_column(
+        _enum(TagCategory, "tag_category"), default=TagCategory.THEME, server_default=TagCategory.THEME.value
+    )
+
+    photos: Mapped[list[Photo]] = relationship(secondary="photo_tag", back_populates="tags", passive_deletes=True)
+
+
+class PhotoTag(Base):
+    __tablename__ = "photo_tag"
+    __table_args__ = (Index("ix_photo_tag_tag_id_photo_id", "tag_id", "photo_id"),)
+
+    photo_id: Mapped[int] = mapped_column(ForeignKey("photo.id", ondelete="CASCADE"), primary_key=True)
+    tag_id: Mapped[int] = mapped_column(ForeignKey("tag.id", ondelete="CASCADE"), primary_key=True)
+
+
+class Album(Base):
+    """Un album est une règle sur des tags (tous ou l'un d'eux), avec une période facultative."""
+
+    __tablename__ = "album"
+    __table_args__ = (
+        CheckConstraint("date_from IS NULL OR date_to IS NULL OR date_from <= date_to", name="period_order"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(255), unique=True)
+    match: Mapped[AlbumMatch] = mapped_column(
+        _enum(AlbumMatch, "album_match"), default=AlbumMatch.ALL, server_default=AlbumMatch.ALL.value
+    )
+    date_from: Mapped[date | None] = mapped_column(Date)
+    date_to: Mapped[date | None] = mapped_column(Date)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.current_timestamp())
+
+    tags: Mapped[list[Tag]] = relationship(secondary="album_tag")
+
+
+class AlbumTag(Base):
+    __tablename__ = "album_tag"
+
+    album_id: Mapped[int] = mapped_column(ForeignKey("album.id", ondelete="CASCADE"), primary_key=True)
+    tag_id: Mapped[int] = mapped_column(ForeignKey("tag.id", ondelete="CASCADE"), primary_key=True, index=True)
+
+
+class Favorite(Base):
+    __tablename__ = "favorite"
+
+    photo_id: Mapped[int] = mapped_column(ForeignKey("photo.id", ondelete="CASCADE"), primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.current_timestamp())
+
+    photo: Mapped[Photo] = relationship(back_populates="favorite")

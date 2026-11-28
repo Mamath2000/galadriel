@@ -13,6 +13,7 @@ from PIL import Image
 from pydantic import BaseModel, Field
 
 from .config import Settings
+from .db import Database
 from .images import DETECT_MODES, detect_corners
 from .metadata import Metadata, exiftool_available
 from .service import Service, safe_group
@@ -46,8 +47,13 @@ def _rotation(value: int) -> int:
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
-    svc = Service(settings or Settings.from_env())
+    settings = settings or Settings.from_env()
+    svc = Service(settings)
+    # Index de la bibliothèque : migrations appliquées au démarrage (une seule instance de l'API).
+    db = Database(settings.database_url)
+    db.upgrade()
     app = FastAPI(title="Galadriel", version="0.1.0")
+    app.state.db = db
 
     def _get(pid: str) -> Path:
         try:

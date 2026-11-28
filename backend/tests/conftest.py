@@ -9,7 +9,9 @@ from app.main import create_app
 
 @pytest.fixture
 def settings(tmp_path):
-    return Settings(inbox=tmp_path / "inbox", export=tmp_path / "export", data=tmp_path / "state")
+    return Settings(
+        inbox=tmp_path / "inbox", export=tmp_path / "export", data=tmp_path / "state", library=tmp_path / "library"
+    )
 
 
 @pytest.fixture

@@ -17,6 +17,8 @@ dependencies = [
   "rawpy>=0.21",
   "tifffile>=2024.1",
   "imagecodecs>=2024.1",  # décodage JPEG XL des DNG Samsung
+  "sqlalchemy>=2.0.30",
+  "alembic>=1.13",
 ]
 
 [project.optional-dependencies]
@@ -27,6 +29,9 @@ testpaths = ["tests"]
 
 [tool.setuptools.packages.find]
 include = ["app*"]
+
+[tool.setuptools.package-data]
+"app.db.migrations" = ["script.py.mako"]
 
 [tool.ruff]
 line-length = 120

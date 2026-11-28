@@ -1,0 +1,52 @@
+---
+id: index
+title: Galadriel
+description: Numérisation au téléphone, recadrage, métadonnées et consultation d'une bibliothèque de photos anciennes
+sidebar_position: 0
+---
+
+# Galadriel
+
+> *Le miroir de Galadriel montre ce qui fut.*
+
+Galadriel sert à numériser de vieilles photos papier (tirages, diapositives) avec un téléphone, puis à consulter la
+bibliothèque obtenue. On photographie (en RAW si on veut), Galadriel **redresse et recadre**, **efface l'EXIF du
+téléphone**, **injecte la vraie date, le lieu et la description**, et **range par groupe** dans des répertoires que
+PhotoPrism ou Nextcloud indexent.
+
+- Déploiement : [Installation](installation.md).
+- Variables d'environnement et ports : [Configuration](configuration.md).
+- Index de la bibliothèque (schéma, dates, albums, sauvegarde) : [Base de données](base-de-donnees.md).
+- Commandes et conventions de code : [Développement](developpement.md).
+
+## Fonctionnement
+
+```
+Téléphone ──Syncthing──► boîte d'arrivée ──► Galadriel (bords, recadrage, EXIF) ──► export/<groupe>/*.jpg
+                                                                                      └─► PhotoPrism / Nextcloud
+bibliothèque ──scan──► index (base) ──► consultation : Explorer, chronologie, dossiers, albums
+```
+
+Deux volets :
+
+| Volet | Rôle |
+|---|---|
+| **Import** | Fichiers JPG, PNG, TIFF, DNG et autres RAW déposés dans la boîte d'arrivée : développement RAW, détection automatique des bords (tirage papier ou diapositive), 4 poignées pour corriger, rotation, date / lieu / description / mots-clés, export par lot |
+| **Consultation** | Index de la bibliothèque dans une base (SQLite, PostgreSQL possible) : comptes par décennie, année et mois, dossiers, tags, albums définis par des règles sur les tags, favoris |
+
+Les RAW sont développés avec LibRaw (`rawpy`). Les DNG du Galaxy S25 (« Linear Raw » compressé en JPEG XL, que
+LibRaw ne lit pas) sont décodés par `imagecodecs` puis développés avec la balance des blancs et la matrice du DNG ; en
+dernier recours l'aperçu JPEG intégré est utilisé et l'interface le signale.
+
+## Principes
+
+- **Non destructif** : les originaux de la boîte d'arrivée ne sont jamais modifiés ni supprimés ; l'export écrit un
+  nouveau JPEG. L'index de la bibliothèque ne modifie pas non plus les fichiers.
+- **EXIF du téléphone effacé** (`exiftool -all=`) : seules les métadonnées saisies sont écrites.
+- **La bibliothèque est la référence** : la base n'est qu'un index, reconstructible par un rescan. Seuls les albums et
+  les favoris n'existent que dans la base ; ils s'exportent en JSON.
+
+## Licence
+
+[PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0/) : le code peut être lu,
+exécuté, modifié et forké librement, **sauf pour un usage commercial**.
