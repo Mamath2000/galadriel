@@ -9,16 +9,21 @@ puis **range par groupe dans des répertoires** que PhotoPrism ou Nextcloud inde
 ## Fonctionnement
 
 ```
-Téléphone ──Syncthing──► data/inbox ──► Galadriel (détection des bords, recadrage, EXIF) ──► data/export/<groupe>/*.jpg
-                                                                                              └─► PhotoPrism / Nextcloud
+Téléphone ──Syncthing──► data/inbox ──► atelier (vérifier, regrouper, ordonner)
+                                           │ exécution du plan
+                                           ├──► data/library/<année>/<groupe>/*.jpg ──► PhotoPrism / Nextcloud
+                                           └──► data/archive (originaux, RAW, JSON)
 ```
 
-- **Ingestion** : tout fichier JPG/PNG/TIFF/DNG (et autres RAW) déposé dans `data/inbox` apparaît dans la file.
+- **Atelier** : les lots déposés dans `data/inbox` sont vérifiés photo par photo, regroupés et ordonnés avant exécution du plan.
+- **Rendu** : recadrage, rotation, noir et blanc, et développement des RAW pris en charge.
+- **Métadonnées** : l'EXIF du téléphone est effacé ; date, lieu, description et tags sont écrits en XMP puis relus.
+- **Bibliothèque** : les JPEG finaux sont numérotés selon l'ordre du groupe et indexés directement.
+- **Archive** : originaux (RAW compris) et JSON sont déplacés après export ; les originaux ne sont jamais modifiés.
+- **Formats** : JPG/PNG/TIFF et RAW pris en charge apparaissent dans la file.
   Les RAW sont développés avec LibRaw (`rawpy`) ; les DNG du Galaxy S25 (« Linear Raw » compressé en JPEG XL, que LibRaw ne lit pas)
   sont décodés par `imagecodecs` puis développés (balance des blancs et matrice du DNG). En dernier recours, l'aperçu JPEG intégré est utilisé et l'interface le signale.
-- **Détection automatique** des bords de la photo (OpenCV), 4 poignées pour corriger, redressement de perspective.
-- **Métadonnées** : date (partielle acceptée : `1985`, `1985-07`, `1985-07-14`), description, mots-clés, GPS.
-- **Export non destructif** : les originaux ne sont jamais touchés.
+- **Recadrage** : détection automatique des bords (OpenCV), 4 poignées pour corriger, redressement de perspective.
 
 ## Démarrage rapide
 
@@ -52,9 +57,7 @@ override WEB_PORT := 5173
 
 ## Feuille de route
 
-- [x] Boîte d'arrivée, aperçu, détection des bords, export avec EXIF
-- [x] Traitement par lot : cases à cocher, mêmes groupe et métadonnées, recadrage automatique
-- [ ] Modèles de chemin pour les groupes
+- [x] Atelier d'import, vérification, regroupement et exécution du plan
 - [ ] Réglages du développement RAW (balance des blancs, exposition)
 - [ ] Galerie / diaporama (alternative à piGallery2)
 - [ ] Authentification

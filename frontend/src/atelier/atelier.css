@@ -181,3 +181,34 @@ p.at-warn { margin: 0; }
   .at-right { width: auto; position: static; max-height: none; border-left: 0; border-top: 1px solid var(--line); }
 }
 .at-pick:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* --- exécuter le plan --- */
+.at-export { gap: 20px; }
+.at-export-choice { max-width: 560px; }
+.at-export-summary { display: flex; gap: 18px; flex-wrap: wrap; padding: 12px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font-size: 13px; }
+.at-export-summary strong { font-variant-numeric: tabular-nums; }
+.at-export-groups { display: flex; flex-direction: column; gap: 12px; }
+.at-export-group { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.at-export-group-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.at-export-group-head h2, .at-export-archive h2, .at-export-progress h2, .at-export-report h2 { margin: 0 0 5px; font-size: 16px; }
+.at-export-group-head code { color: var(--text); }
+.at-export-badge { flex: none; padding: 4px 9px; border-radius: 12px; background: #373d46; color: var(--text-2); font-size: 11px; font-weight: 700; }
+.at-export-badge.ready { background: var(--accent-bg); color: var(--accent); }
+.at-export-files { display: flex; flex-direction: column; gap: 8px; }
+.at-export-file { padding: 12px; border-radius: 8px; background: var(--surface); }
+.at-export-filename { display: flex; gap: 8px 14px; align-items: baseline; flex-wrap: wrap; }
+.at-export-file dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px 16px; margin: 10px 0 0; font-size: 12px; }
+.at-export-file dl > div { min-width: 0; }
+.at-export-file dt { color: var(--muted); }
+.at-export-file dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+.at-export-skipped, .at-export-archive, .at-export-progress, .at-export-report { padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.at-export-skipped ul, .at-export-archive ul { margin: 8px 0 0; padding-left: 20px; color: var(--text-2); font-size: 12px; }
+.at-export-archive p, .at-export-progress p, .at-export-report > p { margin: 6px 0; font-size: 13px; color: var(--text-2); }
+.at-export-progress progress { display: block; width: 100%; accent-color: var(--accent); }
+.at-export-result { display: flex; flex-direction: column; gap: 4px; padding: 8px 0; border-top: 1px solid var(--line); font-size: 12px; }
+.at-export-result > span { color: var(--text-2); }
+
+@media (max-width: 600px) {
+  .at-export-group { padding: 12px; }
+  .at-export-group-head { flex-direction: column; }
+}

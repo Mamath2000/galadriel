@@ -18,7 +18,7 @@ LIBRARY  ?= $(CURDIR)/data-images
 LOG_FILE ?= $(DATA)/galadriel.log
 VENV     := $(CURDIR)/backend/.venv
 PY       := $(VENV)/bin/python
-RUN_ENV  := export GALADRIEL_INBOX=$(DATA)/inbox GALADRIEL_EXPORT=$(DATA)/export GALADRIEL_DATA=$(DATA)/state GALADRIEL_LIBRARY=$(LIBRARY) GALADRIEL_ATELIER=$(DATA)/atelier GALADRIEL_ARCHIVE=$(DATA)/archive GALADRIEL_API=http://127.0.0.1:$(PORT);
+RUN_ENV  := export GALADRIEL_INBOX=$(DATA)/inbox GALADRIEL_DATA=$(DATA)/state GALADRIEL_LIBRARY=$(LIBRARY) GALADRIEL_ATELIER=$(DATA)/atelier GALADRIEL_ARCHIVE=$(DATA)/archive GALADRIEL_API=http://127.0.0.1:$(PORT);
 
 help: ## Affiche cette aide
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[32m%-22s\033[0m %s\n", $$1, $$2}'
@@ -39,7 +39,7 @@ install: ## Installe les dépendances (venv Python backend/.venv, npm ci du fron
 
 dev: ## Lance l'API (rechargement auto) + l'interface Vite ; Ctrl-C arrête tout
 	@[ -x $(PY) ] || { echo "Dépendances absentes : make install"; exit 1; }
-	@mkdir -p $(DATA)/inbox $(DATA)/export $(DATA)/state
+	@mkdir -p $(DATA)/inbox $(DATA)/state $(DATA)/atelier $(DATA)/archive
 	@echo "api : http://localhost:$(PORT)   ·   interface : http://localhost:$(WEB_PORT)   ·   scans à déposer dans $(DATA)/inbox"
 	@$(RUN_ENV) trap 'trap - INT TERM; kill 0' INT TERM; \
 		(cd backend && $(PY) -m uvicorn app.main:create_app --factory --reload --host 0.0.0.0 --port $(PORT) --log-level $(LOG)) & \
@@ -47,7 +47,7 @@ dev: ## Lance l'API (rechargement auto) + l'interface Vite ; Ctrl-C arrête tout
 		wait
 
 start: build ## Build du front puis API seule comme en production (interface servie sur le port de l'API)
-	@mkdir -p $(DATA)/inbox $(DATA)/export $(DATA)/state
+	@mkdir -p $(DATA)/inbox $(DATA)/state $(DATA)/atelier $(DATA)/archive
 	@$(RUN_ENV) export GALADRIEL_STATIC=$(CURDIR)/frontend/dist; \
 		cd backend && $(PY) -m uvicorn app.main:create_app --factory --host 0.0.0.0 --port $(PORT) --log-level $(LOG) 2>&1 | tee -a $(LOG_FILE)
 

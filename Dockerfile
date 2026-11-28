@@ -16,7 +16,6 @@ RUN pip install --no-cache-dir .
 COPY --from=web /web/dist /app/static
 ENV GALADRIEL_STATIC=/app/static \
     GALADRIEL_INBOX=/data/inbox \
-    GALADRIEL_EXPORT=/data/export \
     GALADRIEL_DATA=/data/state \
     GALADRIEL_LIBRARY=/data/library \
     GALADRIEL_ATELIER=/data/atelier \

@@ -85,7 +85,7 @@ jamais par un chemin fourni par le client.
 
 ## Écrans
 
-Onglet **Atelier** de la barre du haut (le bouton **Importer** du POC reste jusqu'à l'exécution du plan, homelab#412).
+Onglet **Atelier** de la barre du haut.
 
 **Lots** (`#/atelier`) : les lots arrivés dans la boîte d'arrivée (rafraîchis toutes les 15 s), avec **Ouvrir** et le
 compte rendu de l'ouverture (photos ouvertes, fichiers renommés, laissés ou non pris en charge) ; puis les lots de
@@ -116,7 +116,18 @@ première à vérifier) ou **Revoir**.
 | T | Saisir un tag |
 | P | Mêmes tags que la précédente |
 
-Les raccourcis sont ignorés pendant une saisie (Échap quitte le champ). Regrouper et revoir un groupe : homelab#413.
+Les raccourcis sont ignorés pendant une saisie (Échap quitte le champ).
+
+**Exécuter le plan** (`#/atelier/exporter[/<id>]`) : choisir un groupe ou tous les groupes prêts, puis relire le
+récapitulatif avant de lancer l'exécution. Pour chaque photo, il indique le chemin et le nom de destination, la date,
+le lieu, la description, les tags et les réglages de rendu ; les photos non exportées et leur raison sont également
+affichées. Les photos écartées des lots terminés qui seront archivées sont listées séparément.
+
+L'exécution produit les JPEG dans `GALADRIEL_LIBRARY/<YYYY>/<YYYY-MM-DD - Label>/`, efface l'EXIF d'origine,
+écrit puis relit les métadonnées XMP, met à jour l'index et les miniatures sans rescan, et déplace les originaux
+(RAW compris) et JSON vers `GALADRIEL_ARCHIVE/<lot>/`. Le suivi montre les fichiers réussis, les échecs et les
+avertissements. Une photo en échec reste dans l'atelier avec son original. Les exports ne remplacent jamais un
+fichier existant ; la numérotation continue après le plus grand rang du dossier.
 
 ## JSON d'une photo
 

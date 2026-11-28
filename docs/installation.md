@@ -19,9 +19,8 @@ docker compose up -d --build
 | Volume | Contenu |
 |---|---|
 | `./data/inbox:/data/inbox` | Boîte d'arrivée : scans reçus par Syncthing. Les fichiers en sont déplacés vers l'atelier à l'ouverture d'un lot, jamais modifiés |
-| `./data/export:/data/export` | Photos exportées, à indexer dans PhotoPrism / Nextcloud |
 | `./data/state:/data/state` | Base SQLite (`galadriel.db`), miniatures (`thumbs/`, ~4 Go pour 48 000 photos), aperçus, sauvegardes JSON (`backups/`) |
-| `./data/library:/data/library` | Bibliothèque de photos (référence de la consultation) |
+| `./data/library:/data/library` | Bibliothèque de photos ; destination des JPEG exportés et référence de la consultation |
 | `./data/atelier:/data/atelier` | [Atelier d'import](atelier.md) : lots ouverts, JSON par photo, `plan.json` |
 | `./data/archive:/data/archive` | Originaux, RAW et JSON après export |
 

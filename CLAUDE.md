@@ -7,7 +7,8 @@ Back **FastAPI** (`backend/`), front **React + Vite + TypeScript** (`frontend/`)
 
 - **Non destructif** : les originaux ne sont jamais modifiés ni écrasés. L'ouverture d'un lot les **déplace** de la boîte
   d'arrivée (`GALADRIEL_INBOX`) vers l'atelier (`GALADRIEL_ATELIER`), sans écraser (renommage en cas de conflit).
-  L'export (POC) écrit un nouveau JPEG dans `GALADRIEL_EXPORT/<groupe>/`.
+  L'exécution du plan écrit les JPEG finaux dans `GALADRIEL_LIBRARY/<YYYY>/<YYYY-MM-DD - Label>/` et déplace les originaux,
+  RAW compris, ainsi que les JSON dans `GALADRIEL_ARCHIVE`.
 - Les coins de recadrage sont **normalisés (0..1)**, ordre HG, HD, BD, BG ; l'image entière = pas de coins.
 - L'EXIF d'origine est **effacé** (`exiftool -all=`) puis seules les métadonnées saisies sont écrites.
 - Le nom de groupe vient de l'utilisateur : toujours le passer par `service.safe_group` (pas de `..`).
