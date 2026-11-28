@@ -14,7 +14,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from ..db.models import DatePrecision
+from ..db.models import DatePrecision, TagCategory
 from ..service import safe_group
 
 PLAN_VERSION = 1
@@ -80,6 +80,27 @@ def check_photo_key(key: str) -> str:
     return key
 
 
+class PhotoTag(BaseModel):
+    """Tag d'une photo ou d'un groupe : catégorie et nom."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    category: TagCategory = TagCategory.THEME
+    name: str = Field(min_length=1, max_length=255)
+
+
+def merge_tags(*lists: list[PhotoTag]) -> list[PhotoTag]:
+    """Tags mis bout à bout, sans doublon de nom (sans tenir compte de la casse) : le premier l'emporte."""
+    seen: set[str] = set()
+    out: list[PhotoTag] = []
+    for tags in lists:
+        for t in tags:
+            if t.name.casefold() not in seen:
+                seen.add(t.name.casefold())
+                out.append(t)
+    return out
+
+
 def _new_id() -> str:
     return secrets.token_hex(6)
 
@@ -93,7 +114,13 @@ class Group(BaseModel):
     date: PartialDate
     label: str = Field(min_length=1, max_length=80)
     place: str | None = Field(None, max_length=200)
+    tags: list[PhotoTag] = []  # appliqués à toutes les photos du groupe à l'export
     photos: list[str] = []
+
+    @field_validator("tags")
+    @classmethod
+    def _dedupe_tags(cls, v: list[PhotoTag]) -> list[PhotoTag]:
+        return merge_tags(v)
 
     @field_validator("label")
     @classmethod

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { fmt, photos as nPhotos } from "../library/api";
+import { fmt, photos as nPhotos, type TagRef } from "../library/api";
+import { useKnownTags, type KnownTag } from "../library/tags";
 import { href } from "../router";
 import { atelier, formatGroupDate, groupDate, type AtelierPhoto, type Group, type LotSummary } from "./api";
 import "./atelier.css";
 import { Steps } from "./Steps";
+import { TagZone } from "./TagZone";
 
 /** Atelier, étape 4 : photos vérifiées à gauche (sélection), groupes à droite (création, affectation). Les lots qui
  * ont encore des photos non validées à l'étape Retoucher peuvent être validés d'un coup. */
@@ -19,6 +21,8 @@ export function Regroup() {
   const [anchor, setAnchor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [version, setVersion] = useState(0);
+  const [editing, setEditing] = useState<string | null>(null); // groupe dont on modifie le lieu et les tags
+  const known = useKnownTags(true);
 
   const reload = useCallback(async () => {
     try {
@@ -162,6 +166,8 @@ export function Regroup() {
                 <button className="btn small" onClick={() => setSelected(new Set([...selected, ...ps.map((p) => p.id)]))}>
                   Tout sélectionner
                 </button>
+                <a className="btn small" href={href({ name: "atelier-lot", id: ps[0].lot })} title="Sens, ordre, mise de côté">Trier</a>
+                <a className="btn small" href={href({ name: "atelier-edit", id: ps[0].lot })} title="Cadre, couleurs, tags">Retoucher</a>
               </div>
               <div className="at-picks">
                 {ps.map((p) => (
@@ -183,7 +189,7 @@ export function Regroup() {
         </section>
 
         <aside className="at-right" aria-label="Groupes">
-          <NewGroup busy={busy} count={chosen.length} onCreate={(body) => run(async () => {
+          <NewGroup busy={busy} count={chosen.length} known={known} onCreate={(body) => run(async () => {
             const g = await atelier.createGroup(body);
             if (chosen.length) await atelier.addToGroup(g.id, chosen);
             setSelected(new Set());
@@ -194,29 +200,51 @@ export function Regroup() {
           </div>
           {groups.map((g) => (
             <div key={g.id} className="at-group">
-              <div className="at-grow">
-                <span className="at-meta">{g.date.slice(0, 4)}/</span>
-                <span className="at-name">{g.name}</span>
-                <span className="at-meta">
-                  {nPhotos(g.photos.length)}
-                  {g.lots > 1 && ` · ${g.lots} lots`}
-                  {g.place && ` · ${g.place}`}
-                  {` · ${formatGroupDate(g.date)}`}
-                </span>
-                {g.exists && <span className="at-warn">Dossier déjà dans la bibliothèque : la numérotation y continuera.</span>}
-                {g.unchecked > 0 && <span className="at-warn">{g.unchecked} photo(s) repassée(s) à vérifier.</span>}
-                {g.missing.length > 0 && <span className="error">{g.missing.length} photo(s) absente(s) de l'atelier.</span>}
-              </div>
-              <div className="at-group-actions">
-                <button className="btn small primary" disabled={busy || chosen.length === 0} onClick={() => assign(g)}>
-                  Ajouter{chosen.length ? ` (${chosen.length})` : ""}
-                </button>
-                <a className="btn small" href={href({ name: "atelier-review", id: g.id })}>Revoir</a>
-                <a className="btn small" href={href({ name: "atelier-export", group: g.id })}>Exporter</a>
-                <button className="icon-btn small" aria-label={`Supprimer le groupe ${g.name}`} disabled={busy} onClick={() => remove(g)}>
+              <div className="at-group-head">
+                <div className="at-grow">
+                  <span className="at-name">{g.name}</span>
+                  <span className="at-meta">
+                    {nPhotos(g.photos.length)}
+                    {g.lots > 1 && ` · ${g.lots} lots`}
+                    {` · ${formatGroupDate(g.date)}`}
+                    {g.place && ` · ${g.place}`}
+                  </span>
+                </div>
+                <button className="icon-btn small" aria-label={`Supprimer le groupe ${g.name}`} title="Supprimer le groupe" disabled={busy} onClick={() => remove(g)}>
                   ×
                 </button>
               </div>
+              {g.tags.length > 0 && (
+                <div className="at-tags">
+                  {g.tags.map((t) => <span key={t.name} className="tag small">{t.name}</span>)}
+                </div>
+              )}
+              {g.exists && <span className="at-warn">Dossier déjà dans la bibliothèque : la numérotation y continuera.</span>}
+              {g.unchecked > 0 && <span className="at-warn">{g.unchecked} photo(s) repassée(s) à vérifier.</span>}
+              {g.missing.length > 0 && <span className="error">{g.missing.length} photo(s) absente(s) de l'atelier.</span>}
+              <div className="at-group-actions">
+                <button className="btn small primary" disabled={busy || chosen.length === 0} onClick={() => assign(g)}>
+                  Ajouter{chosen.length ? ` ${chosen.length > 1 ? `les ${chosen.length} photos` : "la photo"}` : ""}
+                </button>
+                {editing !== g.id && (
+                  <button className="btn small" disabled={busy} onClick={() => setEditing(g.id)}>
+                    {g.place || g.tags.length ? "Lieu et tags" : "+ Lieu, tags"}
+                  </button>
+                )}
+                <a className="btn small" href={href({ name: "atelier-review", id: g.id })}>Revoir</a>
+                <a className="btn small" href={href({ name: "atelier-export", group: g.id })}>Exporter</a>
+              </div>
+              {editing === g.id && (
+                <GroupEdit
+                  group={g}
+                  known={known}
+                  busy={busy}
+                  onCancel={() => setEditing(null)}
+                  onSave={async (body) => {
+                    if (await run(() => atelier.editGroup(g.id, body))) setEditing(null);
+                  }}
+                />
+              )}
             </div>
           ))}
         </aside>
@@ -272,19 +300,26 @@ export function DateFields(p: {
   );
 }
 
-function NewGroup(p: { busy: boolean; count: number; onCreate: (body: { date: string; label: string; place: string | null }) => Promise<boolean> }) {
+function NewGroup(p: {
+  busy: boolean;
+  count: number;
+  known: KnownTag[];
+  onCreate: (body: { date: string; label: string; place: string | null; tags: TagRef[] }) => Promise<boolean>;
+}) {
   const [date, setDate] = useState<[string, string, string]>(["", "", ""]);
   const [label, setLabel] = useState("");
   const [place, setPlace] = useState("");
+  const [tags, setTags] = useState<TagRef[]>([]);
   const iso = groupDate(...date);
   const name = label.trim().replace(/\s+/g, " ");
   const valid = !!iso && !!name && !/[/\\]/.test(name);
 
   const submit = async () => {
     if (!valid || p.busy) return;
-    if (await p.onCreate({ date: iso!, label: name, place: place.trim() || null })) {
+    if (await p.onCreate({ date: iso!, label: name, place: place.trim() || null, tags })) {
       setLabel("");
       setPlace("");
+      setTags([]);
       setDate([date[0], "", ""]); // l'année sert souvent au groupe suivant
     }
   };
@@ -306,9 +341,13 @@ function NewGroup(p: { busy: boolean; count: number; onCreate: (body: { date: st
         </label>
       </div>
       <label className="at-field">
-        Lieu (facultatif)
+        Lieu (facultatif, pour toutes les photos du groupe)
         <input className="at-input" value={place} maxLength={200} onChange={(e) => setPlace(e.target.value)} />
       </label>
+      <div className="at-field">
+        Tags (facultatif, pour toutes les photos du groupe)
+        <TagZone id="new" value={tags} onChange={setTags} known={p.known} disabled={p.busy} />
+      </div>
       <span className="at-meta">
         {valid ? <code>{`${iso!.slice(0, 4)}/${iso} - ${name}/`}</code> : "Année obligatoire ; mois et jour inconnus : laisser vide (xx)."}
         {/[/\\]/.test(name) && <span className="error"> Pas de « / » ni de « \ » dans le label.</span>}
@@ -316,6 +355,40 @@ function NewGroup(p: { busy: boolean; count: number; onCreate: (body: { date: st
       <button className="btn primary" type="submit" disabled={!valid || p.busy}>
         {p.count ? `Créer avec ${p.count > 1 ? `les ${p.count} photos` : "la photo"}` : "Créer le groupe"}
       </button>
+    </form>
+  );
+}
+
+/** Lieu et tags d'un groupe existant : appliqués à toutes ses photos à l'export. */
+function GroupEdit(p: {
+  group: Group;
+  known: KnownTag[];
+  busy: boolean;
+  onSave: (body: { place: string | null; tags: TagRef[] }) => void;
+  onCancel: () => void;
+}) {
+  const [place, setPlace] = useState(p.group.place ?? "");
+  const [tags, setTags] = useState<TagRef[]>(p.group.tags);
+  return (
+    <form
+      className="at-own-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        p.onSave({ place: place.trim() || null, tags });
+      }}
+    >
+      <label className="at-field">
+        Lieu, pour toutes les photos du groupe
+        <input className="at-input" value={place} maxLength={200} autoFocus onChange={(e) => setPlace(e.target.value)} />
+      </label>
+      <div className="at-field">
+        Tags, pour toutes les photos du groupe
+        <TagZone id={`edit-${p.group.id}`} value={tags} onChange={setTags} known={p.known} disabled={p.busy} />
+      </div>
+      <div className="at-row">
+        <button className="btn small primary" type="submit" disabled={p.busy}>Enregistrer</button>
+        <button className="btn small" type="button" onClick={p.onCancel}>Annuler</button>
+      </div>
     </form>
   );
 }

@@ -68,7 +68,7 @@ def test_export_group(client, settings):
     )
     c = put(settings, LOT, "c")  # à vérifier : reste dans l'atelier et dans le groupe
     put(settings, LOT, "d")  # hors groupe
-    g = group(client, [b, a], place="Bretagne")
+    g = group(client, [b, a], place="Bretagne", tags=[{"category": "theme", "name": "vacances"}, {"name": "Plage"}])
     plan = json.loads((settings.atelier / "plan.json").read_text())
     plan["groups"][0]["photos"].append(f"{LOT}/c")  # repassée à vérifier après le regroupement
     (settings.atelier / "plan.json").write_text(json.dumps(plan))
@@ -95,7 +95,8 @@ def test_export_group(client, settings):
     assert "EXIF:Model" not in m  # EXIF du téléphone effacé
     assert m["XMP:DateCreated"] in ("1987:07:14", "1987-07-14")
     assert m["XMP:Location"] == "Quiberon"
-    assert set(m["XMP:Subject"]) == {"Paul", "plage"} and "Personnes|Paul" in m["XMP:HierarchicalSubject"]
+    # Tags du groupe puis de la photo, sans doublon (« Plage » du groupe l'emporte sur « plage »).
+    assert set(m["XMP:Subject"]) == {"vacances", "Plage", "Paul"} and "Personnes|Paul" in m["XMP:HierarchicalSubject"]
     m = meta(second)
     assert str(m["XMP:DateCreated"]) in ("1987:07", "1987-07") and m["XMP:Location"] == "Bretagne"
     assert m["XMP:Description"] == "Sur la jetée"
@@ -108,7 +109,8 @@ def test_export_group(client, settings):
         rows = list(s.scalars(select(Photo).order_by(Photo.rel_path)))
         assert [p.rel_path.rsplit("/", 1)[1] for p in rows] == [first.name, second.name]
         assert rows[1].date_precision == DatePrecision.MONTH and rows[0].place == "Quiberon"
-        assert {t.name for t in rows[0].tags} == {"Paul", "plage"}
+        assert {t.name for t in rows[0].tags} == {"vacances", "Plage", "Paul"}
+        assert {t.name for t in rows[1].tags} == {"vacances", "Plage"}
     assert (settings.thumbs / rows[0].uid[:2] / f"{rows[0].uid}-320.webp").is_file()
 
     # Archive : originaux et JSON ; l'atelier garde la photo à vérifier et celle hors groupe.

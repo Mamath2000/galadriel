@@ -9,7 +9,7 @@ const MIN = 0.03; // plus petit cadre, en part de l'image affichée
  *
  * - libre : 4 coins déplaçables indépendamment (souris, doigt, flèches) ;
  * - `locked` : rectangle droit de proportion fixe (celle du cadre reçu) ; glisser l'intérieur le déplace, un coin le
- *   redimensionne depuis le coin opposé, sans déformation.
+ *   redimensionne depuis le coin opposé, la molette l'agrandit ou le réduit autour de son centre, sans déformation.
  *
  * Les coins restent dans le repère de l'original : tourner l'image ne les change pas. */
 export function CropTool(p: {
@@ -82,6 +82,31 @@ export function CropTool(p: {
     const top = clamp(from.top + dv, 0, 1 - h);
     setRect({ left, top, right: left + w, bottom: top + h });
   };
+
+  /** Molette sur un cadre fixe : l'agrandir ou le réduire autour de son centre, sans sortir de l'image. */
+  const zoom = (e: WheelEvent) => {
+    if (!p.locked || !p.onChange) return;
+    e.preventDefault();
+    const w = rect.right - rect.left;
+    const h = rect.bottom - rect.top;
+    // Pas fin : 1,5 % par cran de molette (~100 px), proportionnel au défilement d'un pavé tactile.
+    const px = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+    const k = Math.min(Math.exp(-clamp(px, -300, 300) * 0.00015), 1 / w, 1 / h);
+    const [nw2, nh2] = [w * k, h * k];
+    if (Math.min(nw2, nh2) < MIN) return;
+    const left = clamp((rect.left + rect.right) / 2 - nw2 / 2, 0, 1 - nw2);
+    const top = clamp((rect.top + rect.bottom) / 2 - nh2 / 2, 0, 1 - nh2);
+    setRect({ left, top, right: left + nw2, bottom: top + nh2 });
+  };
+  const onWheel = useRef(zoom);
+  onWheel.current = zoom;
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    const on = (e: WheelEvent) => onWheel.current(e);
+    el.addEventListener("wheel", on, { passive: false }); // passif par défaut : la page défilerait
+    return () => el.removeEventListener("wheel", on);
+  }, []);
 
   const at = (e: React.PointerEvent): Point => {
     const r = box.current!.getBoundingClientRect();

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { fmt, photos } from "../library/api";
 import { Tile } from "../library/Tile";
-import { href } from "../router";
+import { href, type Route } from "../router";
 import { atelier, type InboxLot, type LotSummary, type OpenResult } from "./api";
 import "./atelier.css";
+import { rememberLot } from "./Mosaic";
 import { Steps } from "./Steps";
 
 /** Atelier, étape 1 : lots arrivés dans la boîte d'arrivée (à ouvrir) et lots de l'atelier, avec leur avancement ;
@@ -50,8 +51,6 @@ export function Lots() {
   };
 
   const toOpen = inbox?.filter((l) => l.files > 0 || l.pending.length > 0 || l.error) ?? [];
-  const checked = lots?.reduce((n, l) => n + l.checked, 0) ?? 0;
-  const ungrouped = lots?.reduce((n, l) => n + l.ungrouped, 0) ?? 0;
 
   return (
     <>
@@ -61,7 +60,7 @@ export function Lots() {
         <div>
           <div className="crumb">Atelier</div>
           <h1>Les lots</h1>
-          <div className="sub">Choisissez un lot : trier (sens, ordre, mise de côté), retoucher photo par photo, puis regrouper et exporter.</div>
+          <div className="sub">Choisissez le lot à traiter. Le travail est enregistré au fil de l'eau : on peut revenir ici et reprendre plus tard.</div>
         </div>
       </div>
       {error && <p className="error">{error}</p>}
@@ -105,15 +104,6 @@ export function Lots() {
         )}
       </section>
 
-      {lots && lots.length > 0 && (
-        <div className="at-foot">
-          <strong>{checked > 1 ? `${fmt(checked)} photos vérifiées` : `${checked} photo vérifiée`}</strong>
-          {ungrouped > 0 && `, dont ${fmt(ungrouped)} pas encore dans un groupe`}. Les groupes sont communs à tous les lots.
-          <a className="btn" href={href({ name: "atelier-group" })}>
-            Regrouper
-          </a>
-        </div>
-      )}
     </main>
     </>
   );
@@ -141,11 +131,6 @@ function OpenReport({ result, lotId, onClose }: { result: OpenResult; lotId: str
         )}
         {result.unsupported.length > 0 && <span>Non pris en charge, déplacés avec le lot : {result.unsupported.join(", ")}.</span>}
       </div>
-      {lotId && (
-        <a className="btn primary" href={href({ name: "atelier-lot", id: lotId })}>
-          Trier
-        </a>
-      )}
       <button className="icon-btn" aria-label="Fermer" onClick={onClose}>
         ×
       </button>
@@ -180,12 +165,23 @@ function LotRow({ lot, fresh }: { lot: LotSummary; fresh: boolean }) {
           {lot.errors > 0 && <span className="error"> · {lot.errors} JSON illisible(s)</span>}
         </span>
       </div>
-      <a className={`btn${done ? "" : " primary"}`} href={href({ name: "atelier-lot", id: lot.id })}>
-        Trier
-      </a>
-      <a className="btn" href={href({ name: "atelier-edit", id: lot.id, n: done ? 0 : lot.next ?? 0 })}>
-        {done || lot.checked === 0 ? "Retoucher" : `Retoucher à partir de la photo ${(lot.next ?? 0) + 1}`}
+      <a className="btn primary" href={href(resume(lot))} title={resumeTitle(lot)} onClick={() => rememberLot(lot.id)}>
+        Traiter le lot
       </a>
     </div>
   );
+}
+
+/** « Traiter le lot » reprend là où on s'est arrêté : rien de validé → Trier ; des photos à valider → Retoucher, à la
+ * première ; tout est validé → Regrouper. */
+function resume(lot: LotSummary): Route {
+  if (lot.todo > 0 && lot.checked === 0) return { name: "atelier-lot", id: lot.id };
+  if (lot.todo > 0) return { name: "atelier-edit", id: lot.id, n: lot.next ?? 0 };
+  return { name: "atelier-group" };
+}
+
+function resumeTitle(lot: LotSummary): string {
+  if (lot.todo > 0 && lot.checked === 0) return "Trier : sens, ordre, mise de côté";
+  if (lot.todo > 0) return `Retoucher, à partir de la photo ${(lot.next ?? 0) + 1}`;
+  return "Regrouper : toutes les photos sont validées (Trier et Retoucher restent accessibles dans la barre des étapes)";
 }

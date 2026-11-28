@@ -95,8 +95,10 @@ Onglet **Atelier** de la barre du haut. Le parcours se fait en cinq étapes, rap
 
 **1. Lots** (`#/atelier`) : on y choisit le lot à traiter. Les lots arrivés dans la boîte d'arrivée (rafraîchis
 toutes les 15 s) avec **Ouvrir** et le compte rendu de l'ouverture (photos ouvertes, fichiers renommés, laissés ou non
-pris en charge) ; puis les lots de l'atelier avec leur avancement (validées, mises de côté) et **Trier** /
-**Retoucher**.
+pris en charge) ; puis les lots de l'atelier avec leur avancement (validées, mises de côté) et un seul bouton,
+**Traiter le lot**, qui reprend là où on s'est arrêté : Trier si aucune photo n'est encore validée, Retoucher à la
+première photo à valider, Regrouper quand tout est validé. Tout est enregistré au fil de l'eau : revenir aux lots
+laisse le lot en l'état, on le reprend plus tard.
 
 **2. Trier** (`#/atelier/lot/<id>`) : le lot en **mosaïque**, pour régler vite le sens, l'ordre et les photos à
 écarter.
@@ -119,17 +121,21 @@ pris en charge) ; puis les lots de l'atelier avec leur avancement (validées, mi
 **3. Retoucher** (`#/atelier/retoucher/<id>?n=<rang>`) : photo par photo, dans l'ordre du lot (sans les photos mises
 de côté). **Valider, suivante** rend la photo **vérifiée** : seules les vérifiées se regroupent et s'exportent.
 
-- **Cadre** : **Libre** (4 coins déplaçables à la souris, au doigt ou au clavier ; flèches, Maj : pas plus grand) ou
-  à proportion fixe **1:1, 4:3, 3:2, 16:9** (glisser le cadre pour le déplacer, un coin pour l'agrandir ou le réduire
-  depuis le coin opposé, sans déformation). La proportion suit le sens de la photo (3:2 devient 2:3 en portrait) ;
-  **Pivoter le cadre** passe en portrait ou en paysage. Le dernier cadre fixe choisi est repris sur les photos
-  suivantes jamais recadrées.
-- Une photo jamais recadrée est **détectée** à sa première ouverture (le cadre fixe se place dans les bords trouvés) ;
-  **Détecter** relance la détection selon le support (Auto, Tirage, Diapo), **Image entière** annule le recadrage.
-  Les coins restent dans le repère de l'original : tourner l'image ne les change pas.
+- **Cadre** : à proportion fixe par défaut, **3:2** (puis 4:3, 1:1, 16:9), ou **Libre** (4 coins déplaçables à la
+  souris, au doigt ou au clavier ; flèches, Maj : pas plus grand). Cadre fixe : glisser pour le déplacer, un coin pour
+  le redimensionner depuis le coin opposé, **molette** pour l'agrandir ou le réduire autour de son centre, sans
+  déformation. La proportion suit le sens de la photo (3:2 devient 2:3 en portrait) ; **Pivoter le cadre** passe en
+  portrait ou en paysage. Le dernier choix est gardé dans le navigateur.
+- **D'une photo à la suivante**, les réglages restent en place : forme du cadre, support, noir et blanc. Une photo
+  jamais recadrée est **analysée** à son ouverture : le cadre fixe se place dans les bords détectés, avec une marge de
+  4 % pour ne pas mordre sur le fond ou la bordure du tirage ; rien de net trouvé : il reprend la place du cadre de la
+  photo précédente. **Détecter** relance la détection selon le support (Auto, Tirage, Diapo), **Image entière** annule
+  le recadrage. Les coins restent dans le repère de l'original : tourner l'image ne les change pas.
 - **Couleurs** : noir et blanc (appliqué à l'affichage, rendu à l'exécution du plan).
-- **Tags** : tags de la photo (retirables), **Mêmes tags que la précédente**, catégorie (Thème, Personne, Lieu) puis
-  saisie ou suggestions des tags connus de cette catégorie ; **description**.
+- **Description**, puis **tags** : une seule zone, avec la saisie d'un nouveau tag (et sa catégorie) puis tous les tags
+  connus rangés par catégorie (Thème, Personne, Lieu) ; un clic ajoute ou retire un tag ; chaque catégorie se replie
+  (elle ne montre alors que les tags appliqués). Les tags du groupe sont affichés grisés. **Mêmes tags que la
+  précédente**.
 - **Mettre de côté** reste possible ; quand toutes les photos gardées sont validées : **Regrouper →**.
 - Enregistrement au fil de l'eau dans le JSON de la photo (400 ms après la dernière modification, et avant de changer
   de photo).
@@ -146,9 +152,17 @@ de côté). **Valider, suivante** rend la photo **vérifiée** : seules les vér
 Les raccourcis sont ignorés pendant une saisie (Échap quitte le champ).
 
 **4. Regrouper** (`#/atelier/regrouper`) : photos vérifiées de tous les lots à gauche (dans l'ordre de leur lot),
-groupes à droite. Un lot qui a encore des photos non validées est signalé, avec **Retoucher** et **Valider tout le
-lot** (pour les photos qu'on ne retouche pas). **Revoir un groupe** (`#/atelier/groupe/<id>`) pour sa date, son label,
-son lieu et l'ordre de ses photos ; **Retoucher** y rouvre la photo à l'étape 3.
+groupes à droite. Un groupe porte une date, un label, et un **lieu** et des **tags appliqués à toutes ses photos** à
+l'export (y compris celles ajoutées plus tard) : à la création, ou avec **Ajouter un lieu, des tags** sur un groupe
+existant. Un lot qui a encore des photos non validées est signalé, avec **Retoucher** et **Valider tout le lot** (pour
+les photos qu'on ne retouche pas). **Revoir un groupe** (`#/atelier/groupe/<id>`) : date, label, lieu et tags du
+groupe, ordre de ses photos ; à droite, **Cette photo seulement** : une autre date ou un autre lieu, des tags en plus.
+**Retoucher** y rouvre la photo à l'étape 3.
+
+Une photo regroupée reste modifiable : **Trier** et **Retoucher** sont accessibles depuis chaque lot de Regrouper et
+depuis la barre des étapes, qui mène au dernier lot traité. Sens, cadre et tags changés après coup sont pris en compte à
+l'export ; une photo mise de côté quitte son groupe. L'ordre des photos d'un groupe reste le sien (Revoir un groupe) :
+retrier le lot ne le change pas.
 
 **5. Exporter** (`#/atelier/exporter[/<id>]`) : tous les groupes prêts (toutes leurs photos validées) ou un groupe.
 Le récapitulatif montre, par groupe, le dossier, les noms des fichiers, la date, le lieu et les tags communs, et les
@@ -213,6 +227,7 @@ fichier existant ; la numérotation continue après le plus grand rang du dossie
       "date": {"year": 1987, "month": 7, "day": null},
       "label": "Vacances",
       "place": "Carnac",
+      "tags": [{"category": "person", "name": "Paul"}, {"category": "theme", "name": "vacances"}],
       "photos": ["2026-11-28 14:05/20261128_140512", "2026-11-28 14:05/20261128_140530"]
     }
   ],
@@ -222,7 +237,9 @@ fichier existant ; la numérotation continue après le plus grand rang du dossie
 }
 ```
 
-Les groupes sont **communs à tous les lots**, et leurs photos sont **dans l'ordre d'export**. Règles vérifiées à chaque
+Les groupes sont **communs à tous les lots**, et leurs photos sont **dans l'ordre d'export**. Le lieu et les `tags`
+d'un groupe valent pour toutes ses photos : à l'export, une photo reçoit les tags du groupe puis les siens (sans
+doublon de nom), et son propre lieu s'il en a un. Règles vérifiées à chaque
 lecture et écriture : une photo appartient à un groupe au plus, deux groupes ne visent pas le même dossier (sans
 tenir compte de la casse), identifiants uniques.
 

@@ -1,4 +1,6 @@
 /* Atelier d'import (maquettes « Galadriel — atelier », page Parcours). */
+/* Hauteur au-dessus des écrans de l'atelier : barre du haut (60 + 1 px) et barre des étapes (52 + 1 px). */
+:root { --at-top: 114px; }
 .at-grow { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .at-name { font-size: 15px; font-weight: 600; }
 .at-meta { font-size: 12px; color: var(--muted); }
@@ -40,7 +42,7 @@ kbd { font-family: ui-monospace, Menlo, monospace; font-size: 11px; padding: 1px
 .at-foot strong { color: var(--text); font-weight: 600; }
 
 /* --- écran Vérifier --- */
-.at-verify { height: calc(100vh - 61px); display: flex; flex-direction: column; background: #0a0b0d; }
+.at-verify { height: calc(100vh - var(--at-top)); display: flex; flex-direction: column; background: #0a0b0d; }
 .at-vhead {
   flex: none; min-height: 60px; padding: 8px 20px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap;
   border-bottom: 1px solid #1b1f25; background: #101317;
@@ -114,7 +116,7 @@ kbd { font-family: ui-monospace, Menlo, monospace; font-size: 11px; padding: 1px
 
 /* --- étapes --- */
 .at-steps {
-  flex: none; min-height: 52px; padding: 0 24px; display: flex; align-items: center; gap: 6px; overflow-x: auto;
+  flex: none; height: 52px; padding: 0 24px; display: flex; align-items: center; gap: 6px; overflow-x: auto; overflow-y: hidden;
   border-bottom: 1px solid var(--line); background: #101317;
 }
 .at-step { display: flex; align-items: center; gap: 9px; height: 36px; padding: 0 14px 0 8px; border-radius: 9px; font-size: 14px; font-weight: 500; color: var(--text-2); white-space: nowrap; }
@@ -127,7 +129,7 @@ kbd { font-family: ui-monospace, Menlo, monospace; font-size: 11px; padding: 1px
 .at-chevron { color: #5e6672; }
 
 /* --- regrouper, revoir un groupe --- */
-.at-split { display: flex; min-height: calc(100vh - 113px); }
+.at-split { display: flex; min-height: calc(100vh - var(--at-top)); }
 .at-left { flex: 1 1 auto; min-width: 0; padding: 18px 24px 32px; display: flex; flex-direction: column; gap: 14px; }
 .at-right {
   flex: none; width: 400px; padding: 18px 22px; display: flex; flex-direction: column; gap: 14px;
@@ -166,8 +168,12 @@ p.at-warn { margin: 0; }
 }
 .at-groupform { flex-direction: row; flex-wrap: wrap; align-items: flex-end; }
 .at-own-form { border-color: #3a3322; background: #17150f; padding: 10px; }
-.at-group { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); }
-.at-group-actions { display: flex; gap: 6px; align-items: center; }
+.at-group { display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); }
+.at-group-head { display: flex; gap: 8px; align-items: flex-start; }
+.at-group-head .icon-btn.small { flex: none; margin: -4px -4px 0 0; }
+.at-group-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.at-group-actions .btn { white-space: nowrap; }
+.at-group .at-own-form { gap: 10px; }
 .icon-btn.small { width: 30px; height: 30px; background: none; color: var(--muted); cursor: pointer; }
 .icon-btn.small:hover { color: var(--text); }
 .at-paths { display: flex; gap: 18px; flex-wrap: wrap; }
@@ -184,7 +190,7 @@ p.at-warn { margin: 0; }
 
 /* --- étapes 2 (Trier) : mosaïque --- */
 .at-step-wrap { display: flex; align-items: center; gap: 6px; }
-.at-mosaic-page { min-height: calc(100vh - 113px); display: flex; flex-direction: column; }
+.at-mosaic-page { min-height: calc(100vh - var(--at-top)); display: flex; flex-direction: column; }
 .at-mhead { flex: none; min-height: 56px; padding: 8px 24px; display: flex; align-items: center; gap: 16px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
 .at-mhead .at-grow { flex-direction: row; }
 .at-mtools { padding: 12px 24px 0; display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
@@ -250,3 +256,26 @@ p.at-warn { margin: 0; }
 .at-xfile figcaption { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .at-xthumb { position: relative; aspect-ratio: 1; border-radius: 4px; overflow: hidden; background: var(--field); }
 .at-xthumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+
+/* --- tags : une zone, catégories repliables --- */
+.at-tagzone { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.at-tagzone .at-row { flex-wrap: nowrap; }
+.at-tagzone .at-input { min-width: 0; }
+.at-tagzone select.at-input { flex: none; width: 112px; padding: 0 8px; }
+.at-tagcats { display: flex; flex-direction: column; gap: 4px; max-height: 300px; overflow-y: auto; padding-right: 2px; }
+.at-tagcat { display: flex; flex-direction: column; gap: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.at-tagcat:last-child { border-bottom: 0; }
+.at-tagcat-head {
+  display: flex; align-items: center; gap: 6px; padding: 4px 0; border: 0; background: none; cursor: pointer;
+  font: inherit; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
+}
+.at-tagcat-head:hover { color: var(--text); }
+.at-tagcat-head .at-meta { text-transform: none; letter-spacing: 0; font-weight: 400; }
+.tag.pick { padding: 3px 10px; border: 1px dashed var(--line-3); background: none; color: var(--text-2); cursor: pointer; font: inherit; font-size: 12px; }
+.tag.pick:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
+.tag.pick.on { border: 1px solid var(--accent); background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+.tag.pick.inherited { border: 1px solid var(--line-3); background: var(--active); color: var(--text-2); font-weight: 500; cursor: default; opacity: 1; }
+.tag.pick span { margin-left: 4px; opacity: .7; }
+.tag.small { padding: 2px 8px; font-size: 11px; }
+.at-self-start { align-self: flex-start; }
+.at-grouptags { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); }

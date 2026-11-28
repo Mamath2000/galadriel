@@ -61,7 +61,7 @@ export interface AtelierPhoto {
   description: string | null;
   date: string | null;
   place: string | null;
-  group: { id: string; name: string; date: string; place: string | null } | null;
+  group: { id: string; name: string; date: string; place: string | null; tags: TagRef[] } | null;
   error: string | null; // JSON illisible
 }
 
@@ -76,6 +76,7 @@ export interface Group {
   date: string; // `1987-07-xx`
   label: string;
   place: string | null;
+  tags: TagRef[]; // appliqués à toutes les photos du groupe à l'export
   photos: string[]; // dans l'ordre d'export
   missing: string[]; // clés sans image
   unchecked: number;
@@ -108,6 +109,7 @@ export interface ExportGroup {
   path: string;
   date: string;
   place: string | null;
+  tags: TagRef[];
   exists: boolean;
   first: number;
   files: ExportFile[];
@@ -150,6 +152,7 @@ export interface GroupBody {
   date?: string;
   label?: string;
   place?: string | null;
+  tags?: TagRef[];
 }
 
 export interface AtelierTag extends TagRef {
@@ -185,8 +188,6 @@ export const atelier = {
   addToGroup: (id: string, ids: string[]) => call<Group>(`${base}/groups/${id}/photos`, json("POST", { ids })),
   removeFromGroup: (id: string, ids: string[]) => call<Group>(`${base}/groups/${id}/photos/remove`, json("POST", { ids })),
   reorder: (id: string, ids: string[]) => call<Group>(`${base}/groups/${id}/order`, json("PUT", { ids })),
-  tagGroup: (id: string, tag: TagRef) =>
-    call<{ updated: number; failed: { id: string; error: string }[] }>(`${base}/groups/${id}/tags`, json("POST", tag)),
   exportPreview: (groups?: string[]) =>
     call<ExportPreview>(`${base}/execute/preview${groups?.length ? `?${groups.map((g) => `group=${encodeURIComponent(g)}`).join("&")}` : ""}`),
   execute: (groups: string[] | null) => call<RunStatus>(`${base}/execute`, json("POST", { groups })),

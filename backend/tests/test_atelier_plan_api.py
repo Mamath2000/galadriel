@@ -96,17 +96,6 @@ def test_edit_and_delete(client, photos, settings):
     assert client.delete(f"/api/atelier/groups/{g['id']}").status_code == 404
 
 
-def test_tag_whole_group(client, photos, settings):
-    g = new_group(client)
-    client.post(f"/api/atelier/groups/{g['id']}/photos", json={"ids": [photos["a1"], photos["b1"]]})
-    (settings.atelier / LOT_B / "b1.json").write_text("{")  # devenu illisible entre-temps
-    r = client.post(f"/api/atelier/groups/{g['id']}/tags", json={"name": "noël"}).json()
-    assert r["updated"] == 1 and r["failed"][0]["id"] == photos["b1"]
-    assert json.loads((settings.atelier / LOT_A / "a1.json").read_text())["tags"] == [
-        {"category": "theme", "name": "noël"}
-    ]
-
-
 def test_missing_photo_and_unreadable_plan(client, photos, settings):
     g = new_group(client)
     client.post(f"/api/atelier/groups/{g['id']}/photos", json={"ids": [photos["a1"], photos["a2"]]})
@@ -163,3 +152,18 @@ def test_plan_lots_validated(settings):
     p.forget(f"{LOT_A}/a2")
     p.forget(f"{LOT_A}/a1")
     assert p.lots == {}
+
+
+def test_group_tags_and_place(client, photos):
+    g = new_group(
+        client, place="Bourges", tags=[{"category": "person", "name": "Paul"}, {"name": "paul"}, {"name": "Noël"}]
+    )
+    assert g["tags"] == [{"category": "person", "name": "Paul"}, {"category": "theme", "name": "Noël"}]  # sans doublon
+    client.post(f"/api/atelier/groups/{g['id']}/photos", json={"ids": [photos["a1"]]})
+    r = client.patch(f"/api/atelier/groups/{g['id']}", json={"tags": [{"category": "place", "name": "Berry"}]}).json()
+    assert r["tags"] == [{"category": "place", "name": "Berry"}] and r["place"] == "Bourges"
+    p = client.get(f"/api/atelier/photos/{photos['a1']}").json()
+    assert (
+        p["group"]["tags"] == [{"category": "place", "name": "Berry"}] and p["tags"] == []
+    )  # rien d'écrit dans la photo
+    assert client.patch(f"/api/atelier/groups/{g['id']}", json={"tags": [{"name": ""}]}).status_code == 422

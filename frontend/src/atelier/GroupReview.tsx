@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
-import { CATEGORIES, type TagRef } from "../library/api";
-import { TagPicker } from "../library/TagPicker";
+import type { TagRef } from "../library/api";
+import { useKnownTags } from "../library/tags";
 import { href } from "../router";
 import { atelier, dateFields, formatGroupDate, groupDate, STATE_LABEL, type AtelierPhoto, type Group } from "./api";
 import "./atelier.css";
 import { DateFields, Thumb } from "./Regroup";
 import { Steps } from "./Steps";
+import { TagZone } from "./TagZone";
 
 /** Numéro du fichier de la photo `i` : la numérotation part de `first` (elle continue dans un dossier existant). */
 const num = (i: number, n: number, first = 1) => String(first + i).padStart(Math.max(3, String(first + n - 1).length), "0");
 
-/** Atelier, écran 4 : revoir un groupe — date, label, lieu ; ordre des photos (glisser-déposer, Alt+← →) ;
- * date et lieu propres à une photo ; tags. */
+/** Atelier, étape 4 : revoir un groupe — date, label, lieu et tags du groupe (appliqués à toutes ses photos) ; ordre
+ * des photos (glisser-déposer, Alt+← →) ; exceptions d'une photo (date, lieu, tags en plus). */
 export function GroupReview({ id }: { id: string }) {
   const [group, setGroup] = useState<Group | null>(null);
   const [list, setList] = useState<AtelierPhoto[]>([]);
@@ -20,7 +21,7 @@ export function GroupReview({ id }: { id: string }) {
   const [drag, setDrag] = useState<number | null>(null);
   const [over, setOver] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [tagging, setTagging] = useState<"photo" | "group" | null>(null);
+  const known = useKnownTags(true);
   const [busy, setBusy] = useState(false);
   const [version, setVersion] = useState(0);
 
@@ -133,6 +134,21 @@ export function GroupReview({ id }: { id: string }) {
           </div>
           {group.exists && <p className="at-warn">Ce dossier existe déjà dans la bibliothèque : la numérotation y continue à partir de {num(0, n, group.first)}.</p>}
           {group.missing.length > 0 && <p className="error">Absentes de l'atelier (fichiers retirés à la main) : {group.missing.join(", ")}.</p>}
+
+          <div className="at-block at-grouptags">
+            <span className="at-label">Tags du groupe — appliqués à toutes ses photos</span>
+            <TagZone
+              id="group"
+              value={group.tags}
+              known={known}
+              disabled={busy}
+              onChange={(tags: TagRef[]) => run(async () => {
+                setGroup({ ...group, tags });
+                setGroup(await atelier.editGroup(id, { tags }));
+                await reload();
+              })}
+            />
+          </div>
           {error && <p className="error">{error}</p>}
 
           <div className="at-row">
@@ -202,19 +218,14 @@ export function GroupReview({ id }: { id: string }) {
                 <span className="at-meta">Lot {photo.lot_name} · {STATE_LABEL[photo.state].toLowerCase()}</span>
                 {photo.state !== "checked" && <span className="at-warn">Repassée à vérifier : elle ne sera pas exportée tant qu'elle n'est pas vérifiée.</span>}
               </div>
+              <div className="at-block">
+                <span className="at-label">Cette photo seulement</span>
+                <span className="at-meta">Le groupe donne la date, le lieu et les tags de toutes ses photos ; ici, ce qui ne vaut que pour celle-ci.</span>
+              </div>
               <PhotoDate key={`${photo.id}-${photo.date}-${photo.place}`} photo={photo} group={group} busy={busy} onSave={editPhoto} />
               <div className="at-block">
-                <span className="at-label">Tags</span>
-                <div className="at-tags">
-                  {photo.tags.map((t) => (
-                    <span key={t.name} className="tag" title={CATEGORIES.find((c) => c.value === t.category)?.label}>
-                      {t.name}
-                      <button aria-label={`Retirer le tag ${t.name}`} disabled={busy} onClick={() => editPhoto({ tags: photo.tags.filter((x) => x !== t) })}>×</button>
-                    </span>
-                  ))}
-                  <button className="tag add" disabled={busy} onClick={() => setTagging("photo")}>+ tag</button>
-                </div>
-                <button className="btn small" disabled={busy || n === 0} onClick={() => setTagging("group")}>Ajouter un tag à tout le groupe</button>
+                <span className="at-label">Tags en plus</span>
+                <TagZone id="photo" value={photo.tags} inherited={group.tags} known={known} disabled={busy} onChange={(tags) => editPhoto({ tags })} />
               </div>
               <div className="at-grow" />
               <div className="at-row">
@@ -233,28 +244,6 @@ export function GroupReview({ id }: { id: string }) {
         </aside>
       </div>
 
-      {tagging && (
-        <TagPicker
-          target={tagging === "group" ? `Toutes les photos du groupe « ${group.name} »` : `La photo ${photo?.name}`}
-          note="Le tag est écrit dans le JSON de chaque photo, puis dans le fichier exporté."
-          withAtelier
-          busy={busy}
-          onClose={() => setTagging(null)}
-          onSubmit={async (tag: TagRef) => {
-            const ok = await run(async () => {
-              if (tagging === "group") {
-                const r = await atelier.tagGroup(id, tag);
-                if (r.failed.length) setError(`${r.failed.length} photo(s) non taguée(s) : ${r.failed[0].error}`);
-                await reload();
-              } else if (photo && !photo.tags.some((t) => t.name.toLowerCase() === tag.name.toLowerCase())) {
-                const p = await atelier.patch(photo.id, { tags: [...photo.tags, tag] });
-                setList((l) => l.map((x) => (x.id === p.id ? p : x)));
-              }
-            });
-            if (ok) setTagging(null);
-          }}
-        />
-      )}
     </>
   );
 }
@@ -297,14 +286,14 @@ function PhotoDate(p: { photo: AtelierPhoto; group: Group; busy: boolean; onSave
   const iso = groupDate(...date);
   return (
     <div className="at-block">
-      <span className="at-label">Date et lieu</span>
+      <span className="at-label">Date et lieu propres</span>
       {!open ? (
         <>
           <span>
             {formatGroupDate(p.group.date)}
             {p.group.place && ` · ${p.group.place}`} <span className="at-meta">(ceux du groupe)</span>
           </span>
-          <button className="btn small" onClick={() => setOpen(true)}>Autre date ou lieu pour cette photo</button>
+          <button className="btn small" onClick={() => setOpen(true)}>Une autre date ou un autre lieu pour cette photo</button>
         </>
       ) : (
         <div className="at-own-form">

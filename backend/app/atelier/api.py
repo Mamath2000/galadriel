@@ -55,6 +55,7 @@ class GroupBody(BaseModel):
     date: str | None = None  # `1987-07-xx`, `1987-07` ou `1987`
     label: str | None = None
     place: str | None = None
+    tags: list[PhotoTag] | None = None  # appliqués à toutes les photos du groupe
 
 
 class PhotoIds(BaseModel):
@@ -76,6 +77,10 @@ def _rank(e: PhotoEntry, plan: Plan) -> int:
     return stems.index(e.stem) if e.stem in stems else 0
 
 
+def _tags(tags: list[PhotoTag]) -> list[dict]:
+    return [t.model_dump(mode="json") for t in tags]
+
+
 def _photo_out(e: PhotoEntry, plan: Plan, rank: int | None = None) -> dict:
     g = plan.group_of(e.key)
     d = e.data
@@ -95,11 +100,13 @@ def _photo_out(e: PhotoEntry, plan: Plan, rank: int | None = None) -> dict:
         "detect_mode": d.detect_mode,
         "bw": d.bw,
         "source": d.source.value if d.source else None,
-        "tags": [t.model_dump(mode="json") for t in d.tags],
+        "tags": _tags(d.tags),
         "description": d.description,
         "date": d.date.label if d.date else None,
         "place": d.place,
-        "group": {"id": g.id, "name": g.name, "date": g.date.label, "place": g.place} if g else None,
+        "group": {"id": g.id, "name": g.name, "date": g.date.label, "place": g.place, "tags": _tags(g.tags)}
+        if g
+        else None,
         "error": e.error,
     }
 
@@ -130,6 +137,7 @@ def _group_out(g: Group, entries: dict[str, PhotoEntry], library: Path) -> dict:
         "date": g.date.label,
         "label": g.label,
         "place": g.place,
+        "tags": _tags(g.tags),
         "photos": [e.id for e in present],  # dans l'ordre d'export
         "missing": [k for k in g.photos if k not in entries],  # clés sans image (fichier retiré à la main)
         "unchecked": sum(e.data.state != PhotoState.CHECKED for e in present),
@@ -147,6 +155,7 @@ def _prepared_out(p: Prepared) -> dict:
         "path": g.path.as_posix(),
         "date": g.date.label,
         "place": g.place,
+        "tags": _tags(g.tags),
         "exists": p.exists,
         "first": p.first,
         "files": [
@@ -159,7 +168,7 @@ def _prepared_out(p: Prepared) -> dict:
                 "place": it.place,
                 "own_date": it.entry.data.date is not None,
                 "own_place": it.entry.data.place is not None,
-                "tags": [t.model_dump(mode="json") for t in it.entry.data.tags],
+                "tags": _tags(it.tags),
                 "description": it.entry.data.description,
                 "source": "raw" if it.entry.source_file.suffix.lower() in RAW_EXTS else "jpeg",
                 "cropped": it.entry.data.corners is not None,
@@ -505,26 +514,6 @@ def create_router(inbox: Inbox, previews: Previews, library: Path, runner: PlanR
 
         p = change(fn)
         return _group_out(group_in(p, gid), index, library)
-
-    @r.post("/groups/{gid}/tags")
-    def tag_group(gid: str, tag: PhotoTag):
-        """Ajoute un tag à toutes les photos du groupe ; une photo en échec (JSON illisible) n'arrête pas les autres."""
-        p = read_plan_or_409()
-        g = group_in(p, gid)
-        index = entries()
-        updated, failed = 0, []
-        for k in g.photos:
-            e = index.get(k)
-            if e is None:
-                continue
-            if any(t.name.casefold() == tag.name.casefold() for t in e.data.tags):
-                continue
-            try:
-                atelier.write_photo(k, e.data.model_copy(update={"tags": [*e.data.tags, tag]}))
-                updated += 1
-            except (InvalidFile, ValueError, OSError) as err:
-                failed.append({"id": e.id, "error": getattr(err, "reason", str(err))})
-        return {"updated": updated, "failed": failed}
 
     # --- exécution du plan ---
     @r.get("/execute/preview")

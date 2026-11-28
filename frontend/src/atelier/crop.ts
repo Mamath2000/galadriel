@@ -88,12 +88,32 @@ export function matchesRatio(corners: Point[] | null, r: number, ratio: number, 
   return straight && Math.abs(aspect / ratio - 1) < 0.01;
 }
 
-/** Cadre de proportion fixe, le plus grand possible dans la zone de référence (bords détectés, sinon l'image entière),
- * dans le sens de cette zone (la proportion suit le sens de la photo) ou dans le sens `portrait` imposé. */
-export function fixedFrame(reference: Point[] | null, r: number, ratio: CropRatio, natural: [number, number], portrait?: boolean): Point[] | null {
+/** Marge laissée à l'intérieur des bords détectés (part de la zone, de chaque côté) : le cadre ne mord pas sur le
+ * fond ni sur la bordure blanche d'un tirage. */
+export const INSET = 0.04;
+
+export function insetRect(r: Rect, by: number): Rect {
+  const dx = (r.right - r.left) * by;
+  const dy = (r.bottom - r.top) * by;
+  return { left: r.left + dx, right: r.right - dx, top: r.top + dy, bottom: r.bottom - dy };
+}
+
+/** Cadre de proportion fixe, le plus grand possible dans la zone de référence (bords détectés, sinon l'image entière)
+ * réduite de `inset`, dans le sens de cette zone (la proportion suit le sens de la photo) ou dans le sens `portrait`. */
+export function fixedFrame(reference: Point[] | null, r: number, ratio: CropRatio, natural: [number, number], portrait?: boolean, inset = 0): Point[] | null {
   const size = viewSize(natural, r);
   const zone = bounds((reference ?? FULL).map((c) => toView(c, r)));
-  return rectToCorners(fitRect(zone, ratioValue(ratio, portrait ?? isPortrait(zone, size)), size), r);
+  return rectToCorners(fitRect(insetRect(zone, inset), ratioValue(ratio, portrait ?? isPortrait(zone, size)), size), r);
+}
+
+/** Zone affichée d'un cadre (pour le reprendre sur la photo suivante). */
+export function viewRect(corners: Point[] | null, r: number): Rect {
+  return bounds((corners ?? FULL).map((c) => toView(c, r)));
+}
+
+/** Cadre de proportion fixe placé comme un cadre précédent (`zone`, repère affiché), dans le sens `portrait`. */
+export function frameAt(zone: Rect, r: number, ratio: CropRatio, natural: [number, number], portrait: boolean): Point[] | null {
+  return rectToCorners(fitRect(zone, ratioValue(ratio, portrait), viewSize(natural, r)), r);
 }
 
 /** Sens d'un cadre (en pixels affichés). */

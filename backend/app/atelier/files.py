@@ -24,9 +24,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
-from ..db.models import TagCategory
 from ..images import DETECT_MODES, RAW_EXTS, is_supported
-from .groups import Group, PartialDate, Plan, check_photo_key
+from .groups import Group, PartialDate, PhotoTag, Plan, check_photo_key
 
 PHOTO_VERSION = 1
 PLAN_FILE = "plan.json"
@@ -56,13 +55,6 @@ class PhotoState(enum.StrEnum):
 class Source(enum.StrEnum):
     JPEG = "jpeg"
     RAW = "raw"
-
-
-class PhotoTag(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    category: TagCategory = TagCategory.THEME
-    name: str = Field(min_length=1, max_length=255)
 
 
 class PhotoFile(BaseModel):

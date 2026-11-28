@@ -2,6 +2,24 @@ import { useCallback, useEffect, useState } from "react";
 import { href } from "../router";
 import { atelier, STATE_LABEL, type AtelierPhoto, type LotSummary } from "./api";
 
+const LOT_KEY = "galadriel.atelier.lot";
+
+/** Dernier lot traité (Trier, Retoucher) : la barre des étapes y renvoie depuis les autres écrans. */
+export function rememberLot(id: string) {
+  try {
+    localStorage.setItem(LOT_KEY, id);
+  } catch {
+    /* stockage indisponible */
+  }
+}
+export function rememberedLot(): string | null {
+  try {
+    return localStorage.getItem(LOT_KEY);
+  } catch {
+    return null;
+  }
+}
+
 /** Photos d'un lot de l'atelier, rechargeables. */
 export function useLot(id: string) {
   const [lot, setLot] = useState<LotSummary | null>(null);
@@ -18,8 +36,9 @@ export function useLot(id: string) {
     }
   }, [id]);
   useEffect(() => {
+    rememberLot(id);
     reload();
-  }, [reload]);
+  }, [reload, id]);
   /** Remplace une photo de la liste (réponse du serveur ou modification affichée tout de suite). */
   const put = useCallback((id: string, patch: Partial<AtelierPhoto>) => {
     setList((l) => l && l.map((p) => (p.id === id ? { ...p, ...patch } : p)));

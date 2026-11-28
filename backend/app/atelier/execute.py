@@ -39,7 +39,7 @@ from ..library.scanner import Entry, Scanner
 from ..library.writer import UNSET, WRITE_LOCK, Change, WriteError
 from ..service import photo_id as library_photo_id
 from .files import Atelier, InvalidFile, PhotoEntry, PhotoState
-from .groups import Group, PartialDate, Plan
+from .groups import Group, PartialDate, PhotoTag, Plan, merge_tags
 from .inbox import _move, _plan_names, _remove_if_empty
 from .previews import Previews
 
@@ -62,6 +62,7 @@ class Item:
     entry: PhotoEntry
     date: PartialDate
     place: str | None
+    tags: list[PhotoTag]  # ceux du groupe, puis ceux de la photo
     change: Change
 
 
@@ -87,18 +88,20 @@ def next_rank(folder: Path, name: str) -> int:
     return max((int(m.group(1)) for n in names if (m := pattern.match(n))), default=0) + 1
 
 
-def change_for(entry: PhotoEntry, group: Group) -> tuple[PartialDate, str | None, Change]:
-    """Date, lieu et métadonnées à écrire ; `WriteError` si un tag ou un texte est refusé."""
+def change_for(entry: PhotoEntry, group: Group) -> tuple[PartialDate, str | None, list[PhotoTag], Change]:
+    """Date, lieu, tags (du groupe puis de la photo) et métadonnées à écrire ; `WriteError` si un tag ou un texte est
+    refusé."""
     d = entry.data
     when, place = d.effective(group)
     assert when is not None  # la date du groupe est toujours renseignée
+    tags = merge_tags(group.tags, d.tags)
     change = Change(
-        add=[(t.category, t.name) for t in d.tags],
+        add=[(t.category, t.name) for t in tags],
         date=when.iso,
         place=place if place else UNSET,
         description=d.description if d.description else UNSET,
     ).normalized()
-    return when, place, change
+    return when, place, tags, change
 
 
 def prepare(group: Group, index: dict[str, PhotoEntry], library: Path) -> Prepared:
@@ -116,11 +119,11 @@ def prepare(group: Group, index: dict[str, PhotoEntry], library: Path) -> Prepar
             skipped.append({"id": e.id, "name": e.stem, "reason": "à vérifier"})
             continue
         try:
-            when, place, change = change_for(e, group)
+            when, place, tags, change = change_for(e, group)
         except WriteError as err:
             skipped.append({"id": e.id, "name": e.stem, "reason": str(err)})
             continue
-        items.append(Item(e, when, place, change))
+        items.append(Item(e, when, place, tags, change))
     folder = library / group.path
     first = next_rank(folder, group.name)
     return Prepared(group, items, skipped, first, folder.is_dir())

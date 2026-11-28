@@ -18,7 +18,7 @@ GALADRIEL_ATELIER/
 """
 
 from .files import Atelier, InvalidFile, PhotoEntry, PhotoFile, PhotoState, Source, write_json_atomic
-from .groups import Group, PartialDate, Plan, check_photo_key
+from .groups import Group, PartialDate, PhotoTag, Plan, check_photo_key, merge_tags
 
 __all__ = [
     "Atelier",
@@ -28,8 +28,10 @@ __all__ = [
     "PhotoEntry",
     "PhotoFile",
     "PhotoState",
+    "PhotoTag",
     "Plan",
     "Source",
     "check_photo_key",
+    "merge_tags",
     "write_json_atomic",
 ]

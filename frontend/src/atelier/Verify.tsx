@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CATEGORIES, fmt, type TagCategory, type TagRef } from "../library/api";
-import { knownCategory, useKnownTags, type KnownTag } from "../library/tags";
+import type { TagRef } from "../library/api";
+import { useKnownTags } from "../library/tags";
 import { href } from "../router";
 import { atelier, STATE_LABEL, type AtelierPhoto, type CropRatio, type DetectMode, type PhotoPatch, type Point } from "./api";
 import "./atelier.css";
 import { CropTool } from "./CropTool";
-import { fixedFrame, framePortrait, hasRatio } from "./crop";
+import { fixedFrame, frameAt, framePortrait, hasRatio, INSET, viewRect, type Rect } from "./crop";
 import { LotHead, TileImage, useLot } from "./Mosaic";
 import { useSaver } from "./saver";
 import { Steps } from "./Steps";
+import { TagZone } from "./TagZone";
 
 const MODES: { value: DetectMode; label: string }[] = [
   { value: "auto", label: "Auto" },
@@ -16,22 +17,50 @@ const MODES: { value: DetectMode; label: string }[] = [
   { value: "slide", label: "Diapo" },
 ];
 const FRAMES: { value: CropRatio | null; label: string; title: string }[] = [
-  { value: null, label: "Libre", title: "4 coins libres" },
-  { value: "1:1", label: "1:1", title: "Carré" },
-  { value: "4:3", label: "4:3", title: "Classique" },
   { value: "3:2", label: "3:2", title: "Tirage 10×15" },
+  { value: "4:3", label: "4:3", title: "Classique" },
+  { value: "1:1", label: "1:1", title: "Carré" },
   { value: "16:9", label: "16:9", title: "Panoramique" },
+  { value: null, label: "Libre", title: "4 coins libres" },
 ];
+const DEFAULT_RATIO: CropRatio = "3:2";
+const FRAME_KEY = "galadriel.atelier.frame";
 const STRIP = 6; // vignettes de part et d'autre de la photo courante
 
-/** Atelier, étape 3 : photo par photo, dans l'ordre du lot (étape Trier) — recadrage, noir et blanc, tags,
- * description. « Valider, suivante » rend la photo vérifiée : seules les vérifiées se regroupent. */
+/** Réglages repris d'une photo à la suivante (photo jamais recadrée). */
+interface Carry {
+  ratio: CropRatio | null;
+  mode: DetectMode;
+  bw: boolean;
+  zone: Rect | null; // cadre précédent, repère affiché
+  portrait: boolean | null;
+}
+
+function savedRatio(): CropRatio | null {
+  try {
+    const v = localStorage.getItem(FRAME_KEY);
+    return v === "free" ? null : FRAMES.some((f) => f.value === v) ? (v as CropRatio) : DEFAULT_RATIO;
+  } catch {
+    return DEFAULT_RATIO;
+  }
+}
+function saveRatio(r: CropRatio | null) {
+  try {
+    localStorage.setItem(FRAME_KEY, r ?? "free");
+  } catch {
+    /* stockage indisponible */
+  }
+}
+
+/** Atelier, étape 3 : photo par photo, dans l'ordre du lot (étape Trier) — cadre, couleurs, description, tags.
+ * « Valider, suivante » rend la photo vérifiée : seules les vérifiées se regroupent. Les réglages (forme et place du
+ * cadre, support, noir et blanc) passent à la photo suivante quand elle n'a jamais été recadrée. */
 export function Verify({ id, n }: { id: string; n?: number }) {
-  const { lot, list, setList, error, setError, put } = useLot(id);
+  const { lot, list, error, setError, put } = useLot(id);
   const [idx, setIdx] = useState<number | null>(null); // rang dans le lot
   const [natural, setNatural] = useState<{ id: string; size: [number, number] } | null>(null);
   const detected = useRef(new Map<string, Point[] | null>()); // bords détectés (cette session)
-  const lastRatio = useRef<CropRatio | null>(null); // dernier cadre fixe choisi, repris sur les photos suivantes
+  const carry = useRef<Carry>({ ratio: savedRatio(), mode: "auto", bw: false, zone: null, portrait: null });
   const tagInput = useRef<HTMLInputElement>(null);
   const known = useKnownTags(true);
   const saver = useSaver(useCallback((p: AtelierPhoto, still: PhotoPatch | undefined) => put(p.id, { ...p, ...still }), [put]));
@@ -60,53 +89,66 @@ export function Verify({ id, n }: { id: string; n?: number }) {
     [photo, put, saver],
   );
 
+  /** Réglages de la photo courante, gardés pour la suivante. */
+  const remember = useCallback(() => {
+    if (!photo || photo.error) return;
+    const c = carry.current;
+    c.ratio = photo.crop_ratio;
+    c.mode = photo.detect_mode;
+    c.bw = photo.bw;
+    if (photo.crop_ratio && photo.corners && size) {
+      c.zone = viewRect(photo.corners, photo.rotate);
+      c.portrait = framePortrait(photo.corners, photo.rotate, size);
+    }
+  }, [photo, size]);
+
   const go = useCallback(
     (i: number | undefined) => {
       if (i === undefined || !list?.[i]) return;
+      remember();
       saver.flush();
       setIdx(i);
       history.replaceState(null, "", href({ name: "atelier-edit", id, n: i }));
     },
-    [list, saver, id],
+    [list, saver, id, remember],
   );
   const step = (d: -1 | 1) => go(keptIdx[pos + d]);
 
-  // Cadre fixe pour la photo courante (sa taille d'origine est connue une fois l'image chargée).
-  const frame = useCallback(
-    (ratio: CropRatio, reference: Point[] | null, portrait?: boolean) => (size ? fixedFrame(reference, photo!.rotate, ratio, size, portrait) : undefined),
-    [size, photo],
-  );
-
-  // Photo jamais recadrée : bords détectés une fois ; cadre fixe repris de la photo précédente le cas échéant.
+  // Photo jamais recadrée (image chargée) : réglages repris de la précédente, bords détectés, cadre placé dedans avec
+  // une marge ; rien de détecté : cadre à la place du précédent.
   useEffect(() => {
-    if (!photo || photo.error || photo.state === "discarded" || photo.corners || detected.current.has(photo.id)) return;
+    if (!photo || !size || photo.error || photo.state === "discarded" || photo.corners || detected.current.has(photo.id)) return;
     detected.current.set(photo.id, null);
-    const ratio = photo.crop_ratio ?? lastRatio.current;
-    if (ratio && !photo.crop_ratio) edit({ crop_ratio: ratio });
+    const c = carry.current;
+    const ratio = photo.crop_ratio ?? c.ratio;
+    const base: PhotoPatch = {};
+    if (ratio !== photo.crop_ratio) base.crop_ratio = ratio;
+    if (c.mode !== photo.detect_mode) base.detect_mode = c.mode;
+    if (c.bw !== photo.bw) base.bw = c.bw;
+    const apply = (patch: PhotoPatch) => {
+      put(photo.id, patch);
+      saver.queue(photo.id, patch);
+    };
+    if (Object.keys(base).length) apply(base);
     atelier
-      .detect(photo.id, photo.detect_mode)
+      .detect(photo.id, base.detect_mode ?? photo.detect_mode)
       .then(({ corners }) => {
         detected.current.set(photo.id, corners);
-        if (!ratio && corners) {
-          put(photo.id, { corners });
-          saver.queue(photo.id, { corners });
-        } else if (ratio && size) {
-          const c = fixedFrame(corners, photo.rotate, ratio, size);
-          put(photo.id, { corners: c });
-          saver.queue(photo.id, { corners: c });
-        }
+        if (!ratio) return corners && apply({ corners });
+        if (corners) apply({ corners: fixedFrame(corners, photo.rotate, ratio, size, undefined, INSET) });
+        else if (c.zone && c.portrait !== null) apply({ corners: frameAt(c.zone, photo.rotate, ratio, size, c.portrait) });
+        else apply({ corners: fixedFrame(null, photo.rotate, ratio, size, undefined, INSET) });
       })
       .catch(() => {});
-  }, [photo, edit, put, saver, size]);
+  }, [photo, size, put, saver]);
 
   // Cadre fixe qui n'a pas (ou plus) sa proportion : refait dans les bords détectés ou le cadre actuel.
   useEffect(() => {
-    if (!photo?.crop_ratio || !size || photo.error) return;
+    if (!photo?.crop_ratio || !photo.corners || !size || photo.error) return;
     if (hasRatio(photo.corners, photo.rotate, photo.crop_ratio, size)) return;
-    const c = fixedFrame(detected.current.get(photo.id) ?? photo.corners, photo.rotate, photo.crop_ratio, size);
-    put(photo.id, { corners: c });
-    saver.queue(photo.id, { corners: c });
-  }, [photo, size, put, saver]);
+    const d = detected.current.get(photo.id);
+    edit({ corners: fixedFrame(d ?? photo.corners, photo.rotate, photo.crop_ratio, size, undefined, d ? INSET : 0) });
+  }, [photo, size, edit]);
 
   // Image suivante chargée à l'avance.
   useEffect(() => {
@@ -116,51 +158,53 @@ export function Verify({ id, n }: { id: string; n?: number }) {
 
   const chooseFrame = (ratio: CropRatio | null) => {
     if (!photo) return;
-    lastRatio.current = ratio;
-    if (!ratio) return edit({ crop_ratio: null });
-    const c = frame(ratio, detected.current.get(photo.id) ?? photo.corners);
-    edit(c === undefined ? { crop_ratio: ratio } : { crop_ratio: ratio, corners: c });
+    saveRatio(ratio);
+    carry.current.ratio = ratio;
+    if (!ratio || !size) return edit({ crop_ratio: ratio });
+    // Bords détectés, ou coins libres posés sur les bords du tirage : le cadre se place dedans, avec la marge.
+    const d = detected.current.get(photo.id);
+    const edges = d ?? (!photo.crop_ratio ? photo.corners : null);
+    edit({ crop_ratio: ratio, corners: fixedFrame(edges ?? photo.corners, photo.rotate, ratio, size, undefined, edges ? INSET : 0) });
   };
   const turnFrame = () => {
     if (!photo?.crop_ratio || !size) return;
-    const c = frame(photo.crop_ratio, detected.current.get(photo.id) ?? null, !framePortrait(photo.corners, photo.rotate, size));
-    if (c !== undefined) edit({ corners: c });
+    const d = detected.current.get(photo.id) ?? null;
+    edit({ corners: fixedFrame(d, photo.rotate, photo.crop_ratio, size, !framePortrait(photo.corners, photo.rotate, size), d ? INSET : 0) });
   };
   const detect = async (mode?: DetectMode) => {
     if (!photo || photo.error) return;
     try {
       const { corners } = await atelier.detect(photo.id, mode ?? photo.detect_mode);
       detected.current.set(photo.id, corners);
-      const c = photo.crop_ratio ? frame(photo.crop_ratio, corners) : corners;
-      edit({ corners: c === undefined ? corners : c, ...(mode ? { detect_mode: mode } : {}) });
+      const framed = photo.crop_ratio && size && corners ? fixedFrame(corners, photo.rotate, photo.crop_ratio, size, undefined, INSET) : corners;
+      edit({ ...(corners ? { corners: framed } : {}), ...(mode ? { detect_mode: mode } : {}) });
+      if (!corners) setError("Aucun bord net trouvé : placez le cadre à la main.");
+      else setError(null);
     } catch (e) {
       setError((e as Error).message);
     }
   };
 
-  const addTags = useCallback(
-    (tags: TagRef[]) => {
-      if (!photo) return;
-      const have = new Set(photo.tags.map((t) => t.name.toLowerCase()));
-      const add = tags.filter((t) => !have.has(t.name.toLowerCase()));
-      if (add.length) edit({ tags: [...photo.tags, ...add] });
-    },
-    [photo, edit],
-  );
-  const samePrev = () => prev && addTags(prev.tags);
+  const setTags = (tags: TagRef[]) => edit({ tags });
+  const samePrev = () => {
+    if (!photo || !prev) return;
+    const add = prev.tags.filter((t) => !photo.tags.some((x) => x.name.toLowerCase() === t.name.toLowerCase()));
+    if (add.length) setTags([...photo.tags, ...add]);
+  };
 
   const validate = () => {
     if (!photo || photo.error) return;
     if (photo.state !== "checked") edit({ state: "checked" });
     if (pos < keptIdx.length - 1) step(1);
-    else saver.flush();
+    else {
+      remember();
+      saver.flush();
+    }
   };
   const putAside = () => {
     if (!photo || photo.error) return;
     edit({ state: "discarded" });
-    const next = keptIdx[pos + 1] ?? keptIdx[pos - 1];
-    if (next !== undefined) go(next);
-    else setList((l) => l && [...l]);
+    go(keptIdx[pos + 1] ?? keptIdx[pos - 1]);
   };
 
   // Raccourcis : ignorés dans un champ de saisie et avec Ctrl / Alt / Cmd.
@@ -198,15 +242,15 @@ export function Verify({ id, n }: { id: string; n?: number }) {
     );
 
   const kept = keptIdx.map((i) => list[i]);
-  const validated = kept.filter((p) => p.state === "checked").length;
-  const allDone = validated === kept.length;
+  const allDone = kept.every((p) => p.state === "checked");
   const strip = kept.slice(Math.max(0, pos - STRIP), pos + STRIP + 1);
+  const prevNew = prev?.tags.filter((t) => !photo.tags.some((x) => x.name.toLowerCase() === t.name.toLowerCase())) ?? [];
 
   return (
     <>
-      <Steps current="edit" lotId={id} version={validated} />
+      <Steps current="edit" lotId={id} version={kept.filter((p) => p.state === "checked").length} />
       <div className="at-verify">
-        <LotHead lot={lot} meta={`Photo ${pos + 1} sur ${kept.length} · ${fmt(validated)} validée(s) · ${photo.files.join(" + ")}`} save={saver.label} />
+        <LotHead lot={lot} meta={photo.files.join(" + ")} save={saver.label} />
 
         <div className="at-vbody">
           <section className="at-vmain" aria-label="Recadrage">
@@ -271,7 +315,7 @@ export function Verify({ id, n }: { id: string; n?: number }) {
               </div>
               <span className="at-meta">
                 {photo.crop_ratio
-                  ? "Glissez le cadre pour le déplacer, un coin pour l'agrandir ou le réduire. La proportion suit le sens de la photo."
+                  ? "Glisser le cadre pour le déplacer ; un coin ou la molette pour l'agrandir ou le réduire."
                   : photo.corners
                     ? "Déplacez les coins sur les bords de la photo (ou au clavier)."
                     : "Image entière : déplacez un coin pour recadrer."}
@@ -286,16 +330,7 @@ export function Verify({ id, n }: { id: string; n?: number }) {
                   ))}
                 </div>
                 <button className="btn small" disabled={!editable} onClick={() => detect()}>Détecter</button>
-                <button
-                  className="btn small"
-                  disabled={!editable || (!photo.corners && !photo.crop_ratio)}
-                  onClick={() => {
-                    lastRatio.current = null;
-                    edit({ corners: null, crop_ratio: null });
-                  }}
-                >
-                  Image entière
-                </button>
+                <button className="btn small" disabled={!editable || !photo.corners} onClick={() => edit({ corners: null })}>Image entière</button>
               </div>
             </div>
 
@@ -308,20 +343,26 @@ export function Verify({ id, n }: { id: string; n?: number }) {
               </div>
             </div>
 
-            <TagsBlock photo={photo} prev={prev} known={known} input={tagInput} disabled={!editable} onAdd={addTags} onSet={(tags) => edit({ tags })} onSamePrev={samePrev} />
-
             <Description key={photo.id} value={photo.description} disabled={!editable} onChange={(description) => edit({ description })} />
 
-            <div className="at-note">
-              Date et lieu viennent du groupe, à l'étape <a href={href({ name: "atelier-group" })}>Regrouper</a>.
-              {photo.group && <> Groupe : <strong>{photo.group.name}</strong>.</>}
+            <div className="at-block">
+              <div className="at-row">
+                <span className="at-label">Tags</span>
+                <div className="at-grow" />
+                {prevNew.length > 0 && (
+                  <button className="btn small" disabled={!editable} onClick={samePrev} title={prevNew.map((t) => t.name).join(", ")}>
+                    Mêmes tags que la précédente
+                  </button>
+                )}
+              </div>
+              <TagZone id="photo" value={photo.tags} onChange={setTags} known={known} inherited={photo.group?.tags} disabled={!editable} input={tagInput} />
+              {photo.group && <span className="at-meta">Tags grisés : ceux du groupe « {photo.group.name} », appliqués à toutes ses photos.</span>}
             </div>
 
             {allDone && (
               <div className="at-report" role="status">
                 <div className="at-grow">
-                  <strong>Lot retouché.</strong>
-                  <span>Les {fmt(kept.length)} photos gardées sont validées.</span>
+                  <strong>Lot retouché : toutes les photos sont validées.</strong>
                 </div>
                 <a className="btn primary" href={href({ name: "atelier-group" })} onClick={() => void saver.flush()}>Regrouper →</a>
               </div>
@@ -338,96 +379,6 @@ export function Verify({ id, n }: { id: string; n?: number }) {
         </div>
       </div>
     </>
-  );
-}
-
-/** Tags de la photo : appliqués (retirables), suggestions de la catégorie choisie, saisie d'un nouveau tag. */
-function TagsBlock(p: {
-  photo: AtelierPhoto;
-  prev?: AtelierPhoto;
-  known: KnownTag[];
-  input: React.RefObject<HTMLInputElement>;
-  disabled: boolean;
-  onAdd: (tags: TagRef[]) => void;
-  onSet: (tags: TagRef[]) => void;
-  onSamePrev: () => void;
-}) {
-  const [name, setName] = useState("");
-  const [category, setCategory] = useState<TagCategory>("theme");
-  const have = new Set(p.photo.tags.map((t) => t.name.toLowerCase()));
-  const suggestions = p.known.filter((t) => t.category === category && !have.has(t.name.toLowerCase())).slice(0, 40);
-  const valid = name.trim().length > 0 && !/[|,]/.test(name);
-  const prevTags = p.prev?.tags.filter((t) => !have.has(t.name.toLowerCase())) ?? [];
-
-  return (
-    <section className="at-block" aria-label="Tags de la photo">
-      <span className="at-label">Tags</span>
-      <div className="at-tags">
-        {p.photo.tags.length ? (
-          p.photo.tags.map((t) => (
-            <span key={t.name} className="tag" title={CATEGORIES.find((c) => c.value === t.category)?.label}>
-              {t.name}
-              <button aria-label={`Retirer le tag ${t.name}`} disabled={p.disabled} onClick={() => p.onSet(p.photo.tags.filter((x) => x !== t))}>×</button>
-            </span>
-          ))
-        ) : (
-          <span className="at-meta">Aucun tag</span>
-        )}
-      </div>
-      {prevTags.length > 0 && (
-        <button className="btn small at-same" disabled={p.disabled} onClick={p.onSamePrev}>
-          Mêmes tags que la précédente ({prevTags.map((t) => t.name).join(", ")})
-        </button>
-      )}
-      <div className="seg" role="radiogroup" aria-label="Catégorie">
-        {CATEGORIES.map((c) => (
-          <label key={c.value} className={category === c.value ? "on" : ""}>
-            <input type="radio" name="tag-category" checked={category === c.value} onChange={() => setCategory(c.value)} />
-            {c.label}
-          </label>
-        ))}
-      </div>
-      <form
-        className="at-row"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!valid || p.disabled) return;
-          p.onAdd([{ name: name.trim(), category: knownCategory(p.known, name) ?? category }]);
-          setName("");
-        }}
-      >
-        <input
-          ref={p.input}
-          className="at-input at-grow"
-          aria-label="Nouveau tag"
-          placeholder={`Ajouter (${CATEGORIES.find((c) => c.value === category)?.label.toLowerCase()})…`}
-          list="at-known-tags"
-          value={name}
-          maxLength={100}
-          autoComplete="off"
-          disabled={p.disabled}
-          onChange={(e) => {
-            setName(e.target.value);
-            const c = knownCategory(p.known, e.target.value);
-            if (c) setCategory(c);
-          }}
-          onKeyDown={(e) => e.key === "Escape" && e.currentTarget.blur()}
-        />
-        <datalist id="at-known-tags">
-          {p.known.map((t) => <option key={t.name} value={t.name} />)}
-        </datalist>
-      </form>
-      {name && !valid && <span className="error">Pas de « | » ni de « , » dans un tag.</span>}
-      {suggestions.length > 0 && (
-        <div className="at-tags at-suggest">
-          {suggestions.map((t) => (
-            <button key={t.name} className="tag add" disabled={p.disabled} onClick={() => p.onAdd([{ name: t.name, category: t.category }])}>
-              + {t.name}
-            </button>
-          ))}
-        </div>
-      )}
-    </section>
   );
 }
 
