@@ -1,185 +1,221 @@
-import { useCallback, useEffect, useState } from "react";
-import { api, type Meta, type Mode, type Photo, type Point } from "./api";
-import CropEditor from "./CropEditor";
+import { useCallback, useEffect, useRef, useState } from "react";
+import ImportView from "./import/ImportView";
+import { fmt, library, MONTHS, photos, type ScanStatus, type Summary } from "./library/api";
+import { YearsView, YearView } from "./library/Explorer";
+import { PhotoGrid } from "./library/PhotoGrid";
+import { href, useRoute, type Route } from "./router";
 
-const FULL: Point[] = [[0, 0], [1, 0], [1, 1], [0, 1]];
+const VIEWS: { label: string; route: Route; match: Route["name"][] }[] = [
+  { label: "Explorer", route: { name: "years" }, match: ["years", "year"] },
+  { label: "Chronologie", route: { name: "timeline" }, match: ["timeline"] },
+  { label: "Dossiers", route: { name: "folders" }, match: ["folders"] },
+  { label: "Albums", route: { name: "albums" }, match: ["albums"] },
+];
 
 export default function App() {
-  const [photos, setPhotos] = useState<Photo[]>([]);
-  const [current, setCurrent] = useState<Photo | null>(null);
-  const [corners, setCorners] = useState<Point[]>(FULL);
-  const [group, setGroup] = useState("");
-  const [meta, setMeta] = useState<Meta>({ keywords: [] });
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<string | null>(null);
-  const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [autoCrop, setAutoCrop] = useState(true);
-  const [rotation, setRotation] = useState(0); // horaire, appliquée à l'aperçu et à l'export
-  const [batchRotation, setBatchRotation] = useState(0);
-  const [mode, setMode] = useState<Mode>("auto");
+  const route = useRoute();
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const [scan, setScan] = useState<ScanStatus | null>(null);
+  const [version, setVersion] = useState(0); // incrémenté après un scan : les vues rechargent leurs données
+  const [error, setError] = useState<string | null>(null);
+  const poll = useRef<number>();
 
-  const refresh = useCallback(() => api.photos().then(setPhotos).catch((e) => setMsg(e.message)), []);
-  useEffect(() => {
-    refresh();
-    const t = setInterval(refresh, 15000); // nouveaux scans arrivés via Syncthing
-    return () => clearInterval(t);
+  const refresh = useCallback(() => {
+    library.summary().then(setSummary).catch((e) => setError((e as Error).message));
+  }, []);
+
+  const watch = useCallback(() => {
+    window.clearInterval(poll.current);
+    poll.current = window.setInterval(async () => {
+      const s = await library.scanStatus().catch(() => null);
+      if (!s) return;
+      setScan(s);
+      if (!s.running) {
+        window.clearInterval(poll.current);
+        refresh();
+        setVersion((v) => v + 1);
+      }
+    }, 1500);
   }, [refresh]);
 
-  const open = async (p: Photo) => {
-    setCurrent(p);
-    setRotation(0);
-    setCorners(FULL);
-    setMsg(null);
+  useEffect(() => {
+    refresh();
+    library.scanStatus().then((s) => {
+      setScan(s);
+      if (s.running) watch();
+    });
+    return () => window.clearInterval(poll.current);
+  }, [refresh, watch]);
+
+  const startScan = async () => {
     try {
-      const { source } = await api.info(p.id);
-      if (source === "preview") setMsg("RAW non décodé : l'aperçu JPEG intégré du fichier est utilisé (sans développement RAW).");
-      const { corners } = await api.detect(p.id, 0, mode);
-      if (corners) setCorners(corners);
+      setScan(await library.scan());
+      watch();
     } catch (e) {
-      setMsg((e as Error).message);
+      setError((e as Error).message);
     }
   };
-
-  const run = async (fn: () => Promise<void>) => {
-    setBusy(true);
-    setMsg(null);
-    try {
-      await fn();
-    } catch (e) {
-      setMsg((e as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  // Rotation de 90° horaire : l'aperçu pivote et les coins suivent ((x, y) → (1 − y, x)).
-  const rotate = () => {
-    setRotation((r) => (r + 90) % 360);
-    setCorners((cs) => cs.map(([x, y]) => [1 - y, x] as Point));
-  };
-
-  const detectAgain = () =>
-    run(async () => {
-      const r = await api.detect(current!.id, rotation, mode);
-      setCorners(r.corners ?? FULL);
-      if (!r.corners) setMsg("Aucun bord détecté : ajustez les poignées à la main.");
-    });
-
-  const exportPhoto = () =>
-    run(async () => {
-      const { path } = await api.export(current!.id, corners, group, meta, rotation);
-      setMsg(`Exporté : ${path}`);
-      await refresh();
-      const next = photos.find((p) => !p.exported && p.id !== current!.id);
-      if (next) await open(next);
-    });
-
-  const toggle = (id: string) =>
-    setSelected((s) => {
-      const n = new Set(s);
-      n.has(id) ? n.delete(id) : n.add(id);
-      return n;
-    });
-  const pending = photos.filter((p) => !p.exported);
-  const selectAll = () => setSelected(new Set(pending.map((p) => p.id)));
-
-  const exportBatch = () =>
-    run(async () => {
-      const r = await api.batchExport([...selected], group, meta, autoCrop, batchRotation, mode);
-      const errors = r.results.filter((x) => x.error).map((x) => x.error);
-      setMsg(`${r.ok} exportée(s), ${r.failed} en échec${errors.length ? ` : ${errors.join(" ; ")}` : ""}`);
-      setSelected(new Set(r.results.filter((x) => x.error).map((x) => x.id)));
-      await refresh();
-    });
-
-  const set = (k: keyof Meta, v: unknown) => setMeta((m) => ({ ...m, [k]: v === "" ? undefined : v }));
 
   return (
-    <div className="app">
-      <aside>
-        <h1>Galadriel</h1>
-        <div className="row">
-          <button onClick={selectAll} disabled={pending.length === 0}>Tout sélectionner</button>
-          <button onClick={() => setSelected(new Set())} disabled={selected.size === 0}>Aucune</button>
-        </div>
-        <ul>
-          {photos.map((p) => (
-            <li key={p.id} className={`${p.id === current?.id ? "sel" : ""} ${p.exported ? "done" : ""}`} onClick={() => open(p)}>
-              <input
-                type="checkbox"
-                checked={selected.has(p.id)}
-                onClick={(e) => e.stopPropagation()}
-                onChange={() => toggle(p.id)}
-              />
-              {p.name}
-            </li>
+    <div className="shell">
+      <header className="topbar">
+        <a className="brand" href={href({ name: "years" })}>
+          <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" fill="none" stroke="var(--accent)" strokeWidth="1.6" />
+            <circle cx="12" cy="12" r="3" fill="var(--accent)" />
+          </svg>
+          Galadriel
+        </a>
+        <nav className="views" aria-label="Vues">
+          {VIEWS.map((v) => (
+            <a key={v.label} href={href(v.route)} aria-current={v.match.includes(route.name) ? "page" : undefined}>
+              {v.label}
+            </a>
           ))}
-          {photos.length === 0 && <li className="empty">Aucun scan dans la boîte d'arrivée.</li>}
-        </ul>
-      </aside>
-      <main>
-        {current ? (
-          <CropEditor key={`${current.id}-${rotation}`} src={api.previewUrl(current.id, rotation)} corners={corners} onChange={setCorners} />
-        ) : (
-          <p className="empty">Choisissez une photo.</p>
-        )}
-      </main>
-      <section>
-        <label>Groupe (dossier)
-          <input value={group} onChange={(e) => setGroup(e.target.value)} placeholder="1985/Vacances" />
-        </label>
-        <label>Date de la prise de vue
-          <input value={meta.date_taken ?? ""} onChange={(e) => set("date_taken", e.target.value)} placeholder="1985-07-14" />
-        </label>
-        <label>Description
-          <textarea value={meta.description ?? ""} onChange={(e) => set("description", e.target.value)} />
-        </label>
-        <label>Mots-clés / personnes (séparés par des virgules)
-          <input
-            value={meta.keywords.join(", ")}
-            onChange={(e) => setMeta((m) => ({ ...m, keywords: e.target.value.split(",").map((s) => s.trim()).filter(Boolean) }))}
-          />
-        </label>
-        <div className="row">
-          <label>Latitude<input type="number" step="any" value={meta.latitude ?? ""} onChange={(e) => set("latitude", e.target.value === "" ? "" : Number(e.target.value))} /></label>
-          <label>Longitude<input type="number" step="any" value={meta.longitude ?? ""} onChange={(e) => set("longitude", e.target.value === "" ? "" : Number(e.target.value))} /></label>
+        </nav>
+        <div className="search">
+          <label title="La recherche arrive avec l'API de recherche (homelab#394)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7" />
+              <path d="M20 20l-3.5-3.5" />
+            </svg>
+            <input aria-label="Rechercher" placeholder="Une date, un lieu, un tag, un dossier… (bientôt)" disabled />
+          </label>
         </div>
-        <label>Type de support
-          <select value={mode} onChange={(e) => setMode(e.target.value as Mode)}>
-            <option value="auto">Automatique</option>
-            <option value="slide">Diapositive (cadre noir)</option>
-            <option value="paper">Tirage papier</option>
-          </select>
-        </label>
-        <div className="row">
-          <button disabled={!current || busy} onClick={rotate} title="Pivoter de 90° dans le sens horaire">↻ Pivoter</button>
-          <button disabled={!current || busy} onClick={detectAgain}>Détecter les bords</button>
-          <button className="primary" disabled={!current || !group.trim() || busy} onClick={exportPhoto}>
-            {busy ? "…" : "Exporter"}
-          </button>
+        <a className="btn" href={href({ name: "import" })} aria-current={route.name === "import" ? "page" : undefined}>
+          Importer
+        </a>
+      </header>
+
+      {route.name === "import" ? (
+        <ImportView />
+      ) : (
+        <div className="body">
+          <Sidebar route={route} summary={summary} scan={scan} onScan={startScan} />
+          <main className="page">
+            {error && <p className="error">{error}</p>}
+            <Page route={route} summary={summary} version={version} onScan={startScan} />
+          </main>
         </div>
-        {selected.size > 0 && (
-          <div className="batch">
-            <label className="check">
-              <input type="checkbox" checked={autoCrop} onChange={(e) => setAutoCrop(e.target.checked)} />
-              Recadrer automatiquement (détection des bords)
-            </label>
-            <label>Rotation du lot
-              <select value={batchRotation} onChange={(e) => setBatchRotation(Number(e.target.value))}>
-                <option value={0}>Aucune</option>
-                <option value={90}>90° horaire</option>
-                <option value={180}>180°</option>
-                <option value={270}>90° anti-horaire</option>
-              </select>
-            </label>
-            <button className="primary" disabled={!group.trim() || busy} onClick={exportBatch}>
-              {busy ? "…" : `Exporter le lot (${selected.size})`}
-            </button>
-            <p className="hint">Le groupe et les métadonnées ci-dessus sont appliqués à toutes les photos cochées.</p>
-          </div>
-        )}
-        {msg && <p className="msg">{msg}</p>}
-      </section>
+      )}
     </div>
+  );
+}
+
+function Page({ route, summary, version, onScan }: { route: Route; summary: Summary | null; version: number; onScan: () => void }) {
+  switch (route.name) {
+    case "years":
+      return <YearsView version={version} onScan={onScan} />;
+    case "year":
+      return <YearView year={route.year} version={version} />;
+    case "timeline": {
+      const year = route.year ?? summary?.last_year ?? undefined;
+      if (year === undefined) return <Soon title="Chronologie" ticket="#396" />;
+      const month = route.month;
+      const title = month === undefined ? String(year) : month === 0 ? `${year}, mois inconnu` : `${MONTHS[month - 1]} ${year}`;
+      return (
+        <>
+          <div className="page-head">
+            <div>
+              <div className="crumb">
+                <a className="btn small" href={href({ name: "year", year })}>Les mois de {year}</a>
+              </div>
+              <h1>{title}</h1>
+              <div className="sub">Aperçu en grille : la chronologie complète (regroupements, frise) arrive avec homelab#396.</div>
+            </div>
+          </div>
+          <PhotoGrid filter={{ year, month }} version={version} />
+        </>
+      );
+    }
+    case "undated":
+      return (
+        <>
+          <div className="page-head">
+            <div>
+              <div className="crumb">Bibliothèque</div>
+              <h1>Date à préciser</h1>
+              <div className="sub">Photos sans date ni dans les métadonnées ni dans le chemin. La modification par lot arrive avec homelab#400.</div>
+            </div>
+          </div>
+          <PhotoGrid filter={{ undated: true }} version={version} />
+        </>
+      );
+    case "folders":
+      return <Soon title="Dossiers" ticket="#397" />;
+    case "albums":
+      return <Soon title="Albums" ticket="#399" />;
+    default:
+      return null;
+  }
+}
+
+function Soon({ title, ticket }: { title: string; ticket: string }) {
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <div className="crumb">Galadriel</div>
+          <h1>{title}</h1>
+        </div>
+      </div>
+      <div className="notice">Cet écran n'est pas encore construit (homelab{ticket}).</div>
+    </>
+  );
+}
+
+function Sidebar({ route, summary, scan, onScan }: { route: Route; summary: Summary | null; scan: ScanStatus | null; onScan: () => void }) {
+  const running = scan?.running ?? false;
+  const st = scan?.stats;
+  return (
+    <aside className="side" aria-label="Bibliothèque">
+      <div className="side-list">
+        <h2>Bibliothèque</h2>
+        <a className="side-item" href={href({ name: "years" })} aria-current={route.name === "years" || route.name === "year" ? "page" : undefined}>
+          <span>Toutes les photos</span>
+          <span className="n">{summary ? fmt(summary.total) : "…"}</span>
+        </a>
+        <div className="side-item">
+          <span>Favoris</span>
+          <span className="n">{summary ? fmt(summary.favorites) : "…"}</span>
+        </div>
+        <a className="side-item accent" href={href({ name: "undated" })} aria-current={route.name === "undated" ? "page" : undefined}>
+          <span>Date à préciser</span>
+          <span className="n">{summary ? fmt(summary.no_date) : "…"}</span>
+        </a>
+      </div>
+      <div className="side-list">
+        <h2>Albums</h2>
+        {summary?.albums.length ? (
+          summary.albums.slice(0, 6).map((a) => (
+            <div key={a.id} className="side-item">
+              {a.name}
+            </div>
+          ))
+        ) : (
+          <div className="side-note">Aucun album pour l'instant.</div>
+        )}
+      </div>
+      <div className="side-foot">
+        {running && st ? (
+          <span role="status">
+            Indexation : {fmt(st.seen)} vues, {fmt(st.added + st.updated)} lues, {fmt(st.thumbs)} miniatures…
+          </span>
+        ) : running ? (
+          <span role="status">Indexation en cours…</span>
+        ) : st ? (
+          <span role="status">
+            Dernier scan : {photos(st.seen).toLowerCase()}
+            {st.added + st.updated + st.removed > 0 && `, ${fmt(st.added)} ajoutées, ${fmt(st.updated)} mises à jour, ${fmt(st.removed)} retirées`}
+            {st.errors.length > 0 && `, ${st.errors.length} erreur(s)`}
+          </span>
+        ) : scan?.error ? (
+          <span className="error">{scan.error}</span>
+        ) : null}
+        <button className="btn small" onClick={onScan} disabled={running}>
+          Mettre à jour l'index
+        </button>
+      </div>
+    </aside>
   );
 }

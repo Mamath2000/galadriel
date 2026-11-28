@@ -76,6 +76,20 @@ Les fichiers sont la référence : à chaque relecture, les tags de la photo son
 Une photo déplacée ou renommée est vue comme une suppression suivie d'un ajout : elle perd son statut de favori.
 :::
 
+## API de consultation
+
+| Route | Contenu |
+|---|---|
+| `GET /api/library/summary` | Total, photos sans date, favoris, première et dernière année, albums |
+| `GET /api/library/years` | Par année : nombre, répartition sur les 12 mois (frise), photos datées de l'année seulement, 4 photos de couverture |
+| `GET /api/library/years/{année}` | Les 12 mois (nombre, 3 photos de couverture) et le « mois inconnu » (photos datées de l'année seulement) |
+| `GET /api/library/photos` | Photos dans l'ordre chronologique, sans date à la fin. Filtres `year`, `month` (`0` = mois inconnu), `undated`, `folder` ; pagination par curseur opaque (`next`), `limit` ≤ 500 |
+| `GET /api/library/photos/{uid}/thumb/{320\|1280}` | Miniature WebP, `Cache-Control` un jour puis revalidation par `ETag` (304) |
+| `POST` / `GET /api/library/scan` | Lancer un scan, suivre sa progression |
+
+Les photos de couverture sont choisies dans l'ordre de leur identifiant (un hash) : un échantillon étalé et stable d'un
+appel à l'autre.
+
 ## Miniatures
 
 Deux tailles, 320 et 1280 px (plus grand côté), en **WebP** qualité 75 : `GALADRIEL_DATA/thumbs/<uid[:2]>/<uid>-<taille>.webp`.

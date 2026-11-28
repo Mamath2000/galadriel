@@ -1,0 +1,108 @@
+/** Client de l'API de consultation (`/api/library/*`). */
+
+export interface Summary {
+  total: number;
+  no_date: number;
+  favorites: number;
+  first_year: number | null;
+  last_year: number | null;
+  albums: { id: number; name: string }[];
+}
+
+export interface YearInfo {
+  year: number;
+  count: number;
+  months: number[]; // 12 comptes, janvier en premier
+  undated_month: number; // photos datées de l'année seulement
+  cover: string[];
+}
+
+export interface MonthInfo {
+  month: number;
+  count: number;
+  cover: string[];
+}
+
+export interface YearDetail {
+  year: number;
+  count: number;
+  months: MonthInfo[];
+  undated_month: { count: number; cover: string[] };
+}
+
+export interface PhotoItem {
+  uid: string;
+  taken_at: string | null;
+  precision: "year" | "month" | "day" | "time" | null;
+  width: number | null;
+  height: number | null;
+}
+
+export interface PhotoPage {
+  items: PhotoItem[];
+  next: string | null;
+}
+
+export interface ScanStatus {
+  running: boolean;
+  error: string | null;
+  stats: {
+    seen: number;
+    added: number;
+    updated: number;
+    removed: number;
+    thumbs: number;
+    complete: boolean;
+    current: string | null;
+    errors: string[];
+  } | null;
+}
+
+async function call<T>(url: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(url, init);
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail ?? r.statusText);
+  return r.json();
+}
+
+export interface PhotoFilter {
+  year?: number;
+  month?: number; // 0 = datées de l'année seulement
+  undated?: boolean;
+}
+
+export const library = {
+  summary: () => call<Summary>("/api/library/summary"),
+  years: () => call<YearInfo[]>("/api/library/years"),
+  year: (y: number) => call<YearDetail>(`/api/library/years/${y}`),
+  photos: (f: PhotoFilter, cursor?: string | null, limit = 120) => {
+    const q = new URLSearchParams({ limit: String(limit) });
+    if (f.year !== undefined) q.set("year", String(f.year));
+    if (f.month !== undefined) q.set("month", String(f.month));
+    if (f.undated) q.set("undated", "true");
+    if (cursor) q.set("cursor", cursor);
+    return call<PhotoPage>(`/api/library/photos?${q}`);
+  },
+  scan: () => call<ScanStatus>("/api/library/scan", { method: "POST" }),
+  scanStatus: () => call<ScanStatus>("/api/library/scan"),
+  thumb: (uid: string, size: 320 | 1280 = 320) => `/api/library/photos/${uid}/thumb/${size}`,
+};
+
+export const MONTHS = [
+  "Janvier", "Février", "Mars", "Avril", "Mai", "Juin",
+  "Juillet", "Août", "Septembre", "Octobre", "Novembre", "Décembre",
+];
+
+const nf = new Intl.NumberFormat("fr-FR");
+export const fmt = (n: number) => nf.format(n);
+export const photos = (n: number) => (n === 0 ? "Aucune photo" : n === 1 ? "1 photo" : `${fmt(n)} photos`);
+
+/** Date affichée à sa précision : « 1970 », « juillet 1970 », « 14 juillet 1970 », « 14 juillet 1970, 15:30 ». */
+export function formatDate(p: PhotoItem): string {
+  if (!p.taken_at || !p.precision) return "Sans date";
+  const d = new Date(p.taken_at);
+  if (p.precision === "year") return String(d.getFullYear());
+  if (p.precision === "month") return `${MONTHS[d.getMonth()].toLowerCase()} ${d.getFullYear()}`;
+  const day = d.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+  if (p.precision === "day") return day;
+  return `${day}, ${d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`;
+}

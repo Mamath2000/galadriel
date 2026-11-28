@@ -33,7 +33,7 @@ Deux volets :
 | Volet | Rôle |
 |---|---|
 | **Import** | Fichiers JPG, PNG, TIFF, DNG et autres RAW déposés dans la boîte d'arrivée : développement RAW, détection automatique des bords (tirage papier ou diapositive), 4 poignées pour corriger, rotation, date / lieu / description / mots-clés, export par lot |
-| **Consultation** | Index de la bibliothèque dans une base (SQLite, PostgreSQL possible) : comptes par décennie, année et mois, dossiers, tags, albums définis par des règles sur les tags, favoris |
+| **Consultation** | Index de la bibliothèque dans une base (SQLite, PostgreSQL possible) et interface en thème sombre : Explorer par décennie, année et mois, puis dossiers, tags, albums définis par des règles sur les tags, favoris |
 
 Les RAW sont développés avec LibRaw (`rawpy`). Les DNG du Galaxy S25 (« Linear Raw » compressé en JPEG XL, que
 LibRaw ne lit pas) sont décodés par `imagecodecs` puis développés avec la balance des blancs et la matrice du DNG ; en

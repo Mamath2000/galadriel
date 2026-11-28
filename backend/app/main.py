@@ -16,6 +16,7 @@ from .config import Settings
 from .db import Database
 from .images import DETECT_MODES, detect_corners
 from .library import Scanner
+from .library.api import create_router as library_router
 from .library.job import ScanJob
 from .metadata import Metadata, exiftool_available
 from .service import Service, safe_group
@@ -58,6 +59,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.db = db
     scan_job = ScanJob(lambda: Scanner(db, settings.library, settings.thumbs))
     app.state.scan_job = scan_job
+    app.include_router(library_router(db, settings.thumbs))
 
     def _get(pid: str) -> Path:
         try:

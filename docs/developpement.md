@@ -45,7 +45,9 @@ L'API écoute sur le port 8000 et l'interface sur le 5173 (voir [Configuration](
 | `backend/app/db/` | Index de la bibliothèque : modèles, requêtes, sauvegarde, migrations Alembic, commandes `python -m app.db` |
 | `backend/app/library/` | Scanner : parcours, règle de date (`dates.py`), exiftool en `-stay_open`, miniatures, tâche de fond de l'API, `python -m app.library scan` |
 | `backend/tests/` | Tests pytest (les tests d'export sont ignorés sans exiftool) |
-| `frontend/src/` | Interface React |
+| `frontend/src/App.tsx`, `router.ts`, `theme.css` | Socle de l'interface : barre du haut, navigation (routage par `#/…`), colonne Bibliothèque, thème sombre |
+| `frontend/src/library/` | Consultation : Explorer (décennies, années, mois), grille de photos à défilement continu, client de l'API |
+| `frontend/src/import/` | Import (POC) : boîte d'arrivée, recadrage, export, ouvert par le bouton « Importer » en attendant l'assistant |
 
 ## Conventions
 
