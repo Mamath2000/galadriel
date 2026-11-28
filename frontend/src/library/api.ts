@@ -64,6 +64,31 @@ export interface FolderInfo {
   children: number;
 }
 
+export interface FolderDetail {
+  id: number;
+  name: string;
+  rel_path: string;
+  parent_id: number | null;
+  breadcrumb: { id: number; name: string; rel_path: string }[];
+  count: number;
+  total: number;
+  children: { id: number; name: string; total: number; children: number; cover: string[] }[];
+  tags: { id: number; name: string; category: TagCategory; count: number }[];
+  first: { taken_at: string; precision: PhotoItem["precision"] } | null;
+  last: { taken_at: string; precision: PhotoItem["precision"] } | null;
+}
+
+export type TagCategory = "theme" | "place" | "person";
+export interface TagRef {
+  name: string;
+  category: TagCategory;
+}
+export interface TagResult {
+  photos: number;
+  updated: number;
+  failed: { uid: string; error: string }[];
+}
+
 export interface TagInfo {
   id: number;
   name: string;
@@ -101,6 +126,7 @@ export interface PhotoFilter {
   place?: boolean; // lieu ou GPS
   imprecise?: boolean; // date à l'année ou au mois seulement
   favorites?: boolean;
+  sort?: "date" | "name";
 }
 
 function filterParams(f: PhotoFilter, q: URLSearchParams) {
@@ -112,6 +138,7 @@ function filterParams(f: PhotoFilter, q: URLSearchParams) {
   if (f.place) q.set("place", "true");
   if (f.imprecise) q.set("imprecise", "true");
   if (f.favorites) q.set("favorites", "true");
+  if (f.sort === "name") q.set("sort", "name");
   return q;
 }
 
@@ -131,6 +158,13 @@ export const library = {
   },
   folders: () => call<FolderInfo[]>("/api/library/folders"),
   tags: () => call<TagInfo[]>("/api/library/tags"),
+  folder: (id: number) => call<FolderDetail>(`/api/library/folders/${id}`),
+  applyTags: (target: { uids: string[] } | { folder: number }, add: TagRef[], remove: TagRef[] = []) =>
+    call<TagResult>("/api/library/tags/apply", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ...target, add, remove }),
+    }),
   scan: () => call<ScanStatus>("/api/library/scan", { method: "POST" }),
   scanStatus: () => call<ScanStatus>("/api/library/scan"),
   thumb: (uid: string, size: 320 | 1280 = 320) => `/api/library/photos/${uid}/thumb/${size}`,
@@ -144,6 +178,12 @@ export const MONTHS = [
 const nf = new Intl.NumberFormat("fr-FR");
 export const fmt = (n: number) => nf.format(n);
 export const photos = (n: number) => (n === 0 ? "Aucune photo" : n === 1 ? "1 photo" : `${fmt(n)} photos`);
+
+export const CATEGORIES: { value: TagCategory; label: string }[] = [
+  { value: "theme", label: "Thème" },
+  { value: "person", label: "Personne" },
+  { value: "place", label: "Lieu" },
+];
 
 /** Date affichée à sa précision : « 1970 », « juillet 1970 », « 14 juillet 1970 », « 14 juillet 1970, 15:30 ». */
 export function formatDate(p: PhotoItem): string {

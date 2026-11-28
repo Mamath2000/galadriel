@@ -12,17 +12,20 @@ import os
 import threading
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from PIL import Image
+from pydantic import BaseModel, Field
 from sqlalchemy import Select, and_, exists, func, or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..db import Database, queries
 from ..db.models import Album, DatePrecision, Favorite, Folder, Photo, PhotoTag, Tag, TagCategory
 from ..images import load_image
-from . import search, thumbs
+from . import search, tagging, thumbs
+from .job import ScanJob
 
 COVERS_PER_YEAR = 4
 COVERS_PER_MONTH = 3
@@ -44,16 +47,15 @@ def _covers(s: Session, key, where, n: int) -> dict:
     return out
 
 
-def _cursor_encode(taken_at: datetime | None, pid: int) -> str:
-    raw = f"{taken_at.isoformat() if taken_at else ''}|{pid}"
-    return base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+def _cursor_encode(key: str, pid: int) -> str:
+    return base64.urlsafe_b64encode(f"{key}|{pid}".encode()).decode().rstrip("=")
 
 
-def _cursor_decode(cursor: str) -> tuple[datetime | None, int]:
+def _cursor_decode(cursor: str) -> tuple[str, int]:
     try:
         raw = base64.urlsafe_b64decode(cursor + "=" * (-len(cursor) % 4)).decode()
-        when, pid = raw.rsplit("|", 1)
-        return (datetime.fromisoformat(when) if when else None), int(pid)
+        key, pid = raw.rsplit("|", 1)
+        return key, int(pid)
     except ValueError:
         raise HTTPException(422, "curseur invalide") from None
 
@@ -87,19 +89,32 @@ def _view_filters(place: bool, imprecise: bool, favorites: bool) -> list:
     return cond
 
 
-def _page(s: Session, q: Select, cursor: str | None, limit: int) -> dict:
-    """Une page de photos : datées d'abord (taken_at, id), puis sans date (id) ; `next` reprend après la dernière."""
+def _page(s: Session, q: Select, cursor: str | None, limit: int, sort: str = "date") -> dict:
+    """Une page de photos ; `next` reprend après la dernière.
+
+    Tri `date` : datées d'abord (taken_at, id), puis sans date (id). Tri `name` : chemin relatif (rel_path, id).
+    """
     if cursor:
-        when, pid = _cursor_decode(cursor)
-        if when is None:
+        key, pid = _cursor_decode(cursor)
+        if sort == "name":
+            q = q.where(or_(Photo.rel_path > key, and_(Photo.rel_path == key, Photo.id > pid)))
+        elif not key:
             q = q.where(Photo.taken_at.is_(None), Photo.id > pid)
         else:
+            try:
+                when = datetime.fromisoformat(key)
+            except ValueError:
+                raise HTTPException(422, "curseur invalide") from None
             q = q.where(
                 or_(Photo.taken_at > when, and_(Photo.taken_at == when, Photo.id > pid), Photo.taken_at.is_(None))
             )
-    q = q.options(joinedload(Photo.folder)).order_by(Photo.taken_at.is_(None), Photo.taken_at, Photo.id)
-    items = list(s.scalars(q.limit(limit + 1)))
-    nxt = _cursor_encode(items[limit - 1].taken_at, items[limit - 1].id) if len(items) > limit else None
+    order = (Photo.rel_path, Photo.id) if sort == "name" else (Photo.taken_at.is_(None), Photo.taken_at, Photo.id)
+    items = list(s.scalars(q.options(joinedload(Photo.folder)).order_by(*order).limit(limit + 1)))
+    nxt = None
+    if len(items) > limit:
+        last = items[limit - 1]
+        key = last.rel_path if sort == "name" else (last.taken_at.isoformat() if last.taken_at else "")
+        nxt = _cursor_encode(key, last.id)
     return {"items": [_photo_item(p) for p in items[:limit]], "next": nxt}
 
 
@@ -125,7 +140,44 @@ def _file(path: Path, request: Request, media_type: str | None = None, filename:
     return FileResponse(path, media_type=media_type, headers=headers, filename=filename)
 
 
-def create_router(db: Database, library: Path, thumbs_root: Path, previews: Path) -> APIRouter:
+class TagRef(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    category: TagCategory = TagCategory.THEME
+
+
+class TagRequest(BaseModel):
+    uids: list[str] | None = Field(None, max_length=tagging.MAX_PHOTOS)
+    folder: int | None = None
+    add: list[TagRef] = []
+    remove: list[TagRef] = []
+
+
+def _photo_item_date(p: Photo | None) -> dict | None:
+    if p is None:
+        return None
+    return {"taken_at": p.taken_at.isoformat(), "precision": p.date_precision.value if p.date_precision else None}
+
+
+def _folder_counts(s: Session):
+    """Dossiers, photos directes, photos sous-dossiers compris et nombre de sous-dossiers, en deux requêtes."""
+    direct = dict(s.execute(select(Photo.folder_id, func.count()).group_by(Photo.folder_id)).all())
+    rows = s.execute(select(Folder.id, Folder.parent_id, Folder.rel_path, Folder.name)).all()
+    total = dict.fromkeys((f.id for f in rows), 0)
+    parent_of = {f.id: f.parent_id for f in rows}
+    for fid, n in direct.items():
+        while fid is not None:  # remonte jusqu'à la racine
+            total[fid] += n
+            fid = parent_of.get(fid)
+    children = dict.fromkeys((f.id for f in rows), 0)
+    for f in rows:
+        if f.parent_id is not None:
+            children[f.parent_id] += 1
+    return rows, direct, total, children
+
+
+def create_router(
+    db: Database, library: Path, thumbs_root: Path, previews: Path, scan_job: ScanJob | None = None
+) -> APIRouter:
     r = APIRouter(prefix="/api/library", tags=["bibliothèque"])
     preview_lock = threading.Lock()
 
@@ -208,10 +260,11 @@ def create_router(db: Database, library: Path, thumbs_root: Path, previews: Path
         favorites: bool = False,
         place: bool = False,
         imprecise: bool = False,
+        sort: Literal["date", "name"] = "date",
         cursor: str | None = None,
         limit: int = Query(200, ge=1, le=500),
     ):
-        """Photos dans l'ordre chronologique, par pages (curseur opaque `next`)."""
+        """Photos par pages (curseur opaque `next`), dans l'ordre chronologique ou par nom (`sort=name`)."""
         q = select(Photo).where(*_view_filters(place, imprecise, favorites))
         if undated:
             q = q.where(Photo.year.is_(None))
@@ -224,24 +277,13 @@ def create_router(db: Database, library: Path, thumbs_root: Path, previews: Path
         with db.session() as s:
             if folder is not None and (cond := _in_folder(s, folder)) is not None:
                 q = q.where(cond)
-            return _page(s, q, cursor, limit)
+            return _page(s, q, cursor, limit, sort)
 
     @r.get("/folders")
     def folders(parent: int | None = Query(None, description="seulement les sous-dossiers directs de ce dossier")):
         """Dossiers avec leur nombre de photos : `count` (directes) et `total` (sous-dossiers compris)."""
         with db.session() as s:
-            direct = dict(s.execute(select(Photo.folder_id, func.count()).group_by(Photo.folder_id)).all())
-            rows = s.execute(select(Folder.id, Folder.parent_id, Folder.rel_path, Folder.name)).all()
-        total = dict.fromkeys((f.id for f in rows), 0)
-        parent_of = {f.id: f.parent_id for f in rows}
-        for fid, n in direct.items():
-            while fid is not None:  # remonte jusqu'à la racine
-                total[fid] += n
-                fid = parent_of.get(fid)
-        children = {f.id: 0 for f in rows}
-        for f in rows:
-            if f.parent_id is not None:
-                children[f.parent_id] += 1
+            rows, direct, total, children = _folder_counts(s)
         out = [
             {
                 "id": f.id,
@@ -257,6 +299,88 @@ def create_router(db: Database, library: Path, thumbs_root: Path, previews: Path
         if parent is not None:
             out = [f for f in out if f["parent_id"] == parent]
         return out
+
+    @r.get("/folders/{folder_id}")
+    def folder_detail(folder_id: int):
+        """Un dossier : fil d'Ariane, sous-dossiers (total, 4 photos de couverture), tags et dates de ses photos
+        (sous-dossiers compris)."""
+        with db.session() as s:
+            f = s.get(Folder, folder_id)
+            if f is None:
+                raise HTTPException(404, "dossier introuvable")
+            rows, direct, total, children = _folder_counts(s)
+            by_id = {r.id: r for r in rows}
+            crumbs, cur = [], f.parent_id
+            while cur is not None:
+                crumbs.insert(0, {"id": cur, "name": by_id[cur].name, "rel_path": by_id[cur].rel_path})
+                cur = by_id[cur].parent_id
+            subs = []
+            for c in sorted((r for r in rows if r.parent_id == f.id), key=lambda r: r.name):
+                cond = _in_folder(s, c.id)
+                cover = list(s.scalars(select(Photo.uid).where(cond).order_by(Photo.uid).limit(4)))
+                subs.append(
+                    {"id": c.id, "name": c.name, "total": total[c.id], "children": children[c.id], "cover": cover}
+                )
+            scope = _in_folder(s, f.id)
+            where = [scope] if scope is not None else []
+            n = func.count(PhotoTag.photo_id)
+            tag_rows = s.execute(
+                select(Tag, n)
+                .join(PhotoTag, PhotoTag.tag_id == Tag.id)
+                .join(Photo, Photo.id == PhotoTag.photo_id)
+                .where(*where)
+                .group_by(Tag.id)
+                .order_by(n.desc(), Tag.name)
+            ).all()
+            first = s.scalar(select(Photo).where(*where, Photo.taken_at.is_not(None)).order_by(Photo.taken_at).limit(1))
+            last = s.scalar(
+                select(Photo).where(*where, Photo.taken_at.is_not(None)).order_by(Photo.taken_at.desc()).limit(1)
+            )
+        return {
+            "id": f.id,
+            "name": f.name,
+            "rel_path": f.rel_path,
+            "parent_id": f.parent_id,
+            "breadcrumb": crumbs,
+            "count": direct.get(f.id, 0),
+            "total": total[f.id],
+            "children": subs,
+            "tags": [{"id": t.id, "name": t.name, "category": t.category.value, "count": c} for t, c in tag_rows],
+            "first": _photo_item_date(first),
+            "last": _photo_item_date(last),
+        }
+
+    @r.post("/tags/apply")
+    def apply(req: TagRequest):
+        """Ajoute et retire des tags sur des photos (identifiants) ou sur tout un dossier (sous-dossiers compris).
+
+        Les tags sont écrits dans les fichiers (XMP), relus, puis repris par l'index.
+        """
+        if scan_job is not None and scan_job.running:
+            raise HTTPException(409, "un scan est en cours")
+        if (req.uids is None) == (req.folder is None):
+            raise HTTPException(422, "donner soit des photos (uids), soit un dossier (folder)")
+        with db.session() as s:
+            if req.folder is not None:
+                cond = _in_folder(s, req.folder)
+                ids = list(s.scalars(select(Photo.id).where(*([cond] if cond is not None else []))))
+            else:
+                ids = list(s.scalars(select(Photo.id).where(Photo.uid.in_(req.uids))))
+                if len(ids) != len(set(req.uids)):
+                    raise HTTPException(404, "photo introuvable")
+        try:
+            result = tagging.apply_tags(
+                db,
+                library,
+                ids,
+                add=[(t.category, t.name) for t in req.add],
+                remove=[(t.category, t.name) for t in req.remove],
+            )
+        except tagging.TagError as e:
+            raise HTTPException(422, str(e)) from None
+        except BlockingIOError as e:
+            raise HTTPException(409, str(e)) from None
+        return result.as_dict()
 
     @r.get("/tags")
     def tags(category: TagCategory | None = None):

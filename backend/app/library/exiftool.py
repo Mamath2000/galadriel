@@ -62,12 +62,11 @@ class ExifTool:
             self._proc.kill()
         self._proc = None
 
-    def read(self, paths: list[Path]) -> list[dict]:
-        if not paths:
-            return []
+    def run(self, args: list[str]) -> str:
+        """Exécute une commande exiftool (une option ou un fichier par élément) et rend sa sortie standard."""
         assert self._proc and self._proc.stdin and self._proc.stdout, "ExifTool doit être utilisé dans un `with`"
-        args = ["-json", "-G", "-n", "-charset", "filename=utf8", "-api", "largefilesupport=1", *TAGS]
-        args += [str(p) for p in paths]
+        if any("\n" in a for a in args):
+            raise ValueError("argument exiftool sur plusieurs lignes")
         with self._lock:
             self._proc.stdin.write(("\n".join(args) + "\n-execute\n").encode())
             self._proc.stdin.flush()
@@ -77,7 +76,13 @@ class ExifTool:
                 if not chunk:
                     raise ExifToolError("exiftool s'est arrêté")
                 out += chunk
-        body = bytes(out).rstrip()[: -len(_READY)].strip()
+        return bytes(out).rstrip()[: -len(_READY)].strip().decode(errors="replace")
+
+    def read(self, paths: list[Path]) -> list[dict]:
+        if not paths:
+            return []
+        args = ["-json", "-G", "-n", "-charset", "filename=utf8", "-api", "largefilesupport=1", *TAGS]
+        body = self.run(args + [str(p) for p in paths])
         rows = json.loads(body) if body else []
         by_path = {r.get("SourceFile"): r for r in rows}
         # Fichier illisible : exiftool l'omet de la sortie ; on rend un dictionnaire vide à sa place.

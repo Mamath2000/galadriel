@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { href } from "../router";
-import { library, MONTHS, photos, type FolderInfo, type SearchResult, type TagInfo } from "./api";
+import { library, MONTHS, photos, type SearchResult, type TagInfo } from "./api";
 import { PhotoGrid } from "./PhotoGrid";
 
 const CATEGORY = { theme: "Thème", place: "Lieu", person: "Personne" } as Record<string, string>;
@@ -49,40 +49,6 @@ export function SearchPage({ q, version }: { q: string; version: number }) {
         </div>
       )}
       <PhotoGrid search={q} version={version} onFirstPage={(p) => setFirst(p as SearchResult)} />
-    </>
-  );
-}
-
-export function FolderPage({ id, version }: { id: number; version: number }) {
-  const [folders, setFolders] = useState<FolderInfo[] | null>(null);
-  useEffect(() => {
-    library.folders().then(setFolders);
-  }, [version]);
-  const f = folders?.find((x) => x.id === id);
-  const subs = folders?.filter((x) => x.parent_id === id) ?? [];
-  const parent = f && folders?.find((x) => x.id === f.parent_id && x.rel_path);
-  return (
-    <>
-      <div className="page-head">
-        <div>
-          <div className="crumb">
-            {parent ? <a className="btn small" href={href({ name: "folder", id: parent.id })}>{parent.name}</a> : "Dossier"}
-          </div>
-          <h1>{f?.name || "Bibliothèque"}</h1>
-          <div className="sub">{f ? `${photos(f.total)} · ${f.rel_path}` : " "}</div>
-        </div>
-        <div className="hint">L'écran Dossiers complet (arborescence, sélection) arrive avec homelab#397.</div>
-      </div>
-      {subs.length > 0 && (
-        <div className="chips" aria-label="Sous-dossiers">
-          {subs.map((s) => (
-            <a key={s.id} className="chip" href={href({ name: "folder", id: s.id })}>
-              <FolderIcon /> {s.name} <span className="n">{s.total}</span>
-            </a>
-          ))}
-        </div>
-      )}
-      <PhotoGrid filter={{ folder: id }} version={version} />
     </>
   );
 }

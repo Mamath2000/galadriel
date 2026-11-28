@@ -1,0 +1,414 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { href } from "../router";
+import {
+  CATEGORIES,
+  formatDate,
+  library,
+  photos,
+  type FolderDetail,
+  type FolderInfo,
+  type PhotoItem,
+  type TagRef,
+  type TagResult,
+} from "./api";
+import { TagPicker } from "./TagPicker";
+import { Tile } from "./Tile";
+
+const SIZES = [96, 120, 136, 168, 208];
+const store = {
+  get: (k: string) => {
+    try {
+      return localStorage.getItem(k);
+    } catch {
+      return null;
+    }
+  },
+  set: (k: string, v: string) => {
+    try {
+      localStorage.setItem(k, v);
+    } catch {
+      /* stockage indisponible : réglage non mémorisé */
+    }
+  },
+};
+const CAT_LABEL = Object.fromEntries(CATEGORIES.map((c) => [c.value, c.label]));
+
+/** Écran 4 : arborescence, dossier courant (sous-dossiers, tags, photos) et sélection pour taguer. */
+export function Folders({ id, version }: { id?: number; version: number }) {
+  const [folders, setFolders] = useState<FolderInfo[] | null>(null);
+  const [detail, setDetail] = useState<FolderDetail | null>(null);
+  const [refresh, setRefresh] = useState(0); // après une écriture de tags
+  const [error, setError] = useState<string | null>(null);
+  const [size, setSize] = useState(() => Number(store.get("gal.size") ?? 2));
+  const [sort, setSort] = useState<"date" | "name">(() => (store.get("gal.sort") === "name" ? "name" : "date"));
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [items, setItems] = useState<PhotoItem[]>([]);
+  const [picker, setPicker] = useState<null | "selection" | "folder">(null);
+  const [busy, setBusy] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const anchor = useRef<number | null>(null);
+
+  useEffect(() => {
+    library.folders().then(setFolders).catch((e) => setError((e as Error).message));
+  }, [version, refresh]);
+
+  const root = folders?.find((f) => f.rel_path === "");
+  const current = id ?? root?.id;
+
+  useEffect(() => {
+    if (current === undefined) return;
+    setError(null);
+    library
+      .folder(current)
+      .then(setDetail)
+      .catch((e) => setError((e as Error).message));
+  }, [current, version, refresh]);
+
+  useEffect(() => {
+    setSelected(new Set());
+    anchor.current = null;
+  }, [current, sort]);
+
+  const toggle = (uid: string, index: number, shift: boolean) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (shift && anchor.current !== null) {
+        const [a, b] = [anchor.current, index].sort((x, y) => x - y);
+        for (const it of items.slice(a, b + 1)) next.add(it.uid);
+      } else if (next.has(uid)) next.delete(uid);
+      else next.add(uid);
+      return next;
+    });
+    anchor.current = index;
+  };
+
+  const report = (r: TagResult, what: string) => {
+    const fail = r.failed.length ? ` ; ${r.failed.length} échec(s) : ${r.failed[0].error}` : "";
+    setToast(`${what} : ${photos(r.updated).toLowerCase()} mises à jour${fail}.`);
+  };
+
+  const apply = async (target: { uids: string[] } | { folder: number }, add: TagRef[], remove: TagRef[], what: string) => {
+    setBusy(true);
+    try {
+      report(await library.applyTags(target, add, remove), what);
+      setPicker(null);
+      setSelected(new Set());
+      setRefresh((n) => n + 1);
+    } catch (e) {
+      setToast((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeFolderTag = (t: FolderDetail["tags"][number]) => {
+    if (!detail) return;
+    const ok = confirm(`Retirer « ${t.name} » des ${t.count} photos du dossier « ${detail.name || "Archives"} » ? Les fichiers seront modifiés.`);
+    if (ok) apply({ folder: detail.id }, [], [{ name: t.name, category: t.category }], `« ${t.name} » retiré`);
+  };
+
+  const range = detail ? dateRange(detail) : "";
+  const title = detail ? detail.name || "Archives" : "";
+
+  return (
+    <div className="body">
+      <aside className="side tree-side" aria-label="Arborescence">
+        <h2>Archives</h2>
+        {folders && root && <Tree folders={folders} root={root.id} current={current} />}
+      </aside>
+
+      <main className="page fd-main">
+        {error && <p className="error">{error}</p>}
+        {detail && (
+          <>
+            <nav className="breadcrumb" aria-label="Fil d'Ariane">
+              {detail.breadcrumb.map((b) => (
+                <span key={b.id}>
+                  <a href={href({ name: "folder", id: b.id })}>{b.name || "Archives"}</a>
+                  <span aria-hidden="true"> › </span>
+                </span>
+              ))}
+              <span aria-current="page">{title}</span>
+            </nav>
+
+            <div className="fd-head">
+              <div className="fd-title">
+                <h1>{title}</h1>
+                <div className="sub">
+                  {[range, photos(detail.total), detail.children.length ? `${detail.children.length} sous-dossier${detail.children.length > 1 ? "s" : ""}` : ""]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </div>
+                <div className="fd-tags" aria-label="Tags du dossier">
+                  {detail.tags.map((t) => (
+                    <span key={t.id} className="tag" title={`${CAT_LABEL[t.category]} · ${t.count} photo(s) du dossier`}>
+                      <a href={href({ name: "tag", id: t.id })}>{t.name}</a>
+                      <span className="n">{t.count}</span>
+                      <button aria-label={`Retirer ${t.name} de tout le dossier`} onClick={() => removeFolderTag(t)} disabled={busy}>
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                  <button className="tag add" onClick={() => setPicker("folder")} disabled={busy || detail.total === 0}>
+                    + tag
+                  </button>
+                </div>
+              </div>
+              <div className="fd-tools">
+                <label className="size">
+                  Taille
+                  <input
+                    type="range"
+                    min={0}
+                    max={SIZES.length - 1}
+                    value={size}
+                    onChange={(e) => {
+                      setSize(Number(e.target.value));
+                      store.set("gal.size", e.target.value);
+                    }}
+                  />
+                </label>
+                <label className="sort">
+                  <span className="sr-only">Tri</span>
+                  <select
+                    value={sort}
+                    onChange={(e) => {
+                      const v = e.target.value === "name" ? "name" : "date";
+                      setSort(v);
+                      store.set("gal.sort", v);
+                    }}
+                  >
+                    <option value="date">Tri : date</option>
+                    <option value="name">Tri : nom</option>
+                  </select>
+                </label>
+                <button className="btn primary" onClick={() => setPicker("folder")} disabled={busy || detail.total === 0}>
+                  Taguer tout le dossier
+                </button>
+              </div>
+            </div>
+
+            {toast && (
+              <div className="toast" role="status">
+                {toast}
+                <button aria-label="Fermer" onClick={() => setToast(null)}>
+                  ×
+                </button>
+              </div>
+            )}
+
+            {detail.children.length > 0 && (
+              <div className="subfolders">
+                {detail.children.map((c) => (
+                  <a key={c.id} className="subfolder" href={href({ name: "folder", id: c.id })}>
+                    <div className="sf-cover">
+                      {[0, 1, 2, 3].map((i) => (
+                        <Tile key={i} uid={c.cover[i]} />
+                      ))}
+                    </div>
+                    <div className="sf-meta">
+                      <span className="sf-name">{c.name}</span>
+                      <span className="n">{photos(c.total)}</span>
+                    </div>
+                  </a>
+                ))}
+              </div>
+            )}
+
+            <SelectableGrid
+              key={`${detail.id}-${sort}-${version}`}
+              folder={detail.id}
+              sort={sort}
+              tile={SIZES[size] ?? SIZES[2]}
+              selected={selected}
+              onItems={setItems}
+              onToggle={toggle}
+            />
+          </>
+        )}
+      </main>
+
+      {selected.size > 0 && (
+        <div className="selbar" role="toolbar" aria-label="Actions sur la sélection">
+          <span className="count">
+            {selected.size} sélectionnée{selected.size > 1 ? "s" : ""}
+          </span>
+          <button className="btn primary" onClick={() => setPicker("selection")} disabled={busy}>
+            Ajouter un tag
+          </button>
+          <button className="btn" disabled title="Modification par lot de la date et du lieu : homelab#400">
+            Modifier la date et le lieu
+          </button>
+          <button className="btn" onClick={() => setSelected(new Set(items.map((i) => i.uid)))}>
+            Tout sélectionner
+          </button>
+          <button className="icon-btn" aria-label="Désélectionner" onClick={() => setSelected(new Set())}>
+            ×
+          </button>
+        </div>
+      )}
+
+      {picker && detail && (
+        <TagPicker
+          busy={busy}
+          target={picker === "selection" ? `Pour ${photos(selected.size).toLowerCase()} sélectionnée(s)` : `Pour tout le dossier « ${title} » (${photos(detail.total).toLowerCase()})`}
+          onClose={() => setPicker(null)}
+          onSubmit={(t) =>
+            apply(
+              picker === "selection" ? { uids: [...selected] } : { folder: detail.id },
+              [t],
+              [],
+              `« ${t.name} » ajouté`,
+            )
+          }
+        />
+      )}
+    </div>
+  );
+}
+
+function dateRange(d: FolderDetail): string {
+  if (!d.first || !d.last) return "";
+  const a = formatDate({ ...d.first, uid: "", width: null, height: null, folder_id: 0, folder: "" });
+  const b = formatDate({ ...d.last, uid: "", width: null, height: null, folder_id: 0, folder: "" });
+  return a === b ? a : `${a} – ${b}`;
+}
+
+/** Arborescence repliable ; les parents du dossier courant sont dépliés. */
+function Tree({ folders, root, current }: { folders: FolderInfo[]; root: number; current?: number }) {
+  const kids = useMemo(() => {
+    const m = new Map<number, FolderInfo[]>();
+    for (const f of folders) if (f.parent_id !== null) m.set(f.parent_id, [...(m.get(f.parent_id) ?? []), f]);
+    for (const list of m.values()) list.sort((a, b) => a.name.localeCompare(b.name, "fr", { numeric: true }));
+    return m;
+  }, [folders]);
+  const [open, setOpen] = useState<Set<number>>(() => new Set(JSON.parse(store.get("gal.tree") ?? "[]") as number[]));
+
+  useEffect(() => {
+    const byId = new Map(folders.map((f) => [f.id, f]));
+    let cur = current !== undefined ? byId.get(current)?.parent_id : undefined;
+    const add: number[] = [];
+    while (cur !== undefined && cur !== null) {
+      add.push(cur);
+      cur = byId.get(cur)?.parent_id;
+    }
+    if (add.length) setOpen((prev) => new Set([...prev, ...add]));
+  }, [folders, current]);
+
+  const flip = (fid: number) =>
+    setOpen((prev) => {
+      const next = new Set(prev);
+      if (next.has(fid)) next.delete(fid);
+      else next.add(fid);
+      store.set("gal.tree", JSON.stringify([...next]));
+      return next;
+    });
+
+  const rows = (parent: number, depth: number): JSX.Element[] =>
+    (kids.get(parent) ?? []).flatMap((f) => {
+      const has = (kids.get(f.id)?.length ?? 0) > 0;
+      const isOpen = open.has(f.id);
+      return [
+        <li key={f.id} className={f.id === current ? "on" : ""} style={{ paddingLeft: 4 + depth * 16 }}>
+          <button
+            className="chev"
+            onClick={() => flip(f.id)}
+            aria-label={`${isOpen ? "Replier" : "Déplier"} ${f.name}`}
+            aria-expanded={isOpen}
+            style={{ visibility: has ? "visible" : "hidden" }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ transform: isOpen ? "rotate(90deg)" : undefined }}>
+              <path d="M9 6l6 6-6 6" />
+            </svg>
+          </button>
+          <a href={href({ name: "folder", id: f.id })} aria-current={f.id === current ? "page" : undefined}>
+            {f.name}
+          </a>
+          <span className="n">{f.total.toLocaleString("fr-FR")}</span>
+        </li>,
+        ...(has && isOpen ? rows(f.id, depth + 1) : []),
+      ];
+    });
+
+  return <ul className="tree">{rows(root, 0)}</ul>;
+}
+
+/** Photos du dossier (sous-dossiers compris), par pages, avec cases de sélection. */
+function SelectableGrid(p: {
+  folder: number;
+  sort: "date" | "name";
+  tile: number;
+  selected: Set<string>;
+  onItems: (items: PhotoItem[]) => void;
+  onToggle: (uid: string, index: number, shift: boolean) => void;
+}) {
+  const [items, setItems] = useState<PhotoItem[]>([]);
+  const [next, setNext] = useState<string | null | undefined>(undefined);
+  const sentinel = useRef<HTMLDivElement>(null);
+  const loading = useRef(false);
+
+  const load = useCallback(
+    async (cursor: string | null) => {
+      if (loading.current) return;
+      loading.current = true;
+      try {
+        const page = await library.photos({ folder: p.folder, sort: p.sort }, cursor, 200);
+        setItems((prev) => {
+          const all = [...prev, ...page.items];
+          p.onItems(all);
+          return all;
+        });
+        setNext(page.next);
+      } finally {
+        loading.current = false;
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [p.folder, p.sort],
+  );
+
+  useEffect(() => {
+    load(null);
+  }, [load]);
+
+  useEffect(() => {
+    const el = sentinel.current;
+    if (!el || !next) return;
+    const io = new IntersectionObserver((e) => e[0].isIntersecting && load(next), { rootMargin: "1000px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [next, load]);
+
+  const selecting = p.selected.size > 0;
+  if (next === undefined && !items.length) return null;
+  if (!items.length) return <div className="notice">Aucune photo dans ce dossier.</div>;
+  return (
+    <>
+      <div className={`sel-grid ${selecting ? "selecting" : ""}`} style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${p.tile}px, 1fr))`, gridAutoRows: p.tile }}>
+        {items.map((it, i) => {
+          const on = p.selected.has(it.uid);
+          const label = `${on ? "Désélectionner" : "Sélectionner"} la photo ${i + 1} (${formatDate(it)})`;
+          return (
+            <div key={it.uid} className={`sel-cell ${on ? "on" : ""}`} style={it.width && it.height && it.width / it.height > 1.3 ? { gridColumn: "span 2" } : undefined}>
+              <Tile uid={it.uid} />
+              <button
+                className="sel-box"
+                aria-pressed={on}
+                aria-label={label}
+                onClick={(e) => p.onToggle(it.uid, i, e.shiftKey)}
+              >
+                {on && (
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M5 12.5l4.5 4.5L19 7.5" />
+                  </svg>
+                )}
+              </button>
+              {selecting && <button className="sel-hit" tabIndex={-1} aria-hidden="true" onClick={(e) => p.onToggle(it.uid, i, e.shiftKey)} />}
+            </div>
+          );
+        })}
+      </div>
+      <div ref={sentinel} className="sentinel" />
+    </>
+  );
+}

@@ -3,7 +3,8 @@ import ImportView from "./import/ImportView";
 import { fmt, library, photos, type ScanStatus, type Summary } from "./library/api";
 import { YearsView, YearView } from "./library/Explorer";
 import { PhotoGrid } from "./library/PhotoGrid";
-import { FolderPage, SearchPage, TagPage } from "./library/Results";
+import { Folders } from "./library/Folders";
+import { SearchPage, TagPage } from "./library/Results";
 import { Timeline } from "./library/Timeline";
 import { href, useRoute, type Route } from "./router";
 
@@ -107,6 +108,8 @@ export default function App() {
         <ImportView />
       ) : route.name === "timeline" ? (
         <Timeline year={route.year} month={route.month} filter={route.filter} version={version} />
+      ) : route.name === "folders" || route.name === "folder" ? (
+        <Folders id={route.name === "folder" ? route.id : undefined} version={version} />
       ) : (
         <div className="body">
           <Sidebar route={route} summary={summary} scan={scan} onScan={startScan} />
@@ -141,12 +144,8 @@ function Page({ route, version, onScan }: { route: Route; version: number; onSca
       );
     case "search":
       return <SearchPage q={route.q} version={version} />;
-    case "folder":
-      return <FolderPage id={route.id} version={version} />;
     case "tag":
       return <TagPage id={route.id} version={version} />;
-    case "folders":
-      return <Soon title="Dossiers" ticket="#397" />;
     case "albums":
       return <Soon title="Albums" ticket="#399" />;
     default:

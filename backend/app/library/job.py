@@ -34,8 +34,11 @@ class ScanJob:
             return True
 
     def _run(self) -> None:
+        from .tagging import WRITE_LOCK  # pas de scan pendant une écriture de tags
+
         try:
-            self._stats = self._factory().scan(progress=self._progress)
+            with WRITE_LOCK:
+                self._stats = self._factory().scan(progress=self._progress)
         except Exception as e:  # noqa: BLE001 - l'erreur est rapportée par status()
             log.exception("scan en échec")
             self._error = str(e)

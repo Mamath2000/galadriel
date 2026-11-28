@@ -16,13 +16,29 @@ navigateur fonctionne.
 | Mois d'une année | `#/explorer/1977` | Les 12 mois (vides en pointillés), plus « Mois inconnu » pour les photos datées de l'année seulement |
 | Chronologie | `#/chronologie/1977[/7][?filtre=…]` | Voir ci-dessous |
 | Recherche | `#/recherche?q=…` | Ce que la requête a compris, suggestions (années, dossiers, tags), photos trouvées. Syntaxe : [Recherche](bibliotheque.md#recherche) |
-| Dossier | `#/dossier/<id>` | Sous-dossiers et photos du dossier (sous-dossiers compris) |
+| Dossiers | `#/dossiers`, `#/dossier/<id>` | Voir ci-dessous |
 | Tag | `#/tag/<id>` | Photos d'un tag |
 | Date à préciser | `#/a-dater` | Photos sans date |
 | Importer | `#/importer` | Boîte d'arrivée, recadrage, métadonnées, export (en attendant l'assistant d'import) |
 
 La colonne de gauche donne le nombre de photos, de favoris et de photos sans date, les albums, et le bouton
 **Mettre à jour l'index** (scan de la bibliothèque, avec sa progression).
+
+## Dossiers
+
+- **Arborescence** à gauche, repliable (les dossiers dépliés sont mémorisés dans le navigateur) ; le dossier courant
+  et ses parents sont dépliés. Chaque dossier affiche son nombre de photos, sous-dossiers compris.
+- **Fil d'Ariane**, nom du dossier, étendue des dates, nombre de photos et de sous-dossiers.
+- **Tags du dossier** : les tags de ses photos (sous-dossiers compris) avec leur nombre. « × » retire le tag de toutes
+  les photos du dossier (après confirmation), « + tag » ou **Taguer tout le dossier** l'ajoute à toutes.
+- **Sous-dossiers** en cartes (4 photos), puis les **photos** du dossier, sous-dossiers compris : taille réglable
+  (5 crans), tri par date ou par nom, réglages mémorisés dans le navigateur.
+- **Sélection** : case en haut à gauche de chaque photo (Maj+clic : toute la plage), puis barre d'actions :
+  **Ajouter un tag**, Tout sélectionner, Désélectionner. « Modifier la date et le lieu » arrive avec la
+  modification par lot.
+
+Un tag a un nom et une catégorie (thème, personne, lieu) ; un tag existant proposé à la saisie reprend sa catégorie.
+**Les tags sont écrits dans les fichiers** : voir [Écriture des tags](bibliotheque.md#écriture-des-tags).
 
 ## Chronologie
 

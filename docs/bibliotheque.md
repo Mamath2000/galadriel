@@ -83,8 +83,10 @@ Une photo déplacée ou renommée est vue comme une suppression suivie d'un ajou
 | `GET /api/library/summary` | Total, photos sans date, favoris, première et dernière année, albums |
 | `GET /api/library/years` | Par année : nombre, répartition sur les 12 mois (frise), photos datées de l'année seulement, 4 photos de couverture |
 | `GET /api/library/years/{année}` | Les 12 mois (nombre, 3 photos de couverture) et le « mois inconnu » (photos datées de l'année seulement) ; filtres `place`, `imprecise`, `favorites` |
-| `GET /api/library/photos` | Photos dans l'ordre chronologique, sans date à la fin. Filtres `year`, `month` (`0` = mois inconnu), `undated`, `folder` (sous-dossiers compris), `tag`, `favorites`, `place` (lieu ou GPS), `imprecise` (date à l'année ou au mois) ; chaque photo porte son dossier (`folder_id`, `folder`) ; pagination par curseur opaque (`next`), `limit` ≤ 500 |
+| `GET /api/library/photos` | Photos dans l'ordre chronologique, sans date à la fin. Filtres `year`, `month` (`0` = mois inconnu), `undated`, `folder` (sous-dossiers compris), `tag`, `favorites`, `place` (lieu ou GPS), `imprecise` (date à l'année ou au mois) ; tri `sort=date` (défaut) ou `sort=name` (chemin) ; chaque photo porte son dossier (`folder_id`, `folder`) ; pagination par curseur opaque (`next`), `limit` ≤ 500 |
 | `GET /api/library/folders` | Tous les dossiers : nombre de photos directes (`count`), sous-dossiers compris (`total`), nombre de sous-dossiers ; `?parent=` pour un seul niveau |
+| `GET /api/library/folders/{id}` | Un dossier : fil d'Ariane, sous-dossiers (total, 4 photos de couverture), tags de ses photos avec leur nombre, première et dernière date (sous-dossiers compris) |
+| `POST /api/library/tags/apply` | Ajoute (`add`) et retire (`remove`) des tags `{name, category}` sur des photos (`uids`) ou tout un dossier (`folder`, sous-dossiers compris), 5 000 photos au plus ; `409` pendant un scan |
 | `GET /api/library/tags` | Tags avec leur nombre de photos ; `?category=theme\|place\|person` |
 | `GET /api/library/search?q=` | Recherche (voir ci-dessous), paginée comme `photos` ; la première page porte des suggestions (années, dossiers, tags) |
 | `GET /api/library/photos/{uid}` | Détail : fichier, dossier, RAW associé, dimensions, date (précision, source), description, lieu, GPS, tags, favori, albums dont la photo fait partie |
@@ -110,6 +112,28 @@ La requête est lue ainsi :
 Tous les critères se cumulent (`juillet 1977 plage`). Les mots sont cherchés sans accents ni majuscules, et en début de
 mot comme au milieu (`bret` trouve « Bretagne »). Le texte de chaque photo est normalisé au scan dans
 `photo.search_text`, ce qui ramène la recherche à un `LIKE` portable entre SQLite et PostgreSQL.
+
+## Écriture des tags
+
+Les fichiers sont la référence : un tag ajouté depuis l'interface est **écrit dans le fichier**, puis relu, et l'index
+ne reprend que ce que le fichier contient vraiment (un rescan ne relit rien et garde les tags).
+
+| Photo | Où le tag est écrit |
+|---|---|
+| JPEG, PNG, TIFF, WebP sans XMP annexe | dans le fichier |
+| photo qui a déjà un XMP annexe (`x.xmp`, `x.jpg.xmp`, `x.dng.xmp`) | dans l'annexe (le fichier n'est pas touché) |
+| RAW seul (DNG…) | dans un XMP annexe créé à côté (`x.xmp`) ; **le RAW n'est jamais modifié** |
+
+| Champ | Valeur |
+|---|---|
+| `XMP-dc:Subject` | le nom du tag |
+| `XMP-lr:HierarchicalSubject` | `Personnes\|Paul`, `Lieux\|Bretagne`, ou le nom seul pour un thème |
+| `IPTC:Keywords` | le nom du tag (dans les fichiers, pas dans les annexes) |
+
+Ce sont les champs que relit le scan ([Tags, description, lieu](#tags-description-lieu)) ; PhotoPrism lit
+`dc:Subject`. exiftool écrit dans un fichier temporaire puis le substitue (jamais de fichier à moitié écrit), par lots
+de 200 fichiers avec un seul processus (~280 fichiers/s mesurés). Un tag retiré de sa dernière photo, et qu'aucun album
+n'utilise, disparaît de l'index. Pas d'écriture pendant un scan, ni de scan pendant une écriture.
 
 ## Temps de réponse
 
