@@ -36,6 +36,21 @@ def exif_datetime(value: str) -> str:
     return f"{y}:{mo or '01'}:{d or '01'} {hh or '12'}:{mm or '00'}:{ss or '00'}"
 
 
+def xmp_date(value: str) -> str:
+    """Date XMP à la précision saisie (`1985`, `1985:07`, `1985:07:14`, `1985:07:14 08:30:00`).
+
+    L'EXIF n'accepte qu'une date complète : c'est le XMP qui garde la précision, relue par le scanner.
+    """
+    m = _DATE_RE.match(value.strip())
+    if not m:
+        raise ValueError("date invalide")
+    y, mo, d, hh, mm, ss = m.groups()
+    out = ":".join(p for p in (y, mo, d) if p)
+    if hh:
+        out += f" {hh}:{mm}:{ss or '00'}"
+    return out
+
+
 def exiftool_available() -> bool:
     return shutil.which("exiftool") is not None
 
@@ -45,6 +60,7 @@ def build_args(meta: Metadata) -> list[str]:
     if meta.date_taken:
         dt = exif_datetime(meta.date_taken)
         args += [f"-DateTimeOriginal={dt}", f"-CreateDate={dt}", f"-ModifyDate={dt}"]
+        args += [f"-XMP-photoshop:DateCreated={xmp_date(meta.date_taken)}"]
     if meta.description:
         args += [f"-ImageDescription={meta.description}", f"-XMP-dc:Description={meta.description}"]
     for kw in meta.keywords:

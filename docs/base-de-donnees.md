@@ -29,7 +29,7 @@ erDiagram
 | Table | Contenu |
 |---|---|
 | `folder` | Arborescence de la bibliothèque : `rel_path` (relatif, séparateur `/`, `""` = racine), `name`, `parent_id` |
-| `photo` | Une photo : `uid` (hash du chemin relatif, identifiant exposé par l'API), `rel_path`, `folder_id`, taille et `mtime_ns` (rescan incrémental), dimensions, date, `description`, `place`, `lat` / `lon` |
+| `photo` | Une photo : `uid` (hash du chemin relatif, identifiant exposé par l'API), `rel_path`, `folder_id`, taille, `mtime_ns` et `sidecar_mtime_ns` (rescan incrémental), `raw_path` (RAW associé), dimensions, date, `description`, `place`, `lat` / `lon` |
 | `tag` | `name` et `category` (`theme`, `place`, `person`) ; unique par catégorie. Les personnes sont des tags (pas de reconnaissance de visage) |
 | `photo_tag` | Lien photo ↔ tag |
 | `album` | `name`, `match` (`all` : tous les tags, `any` : l'un d'eux), période facultative `date_from` / `date_to` |
@@ -82,7 +82,7 @@ relatifs, jamais les identifiants internes.
 |---|---|
 | `make db-export [OUT=fichier]` | Exporte albums et favoris (par défaut dans `data/state/backups/`) |
 | `make db-import IN=fichier` | Réimporte : albums remplacés par nom, favoris rattachés par chemin (les photos absentes de l'index sont comptées et ignorées) |
-| `make db-rebuild` | Sauvegarde, vide la base, la recrée, rescanne la bibliothèque, puis réimporte la sauvegarde |
+| `make db-rebuild` | Sauvegarde, vide la base, la recrée, rescanne la bibliothèque ([scan](bibliotheque.md)), puis réimporte la sauvegarde |
 
 Dans le conteneur : `python -m app.db export|import|rebuild` (même effet).
 
@@ -100,5 +100,8 @@ rm backend/app/db/migrations/versions/2*.py
 make db-revision MSG="schema initial"
 make db-export    # avant de changer les modèles, pour garder albums et favoris
 make db-reset     # recrée la base locale
+make scan         # réindexe la bibliothèque
 ```
+
+Une base créée avant la régénération refuse de démarrer avec un message qui renvoie vers ces commandes.
 :::

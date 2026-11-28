@@ -32,6 +32,7 @@ L'API écoute sur le port 8000 et l'interface sur le 5173 (voir [Configuration](
 | `make db-upgrade` / `make db-check` | Applique les migrations / vérifie modèles et migrations |
 | `make db-revision MSG="…"` / `make db-reset` | Génère une migration / recrée la base locale |
 | `make db-export` / `make db-import IN=…` / `make db-rebuild` | Voir [Base de données](base-de-donnees.md#sauvegarde-et-reconstruction) |
+| `make scan [THUMBS=0]` | Indexe la bibliothèque, voir [Bibliothèque et scan](bibliotheque.md) |
 
 ## Structure
 
@@ -42,6 +43,7 @@ L'API écoute sur le port 8000 et l'interface sur le 5173 (voir [Configuration](
 | `backend/app/images.py`, `dng.py` | Chargement des images et RAW, détection des bords, redressement |
 | `backend/app/metadata.py` | Écriture des métadonnées (exiftool) |
 | `backend/app/db/` | Index de la bibliothèque : modèles, requêtes, sauvegarde, migrations Alembic, commandes `python -m app.db` |
+| `backend/app/library/` | Scanner : parcours, règle de date (`dates.py`), exiftool en `-stay_open`, miniatures, tâche de fond de l'API, `python -m app.library scan` |
 | `backend/tests/` | Tests pytest (les tests d'export sont ignorés sans exiftool) |
 | `frontend/src/` | Interface React |
 

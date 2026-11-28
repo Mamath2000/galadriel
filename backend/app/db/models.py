@@ -117,9 +117,12 @@ class Photo(Base):
     rel_path: Mapped[str] = mapped_column(String(1024), unique=True)
     folder_id: Mapped[int] = mapped_column(ForeignKey("folder.id", ondelete="CASCADE"))
 
-    # Fichier (rescan incrémental).
+    # Fichier (rescan incrémental) : taille et date de modification du fichier et de son XMP annexe éventuel.
     size: Mapped[int] = mapped_column(BigInteger)
     mtime_ns: Mapped[int] = mapped_column(BigInteger)
+    sidecar_mtime_ns: Mapped[int | None] = mapped_column(BigInteger)
+    # RAW du même nom dans le même dossier (photo.dng à côté de photo.jpg) : fichier d'origine, non indexé à part.
+    raw_path: Mapped[str | None] = mapped_column(String(1024))
     width: Mapped[int | None] = mapped_column(Integer)
     height: Mapped[int | None] = mapped_column(Integer)
 

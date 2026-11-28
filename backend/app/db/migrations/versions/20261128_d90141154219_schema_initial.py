@@ -1,8 +1,8 @@
 """schema initial
 
-Revision ID: 23aad10b1661
+Revision ID: d90141154219
 Revises:
-Create Date: 2026-11-28 14:57:26.820075
+Create Date: 2026-11-28 15:15:13.967767
 
 """
 
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from alembic import op
 
 # revision identifiers, used by Alembic.
-revision: str = "23aad10b1661"
+revision: str = "d90141154219"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -90,6 +90,8 @@ def upgrade() -> None:
         sa.Column("folder_id", sa.Integer(), nullable=False),
         sa.Column("size", sa.BigInteger(), nullable=False),
         sa.Column("mtime_ns", sa.BigInteger(), nullable=False),
+        sa.Column("sidecar_mtime_ns", sa.BigInteger(), nullable=True),
+        sa.Column("raw_path", sa.String(length=1024), nullable=True),
         sa.Column("width", sa.Integer(), nullable=True),
         sa.Column("height", sa.Integer(), nullable=True),
         sa.Column("taken_at", sa.DateTime(), nullable=True),

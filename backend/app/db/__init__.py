@@ -11,6 +11,7 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
+from alembic.util import CommandError
 from sqlalchemy import Engine, MetaData, create_engine, event
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
@@ -57,7 +58,16 @@ class Database:
         return alembic_config(self.engine)
 
     def upgrade(self, revision: str = "head") -> None:
-        command.upgrade(self.alembic, revision)
+        try:
+            command.upgrade(self.alembic, revision)
+        except CommandError as e:
+            if "Can't locate revision" not in str(e):
+                raise
+            # Migration initiale régénérée (schéma non publié) : la base locale porte une révision qui n'existe plus.
+            raise RuntimeError(
+                f"{e} : base créée avant la régénération de la migration initiale ; "
+                "sauvegarder albums et favoris (make db-export) puis recréer la base (make db-reset)"
+            ) from None
 
     def downgrade(self, revision: str = "base") -> None:
         command.downgrade(self.alembic, revision)

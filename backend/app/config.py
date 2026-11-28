@@ -18,6 +18,10 @@ class Settings:
     db_url: str = ""
 
     @property
+    def thumbs(self) -> Path:
+        return self.data / "thumbs"
+
+    @property
     def database_url(self) -> str:
         return self.db_url or f"sqlite:///{self.data / 'galadriel.db'}"
 

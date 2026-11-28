@@ -53,8 +53,12 @@ def main(argv: list[str] | None = None) -> int:
             case "import":
                 print(json.dumps(backup.import_file(db, args.file)))
             case "rebuild":
-                # Le scanner de la bibliothèque arrive avec homelab#393 ; d'ici là la reconstruction ne rescanne pas.
-                print(json.dumps(backup.rebuild(db, backups, scan=None), ensure_ascii=False))
+                from ..library import Scanner
+
+                def scan(d: Database) -> dict:
+                    return Scanner(d, settings.library, settings.thumbs).scan().as_dict()
+
+                print(json.dumps(backup.rebuild(db, backups, scan=scan), ensure_ascii=False))
     finally:
         db.dispose()
     return 0

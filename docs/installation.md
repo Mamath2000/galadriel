@@ -20,10 +20,11 @@ docker compose up -d --build
 |---|---|
 | `./data/inbox:/data/inbox` | Boîte d'arrivée : scans reçus par Syncthing. Jamais modifiée par Galadriel |
 | `./data/export:/data/export` | Photos exportées, à indexer dans PhotoPrism / Nextcloud |
-| `./data/state:/data/state` | Base SQLite (`galadriel.db`), aperçus, sauvegardes JSON (`backups/`) |
+| `./data/state:/data/state` | Base SQLite (`galadriel.db`), miniatures (`thumbs/`, ~4 Go pour 48 000 photos), aperçus, sauvegardes JSON (`backups/`) |
 | `./data/library:/data/library` | Bibliothèque de photos (référence de la consultation) |
 
-Les migrations de la base sont appliquées au démarrage du conteneur : rien à lancer à la main.
+Les migrations de la base sont appliquées au démarrage du conteneur. L'indexation de la bibliothèque se lance à la
+demande : `docker compose exec galadriel python -m app.library scan` (voir [Bibliothèque et scan](bibliotheque.md)).
 
 ## Téléphone
 

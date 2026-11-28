@@ -1,6 +1,6 @@
 # Makefile pour Galadriel — `make` ou `make help` liste les commandes
 .PHONY: help install dev start stop logs demo lint fmt test build check clean docker-build version \
-        db-upgrade db-check db-revision db-reset db-export db-import db-rebuild
+        db-upgrade db-check db-revision db-reset db-export db-import db-rebuild scan
 .DEFAULT_GOAL := help
 
 VERSION := $(shell cat VERSION 2>/dev/null || echo 0.1.0)
@@ -64,6 +64,11 @@ stop: ## Arrête l'API et l'interface lancées par make dev / make start (proces
 demo: ## Dépose 3 scans fictifs dans la boîte d'arrivée (data/inbox) pour voir l'interface
 	@mkdir -p $(DATA)/inbox
 	$(PY) tools/demo_scans.py $(DATA)/inbox
+
+# --- Bibliothèque ------------------------------------------------------------
+
+scan: ## Indexe la bibliothèque (incrémental, reprenable) et prépare les miniatures ; make scan [THUMBS=0]
+	@$(RUN_ENV) cd backend && $(PY) -m app.library scan $(if $(filter 0,$(THUMBS)),--no-thumbs)
 
 # --- Base de données (index de la bibliothèque) ------------------------------
 # Tant que l'application n'est pas publiée : une seule migration initiale, régénérée quand le schéma change

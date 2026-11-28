@@ -155,9 +155,9 @@ def test_uid_and_path_unique(db):
 
 def test_tag_unique_per_category(db):
     with db.session() as s:
-        s.add_all([Tag(name="Jarsay", category=TagCategory.PLACE), Tag(name="Jarsay", category=TagCategory.THEME)])
+        s.add_all([Tag(name="Bretagne", category=TagCategory.PLACE), Tag(name="Bretagne", category=TagCategory.THEME)])
     with pytest.raises(IntegrityError), db.session() as s:
-        s.add(Tag(name="Jarsay", category=TagCategory.PLACE))
+        s.add(Tag(name="Bretagne", category=TagCategory.PLACE))
 
 
 def test_deleting_photo_cascades(db):
@@ -203,7 +203,7 @@ def test_counts(db):
 
 def test_album_rule(db):
     with db.session() as s:
-        regis, communion, mariage = tag(s, "Régis", TagCategory.PERSON), tag(s, "Communion"), tag(s, "Mariage")
+        regis, communion, mariage = tag(s, "Paul", TagCategory.PERSON), tag(s, "Communion"), tag(s, "Mariage")
         add_photo(s, "1977/a.jpg", datetime(1977, 5, 1), DatePrecision.MONTH, tags=[regis, communion])
         add_photo(s, "1977/b.jpg", datetime(1977, 5, 1), DatePrecision.MONTH, tags=[regis])
         add_photo(s, "1976/a.jpg", datetime(1976, 6, 12), DatePrecision.DAY, tags=[mariage])

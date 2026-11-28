@@ -15,6 +15,8 @@ from pydantic import BaseModel, Field
 from .config import Settings
 from .db import Database
 from .images import DETECT_MODES, detect_corners
+from .library import Scanner
+from .library.job import ScanJob
 from .metadata import Metadata, exiftool_available
 from .service import Service, safe_group
 
@@ -54,6 +56,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     db.upgrade()
     app = FastAPI(title="Galadriel", version="0.1.0")
     app.state.db = db
+    scan_job = ScanJob(lambda: Scanner(db, settings.library, settings.thumbs))
+    app.state.scan_job = scan_job
 
     def _get(pid: str) -> Path:
         try:
@@ -139,6 +143,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "ok": sum("path" in r for r in results),
             "failed": sum("error" in r for r in results),
         }
+
+    @app.post("/api/library/scan", status_code=202)
+    def start_scan():
+        """Lance l'indexation de la bibliothèque en tâche de fond (incrémentale)."""
+        if not settings.library.is_dir():
+            raise HTTPException(503, "bibliothèque introuvable")
+        if not exiftool_available():
+            raise HTTPException(503, "exiftool absent")
+        if not scan_job.start():
+            raise HTTPException(409, "un scan est déjà en cours")
+        return scan_job.status()
+
+    @app.get("/api/library/scan")
+    def scan_status():
+        return scan_job.status()
 
     static = os.environ.get("GALADRIEL_STATIC")
     if static and Path(static).is_dir():
