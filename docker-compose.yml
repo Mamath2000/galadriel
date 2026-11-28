@@ -1,0 +1,22 @@
+services:
+  galadriel:
+    build: .
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data/inbox:/data/inbox     # scans reçus (alimenté par Syncthing)
+      - ./data/export:/data/export   # résultat : à indexer dans PhotoPrism / Nextcloud
+      - ./data/state:/data/state
+    restart: unless-stopped
+
+  # Réception des scans depuis le téléphone (Syncthing-Fork sur Android).
+  syncthing:
+    image: syncthing/syncthing:latest
+    ports:
+      - "8384:8384"        # interface d'administration
+      - "22000:22000/tcp"
+      - "22000:22000/udp"
+    volumes:
+      - ./data/syncthing:/var/syncthing/config
+      - ./data/inbox:/var/syncthing/inbox
+    restart: unless-stopped

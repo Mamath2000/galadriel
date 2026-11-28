@@ -1,1 +1,56 @@
-# galadriel
+# Galadriel
+
+> *Le miroir de Galadriel montre ce qui fut.*
+
+Galadriel aide à numériser de vieilles photos papier avec un téléphone : on photographie (en RAW si on veut),
+Galadriel **redresse et recadre**, **efface l'EXIF du téléphone**, **injecte la vraie date / le lieu / la description**,
+puis **range par groupe dans des répertoires** que PhotoPrism ou Nextcloud indexent.
+
+## Fonctionnement
+
+```
+Téléphone ──Syncthing──► data/inbox ──► Galadriel (détection des bords, recadrage, EXIF) ──► data/export/<groupe>/*.jpg
+                                                                                              └─► PhotoPrism / Nextcloud
+```
+
+- **Ingestion** : tout fichier JPG/PNG/TIFF/DNG (et autres RAW) déposé dans `data/inbox` apparaît dans la file.
+  Les RAW sont développés avec LibRaw (`rawpy`).
+- **Détection automatique** des bords de la photo (OpenCV), 4 poignées pour corriger, redressement de perspective.
+- **Métadonnées** : date (partielle acceptée : `1985`, `1985-07`, `1985-07-14`), description, mots-clés, GPS.
+- **Export non destructif** : les originaux ne sont jamais touchés.
+
+## Démarrage rapide
+
+```bash
+cp .env.example .env
+docker compose up -d --build
+```
+
+L'interface est sur le port 8000 ; l'administration de Syncthing sur le port 8384.
+Sur Android, utilisez **Syncthing-Fork** et partagez le dossier de scans vers `data/inbox`.
+
+## Développement
+
+```bash
+# back
+cd backend && pip install -e '.[dev]' && pytest
+uvicorn app.main:create_app --factory --reload
+
+# front (dans un autre terminal)
+cd frontend && npm install && npm run dev
+```
+
+Il faut `exiftool` sur la machine (`apt install libimage-exiftool-perl`).
+
+## Feuille de route
+
+- [x] Boîte d'arrivée, aperçu, détection des bords, export avec EXIF
+- [ ] Traitement par lot (mêmes métadonnées sur une série), modèles de chemin
+- [ ] Réglages du développement RAW (balance des blancs, exposition)
+- [ ] Galerie / diaporama (alternative à piGallery2)
+- [ ] Authentification
+
+## Licence
+
+[PolyForm Noncommercial 1.0.0](LICENSE) : le code peut être lu, exécuté, modifié et forké librement,
+**sauf pour un usage commercial**. Pour une licence commerciale, contactez l'auteur.

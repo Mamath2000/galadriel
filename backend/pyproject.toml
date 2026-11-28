@@ -1,0 +1,23 @@
+[project]
+name = "galadriel"
+version = "0.1.0"
+description = "Recadrage, métadonnées et classement de photos anciennes numérisées au téléphone."
+requires-python = ">=3.11"
+license = { file = "../LICENSE" }
+dependencies = [
+  "fastapi>=0.115",
+  "uvicorn[standard]>=0.30",
+  "pillow>=10",
+  "numpy>=1.26",
+  "opencv-python-headless>=4.9",
+  "rawpy>=0.21",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "httpx>=0.27"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
