@@ -17,10 +17,10 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 from PIL import Image
 from sqlalchemy import Select, and_, exists, func, or_, select
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..db import Database, queries
-from ..db.models import Album, Favorite, Folder, Photo, PhotoTag, Tag, TagCategory
+from ..db.models import Album, DatePrecision, Favorite, Folder, Photo, PhotoTag, Tag, TagCategory
 from ..images import load_image
 from . import search, thumbs
 
@@ -65,7 +65,26 @@ def _photo_item(p: Photo) -> dict:
         "precision": p.date_precision.value if p.date_precision else None,
         "width": p.width,
         "height": p.height,
+        "folder_id": p.folder_id,
+        "folder": p.folder.name,
     }
+
+
+def _view_filters(place: bool, imprecise: bool, favorites: bool) -> list:
+    """Filtres de la chronologie, partagés par la liste de photos et les comptes d'une année.
+
+    - `place` : un lieu saisi ou des coordonnées GPS ;
+    - `imprecise` : date connue à l'année ou au mois seulement (« date à préciser ») ;
+    - `favorites` : photos favorites.
+    """
+    cond = []
+    if place:
+        cond.append(or_(Photo.place.is_not(None), Photo.lat.is_not(None)))
+    if imprecise:
+        cond.append(Photo.date_precision.in_([DatePrecision.YEAR, DatePrecision.MONTH]))
+    if favorites:
+        cond.append(exists().where(Favorite.photo_id == Photo.id))
+    return cond
 
 
 def _page(s: Session, q: Select, cursor: str | None, limit: int) -> dict:
@@ -78,7 +97,8 @@ def _page(s: Session, q: Select, cursor: str | None, limit: int) -> dict:
             q = q.where(
                 or_(Photo.taken_at > when, and_(Photo.taken_at == when, Photo.id > pid), Photo.taken_at.is_(None))
             )
-    items = list(s.scalars(q.order_by(Photo.taken_at.is_(None), Photo.taken_at, Photo.id).limit(limit + 1)))
+    q = q.options(joinedload(Photo.folder)).order_by(Photo.taken_at.is_(None), Photo.taken_at, Photo.id)
+    items = list(s.scalars(q.limit(limit + 1)))
     nxt = _cursor_encode(items[limit - 1].taken_at, items[limit - 1].id) if len(items) > limit else None
     return {"items": [_photo_item(p) for p in items[:limit]], "next": nxt}
 
@@ -159,14 +179,18 @@ def create_router(db: Database, library: Path, thumbs_root: Path, previews: Path
         return [{**by_year[y], "cover": covers.get(y, [])} for y in sorted(by_year)]
 
     @r.get("/years/{year}")
-    def year_detail(year: int):
-        """Les 12 mois d'une année (nombre et 3 photos de couverture) et les photos datées de l'année seulement."""
+    def year_detail(year: int, place: bool = False, imprecise: bool = False, favorites: bool = False):
+        """Les 12 mois d'une année (nombre et 3 photos de couverture) et les photos datées de l'année seulement.
+
+        Les filtres de la chronologie (`place`, `imprecise`, `favorites`) s'appliquent aux comptes et aux couvertures.
+        """
+        where = and_(Photo.year == year, *_view_filters(place, imprecise, favorites))
         with db.session() as s:
+            if s.scalar(select(Photo.id).where(Photo.year == year).limit(1)) is None:
+                raise HTTPException(404, "aucune photo cette année")
             month = func.coalesce(Photo.month, 0)
-            rows = dict(s.execute(select(month, func.count()).where(Photo.year == year).group_by(month)).all())
-            covers = _covers(s, month, Photo.year == year, COVERS_PER_MONTH)
-        if not rows:
-            raise HTTPException(404, "aucune photo cette année")
+            rows = dict(s.execute(select(month, func.count()).where(where).group_by(month)).all())
+            covers = _covers(s, month, where, COVERS_PER_MONTH)
         return {
             "year": year,
             "count": sum(rows.values()),
@@ -182,11 +206,13 @@ def create_router(db: Database, library: Path, thumbs_root: Path, previews: Path
         tag: int | None = None,
         undated: bool = False,
         favorites: bool = False,
+        place: bool = False,
+        imprecise: bool = False,
         cursor: str | None = None,
         limit: int = Query(200, ge=1, le=500),
     ):
         """Photos dans l'ordre chronologique, par pages (curseur opaque `next`)."""
-        q = select(Photo)
+        q = select(Photo).where(*_view_filters(place, imprecise, favorites))
         if undated:
             q = q.where(Photo.year.is_(None))
         if year is not None:
@@ -195,8 +221,6 @@ def create_router(db: Database, library: Path, thumbs_root: Path, previews: Path
             q = q.where(Photo.month.is_(None) if month == 0 else Photo.month == month)
         if tag is not None:
             q = q.where(exists().where(PhotoTag.photo_id == Photo.id, PhotoTag.tag_id == tag))
-        if favorites:
-            q = q.where(exists().where(Favorite.photo_id == Photo.id))
         with db.session() as s:
             if folder is not None and (cond := _in_folder(s, folder)) is not None:
                 q = q.where(cond)

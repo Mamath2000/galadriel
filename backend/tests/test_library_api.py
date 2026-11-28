@@ -264,3 +264,29 @@ def test_image_and_original(scanned, settings):
 
     (settings.library / "1985" / "d.jpg").unlink()  # fichier disparu depuis le scan
     assert scanned.get(f"/api/library/photos/{jpg}/image").status_code == 404
+
+
+def test_chronology_filters(app_client):
+    client, _ = app_client
+    with client.app.state.db.session() as s:
+        s.scalar(select(Photo).where(Photo.rel_path == "1970/jul10.jpg")).place = "Saint-Malo"
+        s.scalar(select(Photo).where(Photo.rel_path == "1970/aug.jpg")).lat = 47.0
+    get = lambda url: client.get(url).json()  # noqa: E731
+    assert len(get("/api/library/photos?year=1970&imprecise=true")["items"]) == 7  # année seule + mois seul
+    assert len(get("/api/library/photos?year=1970&place=true")["items"]) == 2  # lieu ou GPS
+    assert len(get("/api/library/photos?favorites=true")["items"]) == 1
+
+    d = get("/api/library/years/1970?imprecise=true")
+    assert d["count"] == 7 and d["months"][6]["count"] == 0 and d["months"][7]["count"] == 1
+    assert d["undated_month"]["count"] == 6
+    d = get("/api/library/years/1970?place=true")
+    assert [m["count"] for m in d["months"]][6:8] == [1, 1] and d["undated_month"]["count"] == 0
+    # Filtre sans résultat : comptes à zéro, pas de 404 (l'année existe).
+    assert get("/api/library/years/1985?place=true")["count"] == 0
+    assert client.get("/api/library/years/1999?place=true").status_code == 404
+
+
+def test_items_carry_their_folder(app_client):
+    client, _ = app_client
+    item = client.get("/api/library/photos?limit=1").json()["items"][0]
+    assert set(item) >= {"folder_id", "folder"} and item["folder"] == ""

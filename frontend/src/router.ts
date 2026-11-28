@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 export type Route =
   | { name: "years" }
   | { name: "year"; year: number }
-  | { name: "timeline"; year?: number; month?: number }
+  | { name: "timeline"; year?: number; month?: number; filter?: TimelineFilter }
   | { name: "undated" }
   | { name: "search"; q: string }
   | { name: "folder"; id: number }
@@ -12,6 +12,10 @@ export type Route =
   | { name: "folders" }
   | { name: "albums" }
   | { name: "import" };
+
+/** Filtres de la chronologie, tels qu'écrits dans l'URL (`?filtre=lieu`). */
+export type TimelineFilter = "lieu" | "a-preciser" | "favoris";
+const FILTERS: TimelineFilter[] = ["lieu", "a-preciser", "favoris"];
 
 export function parse(hash: string): Route {
   const [path, query = ""] = hash.replace(/^#\/?/, "").split("?");
@@ -22,8 +26,10 @@ export function parse(hash: string): Route {
       const year = num(a);
       return year ? { name: "year", year } : { name: "years" };
     }
-    case "chronologie":
-      return { name: "timeline", year: num(a), month: num(b) };
+    case "chronologie": {
+      const f = new URLSearchParams(query).get("filtre") as TimelineFilter | null;
+      return { name: "timeline", year: num(a), month: num(b), filter: f && FILTERS.includes(f) ? f : undefined };
+    }
     case "a-dater":
       return { name: "undated" };
     case "recherche":
@@ -54,7 +60,10 @@ export function href(r: Route): string {
     case "year":
       return `#/explorer/${r.year}`;
     case "timeline":
-      return ["#/chronologie", r.year, r.month].filter((v) => v !== undefined).join("/");
+      return (
+        ["#/chronologie", r.year, r.month].filter((v) => v !== undefined).join("/") +
+        (r.filter ? `?filtre=${r.filter}` : "")
+      );
     case "undated":
       return "#/a-dater";
     case "search":

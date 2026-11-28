@@ -18,6 +18,7 @@ PhotoPrism ou Nextcloud indexent.
 - Variables d'environnement et ports : [Configuration](configuration.md).
 - Indexation de la bibliothèque (règle de date, tags, rescan, miniatures) : [Bibliothèque et scan](bibliotheque.md).
 - Index de la bibliothèque (schéma, dates, albums, sauvegarde) : [Base de données](base-de-donnees.md).
+- Écrans de consultation (Explorer, chronologie, recherche) : [Interface](interface.md).
 - Commandes et conventions de code : [Développement](developpement.md).
 
 ## Fonctionnement

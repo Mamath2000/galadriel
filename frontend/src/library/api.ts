@@ -36,6 +36,8 @@ export interface PhotoItem {
   precision: "year" | "month" | "day" | "time" | null;
   width: number | null;
   height: number | null;
+  folder_id: number;
+  folder: string;
 }
 
 export interface PhotoPage {
@@ -96,19 +98,29 @@ export interface PhotoFilter {
   undated?: boolean;
   folder?: number;
   tag?: number;
+  place?: boolean; // lieu ou GPS
+  imprecise?: boolean; // date à l'année ou au mois seulement
+  favorites?: boolean;
+}
+
+function filterParams(f: PhotoFilter, q: URLSearchParams) {
+  if (f.year !== undefined) q.set("year", String(f.year));
+  if (f.month !== undefined) q.set("month", String(f.month));
+  if (f.undated) q.set("undated", "true");
+  if (f.folder !== undefined) q.set("folder", String(f.folder));
+  if (f.tag !== undefined) q.set("tag", String(f.tag));
+  if (f.place) q.set("place", "true");
+  if (f.imprecise) q.set("imprecise", "true");
+  if (f.favorites) q.set("favorites", "true");
+  return q;
 }
 
 export const library = {
   summary: () => call<Summary>("/api/library/summary"),
   years: () => call<YearInfo[]>("/api/library/years"),
-  year: (y: number) => call<YearDetail>(`/api/library/years/${y}`),
+  year: (y: number, f: PhotoFilter = {}) => call<YearDetail>(`/api/library/years/${y}?${filterParams(f, new URLSearchParams())}`),
   photos: (f: PhotoFilter, cursor?: string | null, limit = 120) => {
-    const q = new URLSearchParams({ limit: String(limit) });
-    if (f.year !== undefined) q.set("year", String(f.year));
-    if (f.month !== undefined) q.set("month", String(f.month));
-    if (f.undated) q.set("undated", "true");
-    if (f.folder !== undefined) q.set("folder", String(f.folder));
-    if (f.tag !== undefined) q.set("tag", String(f.tag));
+    const q = filterParams(f, new URLSearchParams({ limit: String(limit) }));
     if (cursor) q.set("cursor", cursor);
     return call<PhotoPage>(`/api/library/photos?${q}`);
   },

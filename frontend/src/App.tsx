@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import ImportView from "./import/ImportView";
-import { fmt, library, MONTHS, photos, type ScanStatus, type Summary } from "./library/api";
+import { fmt, library, photos, type ScanStatus, type Summary } from "./library/api";
 import { YearsView, YearView } from "./library/Explorer";
 import { PhotoGrid } from "./library/PhotoGrid";
 import { FolderPage, SearchPage, TagPage } from "./library/Results";
+import { Timeline } from "./library/Timeline";
 import { href, useRoute, type Route } from "./router";
 
 const VIEWS: { label: string; route: Route; match: Route["name"][] }[] = [
@@ -104,12 +105,14 @@ export default function App() {
 
       {route.name === "import" ? (
         <ImportView />
+      ) : route.name === "timeline" ? (
+        <Timeline year={route.year} month={route.month} filter={route.filter} version={version} />
       ) : (
         <div className="body">
           <Sidebar route={route} summary={summary} scan={scan} onScan={startScan} />
           <main className="page">
             {error && <p className="error">{error}</p>}
-            <Page route={route} summary={summary} version={version} onScan={startScan} />
+            <Page route={route} version={version} onScan={startScan} />
           </main>
         </div>
       )}
@@ -117,32 +120,12 @@ export default function App() {
   );
 }
 
-function Page({ route, summary, version, onScan }: { route: Route; summary: Summary | null; version: number; onScan: () => void }) {
+function Page({ route, version, onScan }: { route: Route; version: number; onScan: () => void }) {
   switch (route.name) {
     case "years":
       return <YearsView version={version} onScan={onScan} />;
     case "year":
       return <YearView year={route.year} version={version} />;
-    case "timeline": {
-      const year = route.year ?? summary?.last_year ?? undefined;
-      if (year === undefined) return <Soon title="Chronologie" ticket="#396" />;
-      const month = route.month;
-      const title = month === undefined ? String(year) : month === 0 ? `${year}, mois inconnu` : `${MONTHS[month - 1]} ${year}`;
-      return (
-        <>
-          <div className="page-head">
-            <div>
-              <div className="crumb">
-                <a className="btn small" href={href({ name: "year", year })}>Les mois de {year}</a>
-              </div>
-              <h1>{title}</h1>
-              <div className="sub">Aperçu en grille : la chronologie complète (regroupements, frise) arrive avec homelab#396.</div>
-            </div>
-          </div>
-          <PhotoGrid filter={{ year, month }} version={version} />
-        </>
-      );
-    }
     case "undated":
       return (
         <>
