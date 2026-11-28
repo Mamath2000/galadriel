@@ -12,6 +12,9 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel, Field
 
+from .atelier import Atelier
+from .atelier.api import create_router as atelier_router
+from .atelier.inbox import Inbox
 from .config import Settings
 from .db import Database
 from .images import DETECT_MODES, detect_corners
@@ -62,6 +65,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(
         library_router(db, settings.library, settings.thumbs, settings.data / "library-previews", scan_job)
     )
+
+    app.include_router(atelier_router(Inbox(settings.inbox, Atelier(settings.atelier))))
 
     def _get(pid: str) -> Path:
         try:

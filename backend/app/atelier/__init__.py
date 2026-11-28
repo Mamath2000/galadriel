@@ -13,7 +13,8 @@ GALADRIEL_ATELIER/
 ```
 
 - `groups` : date partielle, groupe, chemin `<YYYY>/<YYYY-MM-DD - Label>` et plan ;
-- `files` : JSON d'une photo, lecture / écriture atomique des fichiers de l'atelier.
+- `files` : JSON d'une photo, lecture / écriture atomique des fichiers de l'atelier ;
+- `inbox` : ouverture d'un lot (boîte d'arrivée → atelier) ; `api` : routes `/api/atelier`.
 """
 
 from .files import Atelier, InvalidFile, PhotoEntry, PhotoFile, PhotoState, Source, write_json_atomic

@@ -43,8 +43,9 @@ dernier recours l'aperçu JPEG intégré est utilisé et l'interface le signale.
 
 ## Principes
 
-- **Non destructif** : les originaux de la boîte d'arrivée ne sont jamais modifiés ni supprimés ; l'export écrit un
-  nouveau JPEG. L'index de la bibliothèque ne modifie pas non plus les fichiers.
+- **Non destructif** : les originaux ne sont jamais modifiés ni écrasés ; ouvrir un lot les déplace de la boîte
+  d'arrivée vers l'atelier, et l'export écrit un nouveau JPEG. L'index de la bibliothèque ne modifie pas non plus les
+  fichiers.
 - **EXIF du téléphone effacé** (`exiftool -all=`) : seules les métadonnées saisies sont écrites.
 - **La bibliothèque est la référence** : la base n'est qu'un index, reconstructible par un rescan. Seuls les albums et
   les favoris n'existent que dans la base ; ils s'exportent en JSON.

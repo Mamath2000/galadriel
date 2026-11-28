@@ -1,6 +1,6 @@
 ---
 title: Atelier d'import
-description: Fichiers de l'atelier - JSON par photo, plan des groupes, chemin et nom des groupes
+description: Atelier d'import - ouverture d'un lot, JSON par photo, plan des groupes, chemin et nom des groupes
 sidebar_position: 6
 ---
 
@@ -31,6 +31,38 @@ GALADRIEL_ATELIER/
 
 Une photo est identifiée par sa clé `<lot>/<nom de base>` (`2026-11-28 14:05/20261128_140512`). Les fichiers et
 dossiers cachés (`.stfolder`, fichiers temporaires) sont ignorés.
+
+## Ouverture d'un lot
+
+**Un sous-dossier de la boîte d'arrivée = un lot.** Les fichiers posés directement à la racine forment un lot nommé
+`<YYYY-MM-DD HH:MM>` au moment de l'ouverture. Ouvrir un lot **déplace ses fichiers** dans `GALADRIEL_ATELIER/<lot>/` :
+la boîte d'arrivée reste une simple zone de dépôt.
+
+| Fichier | À l'ouverture |
+|---|---|
+| Image prête (JPG, PNG, TIFF, WebP, DNG et autres RAW) | Déplacée ; un RAW et un JPEG de même nom de base forment une seule photo |
+| Modifiée depuis moins de 30 s, temporaire Syncthing (`.syncthing.*.tmp`), image illisible ou tronquée | **Laissée** dans la boîte d'arrivée, reprise à l'ouverture suivante |
+| Non pris en charge (`.txt`, HEIC…) | Déplacé avec le lot et signalé |
+| `.json` | Laissé (nom réservé aux JSON des photos) et signalé |
+| Sous-dossier d'un lot, fichier caché | Laissé ; les sous-dossiers sont signalés |
+
+- **Lot déjà présent dans l'atelier** (fichiers arrivés après une première ouverture) : les fichiers **s'ajoutent au
+  lot**. Un RAW arrivé après son JPEG rejoint donc sa photo. Si un nom de fichier existe déjà, toute la photo change de
+  nom de base : `b.jpg` + `b.dng` → `b (2).jpg` + `b (2).dng`. Rien n'est jamais écrasé.
+- **Déplacement** fichier par fichier : lien dur puis suppression sur un même système de fichiers, sinon copie,
+  `fsync`, contrôle de la taille, puis suppression (cas de deux montages Docker distincts). Une copie qui échoue laisse
+  l'original en place. Le dossier du lot est supprimé une fois vide.
+- **Lisibilité** vérifiée à l'ouverture seulement : JPEG décodé en taille réduite (tout le flux est lu), RAW TIFF
+  (DNG, NEF, CR2, ARW) dont toutes les données référencées sont présentes dans le fichier.
+- **Syncthing** : le dossier doit être en « Envoi seul » sur le téléphone et « Réception seule » sur le serveur, sinon
+  déplacer les fichiers hors de la boîte d'arrivée les supprimerait du téléphone.
+
+API :
+
+| Route | Rôle |
+|---|---|
+| `GET /api/atelier/inbox` | Lots à ouvrir : `id`, `name` (`null` = racine), `photos`, `files`, `pending` (nom, raison), `unsupported`, `subfolders` |
+| `POST /api/atelier/inbox/{id}/open` | Ouvre le lot : `lot`, `merged`, `moved`, `photos`, `renamed`, et ce qui reste (`pending`…) ; `404` lot introuvable, `409` rien à ouvrir |
 
 ## JSON d'une photo
 
