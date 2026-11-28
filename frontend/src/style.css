@@ -23,3 +23,8 @@ button.primary { background: #4a7bd6; color: #fff; border: 0; border-radius: 6px
 button:disabled { opacity: .5; cursor: default; }
 .msg { font-size: .85rem; }
 @media (max-width: 900px) { .app { grid-template-columns: 1fr; height: auto; } }
+li input { margin-right: 6px; }
+.batch { border-top: 1px solid #8884; margin-top: 12px; padding-top: 12px; }
+label.check { display: flex; gap: 6px; align-items: center; }
+label.check input { width: auto; margin: 0; }
+.hint { font-size: .75rem; opacity: .7; }

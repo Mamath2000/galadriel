@@ -12,6 +12,8 @@ export default function App() {
   const [meta, setMeta] = useState<Meta>({ keywords: [] });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [autoCrop, setAutoCrop] = useState(true);
 
   const refresh = useCallback(() => api.photos().then(setPhotos).catch((e) => setMsg(e.message)), []);
   useEffect(() => {
@@ -53,15 +55,43 @@ export default function App() {
       if (next) await open(next);
     });
 
+  const toggle = (id: string) =>
+    setSelected((s) => {
+      const n = new Set(s);
+      n.has(id) ? n.delete(id) : n.add(id);
+      return n;
+    });
+  const pending = photos.filter((p) => !p.exported);
+  const selectAll = () => setSelected(new Set(pending.map((p) => p.id)));
+
+  const exportBatch = () =>
+    run(async () => {
+      const r = await api.batchExport([...selected], group, meta, autoCrop);
+      const errors = r.results.filter((x) => x.error).map((x) => x.error);
+      setMsg(`${r.ok} exportée(s), ${r.failed} en échec${errors.length ? ` : ${errors.join(" ; ")}` : ""}`);
+      setSelected(new Set(r.results.filter((x) => x.error).map((x) => x.id)));
+      await refresh();
+    });
+
   const set = (k: keyof Meta, v: unknown) => setMeta((m) => ({ ...m, [k]: v === "" ? undefined : v }));
 
   return (
     <div className="app">
       <aside>
         <h1>Galadriel</h1>
+        <div className="row">
+          <button onClick={selectAll} disabled={pending.length === 0}>Tout sélectionner</button>
+          <button onClick={() => setSelected(new Set())} disabled={selected.size === 0}>Aucune</button>
+        </div>
         <ul>
           {photos.map((p) => (
             <li key={p.id} className={`${p.id === current?.id ? "sel" : ""} ${p.exported ? "done" : ""}`} onClick={() => open(p)}>
+              <input
+                type="checkbox"
+                checked={selected.has(p.id)}
+                onClick={(e) => e.stopPropagation()}
+                onChange={() => toggle(p.id)}
+              />
               {p.name}
             </li>
           ))}
@@ -103,6 +133,18 @@ export default function App() {
             {busy ? "…" : "Exporter"}
           </button>
         </div>
+        {selected.size > 0 && (
+          <div className="batch">
+            <label className="check">
+              <input type="checkbox" checked={autoCrop} onChange={(e) => setAutoCrop(e.target.checked)} />
+              Recadrer automatiquement (détection des bords)
+            </label>
+            <button className="primary" disabled={!group.trim() || busy} onClick={exportBatch}>
+              {busy ? "…" : `Exporter le lot (${selected.size})`}
+            </button>
+            <p className="hint">Le groupe et les métadonnées ci-dessus sont appliqués à toutes les photos cochées.</p>
+          </div>
+        )}
         {msg && <p className="msg">{msg}</p>}
       </section>
     </div>

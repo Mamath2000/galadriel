@@ -27,10 +27,18 @@ const post = (body: unknown): RequestInit => ({
   body: JSON.stringify(body),
 });
 
+export interface BatchResult {
+  results: { id: string; path?: string; error?: string }[];
+  ok: number;
+  failed: number;
+}
+
 export const api = {
   photos: () => call<Photo[]>("/api/photos"),
   previewUrl: (id: string) => `/api/photos/${id}/preview`,
   detect: (id: string) => call<{ corners: Point[] | null }>(`/api/photos/${id}/detect`, { method: "POST" }),
   export: (id: string, corners: Point[] | null, group: string, metadata: Meta) =>
     call<{ path: string }>(`/api/photos/${id}/export`, post({ corners, group, metadata })),
+  batchExport: (ids: string[], group: string, metadata: Meta, autoCrop: boolean) =>
+    call<BatchResult>("/api/batch/export", post({ ids, group, metadata, auto_crop: autoCrop })),
 };

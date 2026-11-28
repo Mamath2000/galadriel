@@ -79,3 +79,27 @@ def test_export_rejects_traversal(client, settings):
     r = client.post(f"/api/photos/{pid}/export", json={"group": "../../etc"})
     assert r.status_code == 422
     assert not (settings.export.parent / "etc").exists()
+
+
+@pytest.mark.skipif(not exiftool_available(), reason="exiftool absent")
+def test_batch_export(client, settings):
+    for n in ("a", "b"):
+        make_scan(settings.inbox / f"{n}.jpg")
+    ids = [p["id"] for p in client.get("/api/photos").json()]
+    r = client.post(
+        "/api/batch/export",
+        json={"ids": [*ids, "inconnu"], "group": "1990/Noël", "metadata": {"date_taken": "1990-12-25"}},
+    )
+    body = r.json()
+    assert r.status_code == 200 and body["ok"] == 2 and body["failed"] == 1
+    for res in body["results"][:2]:
+        out = settings.export / res["path"]
+        tags = json.loads(subprocess.run(["exiftool", "-j", "-G0", str(out)], capture_output=True, text=True).stdout)[0]
+        assert tags["EXIF:DateTimeOriginal"] == "1990:12:25 12:00:00"
+        assert tags["File:ImageWidth"] < 1100  # recadré automatiquement (original : 1200)
+
+
+def test_batch_rejects_bad_group(client, settings):
+    make_scan(settings.inbox / "a.jpg")
+    pid = client.get("/api/photos").json()[0]["id"]
+    assert client.post("/api/batch/export", json={"ids": [pid], "group": "../x"}).status_code == 422

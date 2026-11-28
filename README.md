@@ -45,7 +45,8 @@ Il faut `exiftool` sur la machine (`apt install libimage-exiftool-perl`).
 ## Feuille de route
 
 - [x] Boîte d'arrivée, aperçu, détection des bords, export avec EXIF
-- [ ] Traitement par lot (mêmes métadonnées sur une série), modèles de chemin
+- [x] Traitement par lot : cases à cocher, mêmes groupe et métadonnées, recadrage automatique
+- [ ] Modèles de chemin pour les groupes
 - [ ] Réglages du développement RAW (balance des blancs, exposition)
 - [ ] Galerie / diaporama (alternative à piGallery2)
 - [ ] Authentification

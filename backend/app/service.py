@@ -11,7 +11,7 @@ from pathlib import Path
 from PIL import Image
 
 from .config import Settings
-from .images import is_supported, load_image, warp_quad
+from .images import detect_corners, is_supported, load_image, warp_quad
 from .metadata import Metadata, write_metadata
 
 _BAD_PART = re.compile(r'[\\:*?"<>|\x00-\x1f]')
@@ -93,11 +93,20 @@ class Service:
         return buf.getvalue()
 
     # --- export ---
-    def export(self, pid: str, corners: list[tuple[float, float]] | None, group: str, meta: Metadata) -> Path:
+    def export(
+        self,
+        pid: str,
+        corners: list[tuple[float, float]] | None,
+        group: str,
+        meta: Metadata,
+        auto_crop: bool = False,
+    ) -> Path:
         src = self.path_of(pid)
         dest_dir = self.s.export / safe_group(group)
         dest_dir.mkdir(parents=True, exist_ok=True)
         img: Image.Image = load_image(src)
+        if corners is None and auto_crop:
+            corners = detect_corners(img)  # None si rien de convaincant : image entière
         if corners:
             img = warp_quad(img, corners)
         dest = dest_dir / f"{src.stem}.jpg"

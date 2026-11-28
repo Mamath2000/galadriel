@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from .config import Settings
 from .images import detect_corners, load_image
 from .metadata import Metadata, exiftool_available
-from .service import Service
+from .service import Service, safe_group
 
 
 class ExportRequest(BaseModel):
@@ -21,6 +21,13 @@ class ExportRequest(BaseModel):
     )
     group: str
     metadata: Metadata = Metadata()
+
+
+class BatchRequest(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=500)
+    group: str
+    metadata: Metadata = Metadata()
+    auto_crop: bool = True
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -61,6 +68,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except RuntimeError as e:
             raise HTTPException(500, str(e)) from None
         return {"path": dest.relative_to(svc.s.export).as_posix()}
+
+    @app.post("/api/batch/export")
+    def batch_export(req: BatchRequest):
+        """Applique le même groupe et les mêmes métadonnées à plusieurs photos ; un échec n'arrête pas le lot."""
+        try:
+            safe_group(req.group)
+        except ValueError as e:
+            raise HTTPException(422, str(e)) from None
+        results = []
+        for pid in dict.fromkeys(req.ids):
+            try:
+                dest = svc.export(pid, None, req.group, req.metadata, auto_crop=req.auto_crop)
+                results.append({"id": pid, "path": dest.relative_to(svc.s.export).as_posix()})
+            except FileNotFoundError:
+                results.append({"id": pid, "error": "photo introuvable"})
+            except Exception as e:  # noqa: BLE001 - on rapporte l'erreur photo par photo
+                results.append({"id": pid, "error": str(e)})
+        return {"results": results, "ok": sum("path" in r for r in results), "failed": sum("error" in r for r in results)}
 
     static = os.environ.get("GALADRIEL_STATIC")
     if static and Path(static).is_dir():
