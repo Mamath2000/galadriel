@@ -1,87 +1,52 @@
 import { useCallback, useEffect, useState } from "react";
 import { fmt, photos } from "../library/api";
 import { href } from "../router";
-import { atelier, type ExportGroup, type ExportPreview, type Group, type RunStatus } from "./api";
+import { atelier, formatGroupDate, type ExportFile, type ExportGroup, type ExportPreview, type Group, type RunStatus } from "./api";
 import "./atelier.css";
 import { Steps } from "./Steps";
 
+/** Atelier, étape 5 : exécuter le plan — un groupe, ou tous les groupes prêts. Récapitulatif (dossier, noms des
+ * fichiers, métadonnées), puis suivi et compte rendu. */
 export function Export({ group, onDone }: { group?: string; onDone: () => void }) {
-  const [groups, setGroups] = useState<Group[] | null>(null);
+  const [groups, setGroups] = useState<Group[]>([]);
   const [selection, setSelection] = useState(group ?? "all");
   const [preview, setPreview] = useState<ExportPreview | null>(null);
-  const [previewVersion, setPreviewVersion] = useState(0);
   const [run, setRun] = useState<RunStatus | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [starting, setStarting] = useState(false);
+  const [version, setVersion] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [starting, setStarting] = useState(false);
 
-  const refreshGroups = useCallback(async () => {
-    const result = await atelier.plan();
-    setGroups(result.groups);
-    if (selection !== "all" && !result.groups.some((g) => g.id === selection)) setSelection("all");
+  const load = useCallback(async () => {
+    try {
+      const [pl, st] = await Promise.all([atelier.plan(), atelier.runStatus()]);
+      setGroups(pl.groups);
+      setRun(st);
+      setPreview(await atelier.exportPreview(selection === "all" ? undefined : [selection]));
+      setError(null);
+    } catch (e) {
+      setError((e as Error).message);
+      if (selection !== "all") setSelection("all"); // groupe disparu (exporté)
+    }
   }, [selection]);
-
   useEffect(() => {
-    let live = true;
-    Promise.all([atelier.plan(), atelier.runStatus()])
-      .then(([plan, status]) => {
-        if (!live) return;
-        setGroups(plan.groups);
-        setRun(status);
-        if (group && !plan.groups.some((g) => g.id === group)) setSelection("all");
-      })
-      .catch((e) => {
-        if (live) setError((e as Error).message);
-      });
-    return () => {
-      live = false;
-    };
-  }, [group]);
+    load();
+  }, [load, version]);
 
+  // Suivi de l'exécution.
+  const running = !!run?.running;
   useEffect(() => {
-    let live = true;
-    setLoading(true);
-    setPreview(null);
-    setError(null);
-    atelier
-      .exportPreview(selection === "all" ? undefined : [selection])
-      .then((result) => {
-        if (live) setPreview(result);
-      })
-      .catch((e) => {
-        if (live) setError((e as Error).message);
-      })
-      .finally(() => {
-        if (live) setLoading(false);
-      });
-    return () => {
-      live = false;
-    };
-  }, [selection, previewVersion]);
-
-  useEffect(() => {
-    if (!run?.running) return;
-    let live = true;
-    const poll = async () => {
-      try {
-        const status = await atelier.runStatus();
-        if (!live) return;
-        setRun(status);
-        if (!status.running) {
-          onDone();
-          await refreshGroups();
-          if (live) setPreviewVersion((v) => v + 1);
-        }
-      } catch (e) {
-        if (live) setError((e as Error).message);
+    if (!running) return;
+    const t = window.setInterval(async () => {
+      const st = await atelier.runStatus().catch(() => null);
+      if (!st) return;
+      setRun(st);
+      if (!st.running) {
+        onDone();
+        setVersion((v) => v + 1);
       }
-    };
-    const timer = window.setInterval(poll, 1000);
-    return () => {
-      live = false;
-      window.clearInterval(timer);
-    };
-  }, [run?.running, onDone, refreshGroups]);
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [running, onDone]);
 
   const execute = async () => {
     setStarting(true);
@@ -95,162 +60,162 @@ export function Export({ group, onDone }: { group?: string; onDone: () => void }
     }
   };
 
-  const status = run?.status;
-  const canExecute = !!preview && !preview.running && !run?.running && preview.exiftool &&
-    (preview.total > 0 || preview.discarded.length > 0);
+  const archived = preview?.discarded.reduce((n, d) => n + d.count, 0) ?? 0;
+  const can = !!preview && preview.exiftool && !running && !preview.running && (preview.total > 0 || archived > 0);
+  const st = run?.status;
 
   return (
     <>
-      <Steps current="export" version={previewVersion} />
-      <main className="page at-page at-export">
+      <Steps current="export" version={version} />
+      <main className="page at-page">
         <div className="page-head">
           <div>
             <div className="crumb">Atelier</div>
-            <h1>Exécuter le plan</h1>
-            <div className="sub">Vérifiez les fichiers et métadonnées avant leur écriture dans la bibliothèque.</div>
+            <h1>Exporter</h1>
+            <div className="sub">Chaque groupe devient un dossier de la bibliothèque ; originaux et JSON partent à l'archive.</div>
           </div>
         </div>
-
         {error && <p className="error">{error}</p>}
 
-        <section className="at-section" aria-labelledby="export-choice">
-          <label className="at-field at-export-choice" id="export-choice">
-            <span>À exécuter</span>
-            <select
-              className="at-input"
-              value={selection}
-              disabled={starting || !!run?.running}
-              onChange={(e) => setSelection(e.target.value)}
-            >
-              <option value="all">Tous les groupes prêts</option>
-              {groups?.map((g) => (
-                <option key={g.id} value={g.id}>{g.name}</option>
-              ))}
-            </select>
-          </label>
-
-          {loading && <div className="at-empty">Préparation du récapitulatif…</div>}
-          {preview && (
-            <>
-              {!preview.exiftool && <p className="error">exiftool est absent : l’exécution est indisponible.</p>}
-              {preview.running && <p className="at-warn">Une exécution est déjà en cours.</p>}
-              <div className="at-export-summary" aria-live="polite">
-                <span><strong>{photos(preview.total)}</strong> à exporter</span>
-                <span><strong>{fmt(preview.groups.length)}</strong> groupe(s)</span>
-                {preview.discarded.length > 0 && (
-                  <span><strong>{fmt(preview.discarded.reduce((n, d) => n + d.count, 0))}</strong> écartée(s) à archiver</span>
-                )}
-              </div>
-
-              {preview.groups.length === 0 && preview.discarded.length === 0 ? (
-                <div className="at-empty">
-                  {selection === "all"
-                    ? "Aucun groupe prêt à exporter."
-                    : "Ce groupe ne contient aucune photo vérifiée à exporter."}
-                  {" "}<a href={href({ name: "atelier-group" })}>Revoir les groupes</a>
-                </div>
-              ) : (
-                <div className="at-export-groups">
-                  {preview.groups.map((g) => (
-                    <ExportGroupCard key={g.id} group={g} ready={preview.ready.includes(g.id)} />
-                  ))}
-                </div>
-              )}
-
-              {preview.discarded.length > 0 && (
-                <section className="at-export-archive" aria-labelledby="export-discarded">
-                  <h2 id="export-discarded">Photos écartées à archiver</h2>
-                  <p>Les photos écartées des lots sans photo à vérifier seront déplacées avec leurs JSON vers l’archive.</p>
-                  <ul>
-                    {preview.discarded.map((d) => <li key={d.lot}>{d.lot} — {photos(d.count)}</li>)}
-                  </ul>
-                </section>
-              )}
-
-              <div className="at-row">
-                <button className="btn primary" disabled={!canExecute || starting} onClick={execute}>
-                  {starting ? "Démarrage…" : selection === "all" ? "Exécuter les groupes prêts" : "Exécuter ce groupe"}
-                </button>
-                <a className="btn" href={href({ name: "atelier-group" })}>Retour aux groupes</a>
-              </div>
-            </>
-          )}
-        </section>
-
-        {run?.running && status && (
-          <section className="at-section at-export-progress" aria-live="polite">
-            <h2>Exécution en cours</h2>
-            <p>{status.current ?? "Préparation…"} · {fmt(status.done)} / {fmt(status.total)}</p>
-            <progress value={status.done} max={Math.max(status.total, 1)} />
+        {running && st && (
+          <section className="at-report" aria-live="polite">
+            <div className="at-grow">
+              <strong>Exportation en cours : {fmt(st.done)} sur {fmt(st.total)}</strong>
+              <span>{st.current ?? "Préparation…"}</span>
+              <div className="at-bar"><div style={{ width: `${(st.done / Math.max(1, st.total)) * 100}%` }} /></div>
+            </div>
           </section>
         )}
+        {!running && st && <Report status={st} />}
 
-        {status && !run?.running && (
-          <RunReport status={status} />
+        <div className="at-row">
+          <select className="at-input" aria-label="Groupes à exporter" value={selection} disabled={running} onChange={(e) => setSelection(e.target.value)}>
+            <option value="all">Tous les groupes prêts{preview && selection === "all" ? ` (${preview.groups.length})` : ""}</option>
+            {groups.map((g) => (
+              <option key={g.id} value={g.id}>{g.name}{g.unchecked ? " — partiel" : ""}</option>
+            ))}
+          </select>
+          <div className="at-grow" />
+          {preview && (
+            <span className="at-meta">
+              {photos(preview.total)} dans {fmt(preview.groups.length)} groupe(s){archived ? ` · ${fmt(archived)} mise(s) de côté à archiver` : ""}
+            </span>
+          )}
+          <button className="btn primary" disabled={!can || starting} onClick={execute}>
+            {starting ? "Démarrage…" : preview?.total ? `Exporter ${photos(preview.total).toLowerCase()}` : "Archiver les mises de côté"}
+          </button>
+        </div>
+        {preview && !preview.exiftool && <p className="error">exiftool est absent : l'exportation est impossible.</p>}
+        {preview?.running && !running && <p className="at-warn">Une exportation est déjà en cours.</p>}
+
+        {preview && preview.groups.length === 0 && (
+          <div className="at-empty">
+            {selection === "all" ? "Aucun groupe prêt (toutes ses photos validées)." : "Ce groupe n'a aucune photo validée."}{" "}
+            <a href={href({ name: "atelier-group" })}>Regrouper</a>
+          </div>
+        )}
+        {preview?.groups.map((g) => <GroupCard key={g.id} group={g} ready={preview.ready.includes(g.id)} />)}
+
+        {preview && preview.discarded.length > 0 && (
+          <div className="at-foot">
+            <strong>Mises de côté archivées</strong> (lots dont toutes les photos sont traitées) :{" "}
+            {preview.discarded.map((d) => `${d.lot} (${d.count})`).join(", ")}.
+          </div>
         )}
       </main>
     </>
   );
 }
 
-function ExportGroupCard({ group, ready }: { group: ExportGroup; ready: boolean }) {
+function GroupCard({ group: g, ready }: { group: ExportGroup; ready: boolean }) {
+  const tags = common(g.files.map((f) => f.tags.map((t) => t.name)));
+  const last = g.files.length ? g.files[g.files.length - 1].file : null;
   return (
-    <section className="at-export-group" aria-labelledby={`export-${group.id}`}>
-      <div className="at-export-group-head">
-        <div>
-          <h2 id={`export-${group.id}`}>{group.name}</h2>
-          <div className="at-meta">
-            <code>{group.path}/</code> · {photos(group.files.length)}
-            {group.exists && ` · numérotation à partir de ${group.first}`}
-          </div>
+    <section className="at-xgroup" aria-label={g.name}>
+      <div className="at-row">
+        <div className="at-grow">
+          <span className="at-name">{g.name}</span>
+          <span className="at-meta">
+            <code>{g.path}/</code>
+            {g.files.length > 0 && <> · <code>{g.files[0].file}</code>{last && last !== g.files[0].file && <> à <code>{last.split(" - ").pop()}</code></>}</>}
+          </span>
+          <span className="at-meta">
+            {formatGroupDate(g.date)}
+            {g.place && ` · ${g.place}`}
+            {tags.length > 0 && ` · tags : ${tags.join(", ")}`}
+          </span>
         </div>
-        <span className={`at-export-badge${ready ? " ready" : ""}`}>{ready ? "Prêt" : "Partiel"}</span>
+        {g.exists && <span className="at-chip">Dossier existant, suite à partir de {g.first}</span>}
+        <span className={`at-chip${ready ? " ok" : ""}`}>{ready ? "Prêt" : "Partiel"}</span>
       </div>
-
-      {group.files.length > 0 && (
-        <div className="at-export-files">
-          {group.files.map((file) => (
-            <article className="at-export-file" key={file.id}>
-              <div className="at-export-filename"><strong>{file.file}</strong><span className="at-meta">{file.lot_name} · {file.name}</span></div>
-              <dl>
-                <div><dt>Date</dt><dd>{file.date}</dd></div>
-                <div><dt>Lieu</dt><dd>{file.place ?? "—"}</dd></div>
-                <div><dt>Description</dt><dd>{file.description ?? "—"}</dd></div>
-                <div><dt>Tags</dt><dd>{file.tags.length ? file.tags.map((t) => t.name).join(", ") : "—"}</dd></div>
-                <div><dt>Rendu</dt><dd>{file.source === "raw" ? "RAW développé" : "JPEG"}{file.cropped ? " · recadré" : ""}{file.rotate ? ` · rotation ${file.rotate}°` : ""}{file.bw ? " · noir et blanc" : ""}</dd></div>
-              </dl>
-            </article>
-          ))}
-        </div>
-      )}
-
-      {group.skipped.length > 0 && (
-        <div className="at-export-skipped">
-          <strong>{fmt(group.skipped.length)} photo(s) laissée(s) dans l’atelier</strong>
-          <ul>{group.skipped.map((item, i) => <li key={item.id ?? `${item.name}-${i}`}>{item.name} — {item.reason}</li>)}</ul>
-        </div>
+      <div className="at-xfiles">
+        {g.files.map((f) => (
+          <figure key={f.id} className="at-xfile" title={details(f, tags)}>
+            <div className="at-xthumb">
+              <img
+                src={atelier.thumb(f.id)}
+                alt=""
+                loading="lazy"
+                style={{ transform: f.rotate ? `rotate(${f.rotate}deg)` : undefined, filter: f.bw ? "grayscale(1)" : undefined }}
+              />
+              <span className="at-num">{f.file.split(" - ").pop()?.replace(/\.jpg$/, "")}</span>
+              {(f.own_date || f.own_place) && <span className="at-own">{f.own_date ? f.date : f.place}</span>}
+            </div>
+            <figcaption className="at-meta">{f.name}</figcaption>
+          </figure>
+        ))}
+      </div>
+      {g.skipped.length > 0 && (
+        <p className="at-warn">
+          Restent dans l'atelier : {g.skipped.map((s) => `${s.name} (${s.reason})`).join(", ")}.
+        </p>
       )}
     </section>
   );
 }
 
-function RunReport({ status }: { status: NonNullable<RunStatus["status"]> }) {
-  const exported = status.groups.reduce((n, g) => n + g.exported.length, 0);
-  const failed = status.groups.reduce((n, g) => n + g.failed.length, 0);
+/** Tags communs à toutes les photos. */
+function common(lists: string[][]): string[] {
+  if (!lists.length) return [];
+  return lists[0].filter((t) => lists.every((l) => l.includes(t)));
+}
+
+function details(f: ExportFile, groupTags: string[]): string {
+  const own = f.tags.map((t) => t.name).filter((t) => !groupTags.includes(t));
+  return [
+    f.file,
+    `Date : ${f.date}${f.own_date ? " (propre à la photo)" : ""}`,
+    `Lieu : ${f.place ?? "—"}${f.own_place ? " (propre à la photo)" : ""}`,
+    own.length ? `Autres tags : ${own.join(", ")}` : null,
+    f.description ? `Description : ${f.description}` : null,
+    [f.source === "raw" ? "RAW développé" : "JPEG", f.cropped && "recadrée", f.rotate && `tournée de ${f.rotate}°`, f.bw && "noir et blanc"].filter(Boolean).join(", "),
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
+function Report({ status: s }: { status: NonNullable<RunStatus["status"]> }) {
+  const exported = s.groups.reduce((n, g) => n + g.exported.length, 0);
+  const failed = s.groups.flatMap((g) => g.failed.map((f) => ({ ...f, group: g.name })));
   return (
-    <section className="at-section at-export-report" aria-labelledby="export-report">
-      <h2 id="export-report">{status.error ? "Exécution interrompue" : "Dernière exécution"}</h2>
-      {status.error && <p className="error">{status.error}</p>}
-      {!status.error && <p>{photos(exported)} exportée(s) · {fmt(failed)} en échec · {fmt(status.discarded)} écartée(s) archivée(s)</p>}
-      {status.groups.map((g) => (
-        <div className="at-export-result" key={g.id}>
-          <strong>{g.name}</strong>
-          {g.exported.map((item) => <span key={item.id}>✓ {item.file}</span>)}
-          {g.failed.map((item) => <span className="error" key={item.id}>Échec · {item.name} : {item.error}</span>)}
-        </div>
-      ))}
-      {status.lots_removed.length > 0 && <p className="at-meta">Lots retirés de l’atelier : {status.lots_removed.join(", ")}</p>}
-      {status.warnings.map((warning, i) => <p className="at-warn" key={`${warning}-${i}`}>{warning}</p>)}
+    <section className={`at-report${s.error || failed.length ? " bad" : ""}`} role="status">
+      <div className="at-grow">
+        <strong>
+          {s.error ? "Exportation interrompue" : "Dernière exportation"} : {photos(exported).toLowerCase()} exportée(s)
+          {failed.length > 0 && `, ${fmt(failed.length)} en échec`}
+          {s.discarded > 0 && `, ${fmt(s.discarded)} mise(s) de côté archivée(s)`}
+        </strong>
+        {s.error && <span className="error">{s.error}</span>}
+        {s.groups.filter((g) => g.exported.length).map((g) => (
+          <span key={g.id}>{g.path}/ : {photos(g.exported.length).toLowerCase()}</span>
+        ))}
+        {failed.map((f) => (
+          <span key={f.id} className="error">{f.group} · {f.name} : {f.error} (restée dans l'atelier)</span>
+        ))}
+        {s.lots_removed.length > 0 && <span>Lots terminés, retirés de l'atelier : {s.lots_removed.join(", ")}.</span>}
+        {s.warnings.map((w, i) => <span key={i} className="at-warn">{w}</span>)}
+      </div>
+      <a className="btn" href={href({ name: "years" })}>Bibliothèque</a>
     </section>
   );
 }

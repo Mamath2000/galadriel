@@ -156,6 +156,10 @@ def test_ready_groups_and_discarded(client, settings):
     put(settings, other, "y", state="discarded")
     put(settings, other, "t")  # lot pas fini : ses écartées restent
     (settings.atelier / LOT / "notes.txt").write_text("non pris en charge")
+    from app.atelier.inbox import lot_id
+
+    ids = [p["id"] for p in client.get(f"/api/atelier/lots/{lot_id(LOT)}").json()["photos"]]
+    assert client.put(f"/api/atelier/lots/{lot_id(LOT)}/order", json={"ids": ids[::-1]}).status_code == 200
     g1 = group(client, [a])
     g2 = group(client, [b], label="Autre")
     client.post("/api/atelier/groups", json={"date": "1990", "label": "Vide"})
@@ -175,6 +179,7 @@ def test_ready_groups_and_discarded(client, settings):
     ]
     assert sorted(p.name for p in (settings.atelier / other).iterdir()) == ["t.jpg", "y.jpg", "y.json"]
     assert [g["label"] for g in client.get("/api/atelier/plan").json()["groups"]] == ["Vide"]
+    assert LOT not in json.loads((settings.atelier / "plan.json").read_text())["lots"]  # ordre du lot retiré
 
 
 def test_failed_photo_stays(client, settings, monkeypatch):

@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { fmt, photos as nPhotos } from "../library/api";
 import { href } from "../router";
-import { atelier, formatGroupDate, groupDate, type AtelierPhoto, type Group } from "./api";
+import { atelier, formatGroupDate, groupDate, type AtelierPhoto, type Group, type LotSummary } from "./api";
 import "./atelier.css";
 import { Steps } from "./Steps";
 
-/** Atelier, écran 3 : photos vérifiées à gauche (sélection), groupes à droite (création, affectation). */
+/** Atelier, étape 4 : photos vérifiées à gauche (sélection), groupes à droite (création, affectation). Les lots qui
+ * ont encore des photos non validées à l'étape Retoucher peuvent être validés d'un coup. */
 export function Regroup() {
   const [list, setList] = useState<AtelierPhoto[] | null>(null);
+  const [pending, setPending] = useState<LotSummary[]>([]); // lots avec des photos à valider
   const [groups, setGroups] = useState<Group[]>([]);
   const [planError, setPlanError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -20,8 +22,9 @@ export function Regroup() {
 
   const reload = useCallback(async () => {
     try {
-      const [ph, pl] = await Promise.all([atelier.photos("checked"), atelier.plan()]);
+      const [ph, pl, ls] = await Promise.all([atelier.photos("checked"), atelier.plan(), atelier.lots()]);
       setList(ph.photos);
+      setPending(ls.lots.filter((l) => l.todo > 0));
       setGroups(pl.groups);
       setPlanError(pl.plan_error);
       setVersion((v) => v + 1);
@@ -130,6 +133,20 @@ export function Regroup() {
           </div>
           {error && <p className="error">{error}</p>}
           {planError && <p className="error">plan.json illisible, à corriger à la main : {planError}</p>}
+          {pending.map((l) => (
+            <div key={l.id} className="at-inbox">
+              <div className="at-grow">
+                <span className="at-name">{l.name}</span>
+                <span className="at-meta">
+                  {l.todo > 1 ? `${fmt(l.todo)} photos pas encore validées` : "1 photo pas encore validée"} à l'étape Retoucher : elles ne se regroupent pas.
+                </span>
+              </div>
+              <a className="btn" href={href({ name: "atelier-edit", id: l.id, n: l.next ?? 0 })}>Retoucher</a>
+              <button className="btn primary" disabled={busy} onClick={() => run(() => atelier.checkLot(l.id))}>
+                Valider tout le lot
+              </button>
+            </div>
+          ))}
           <p className="at-meta">Clic : sélectionner ou désélectionner · Maj+clic : une plage · Ctrl+A : tout · Échap : rien.</p>
           {list && visible.length === 0 && (
             <div className="at-empty">

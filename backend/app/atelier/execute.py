@@ -433,13 +433,9 @@ class PlanRun:
             status.warn(f"{rel} : miniatures non créées ({err})")
 
     def _remove_from_plan(self, key: str, status: RunStatus) -> None:
-        def fn(pl: Plan) -> None:
-            for g in pl.groups:
-                if key in g.photos:
-                    g.photos.remove(key)
-
+        """La photo quitte l'atelier : retirée de son groupe et de l'ordre de son lot."""
         try:
-            self.atelier.update_plan(fn)
+            self.atelier.update_plan(lambda pl: pl.forget(key))
         except (InvalidFile, ValueError, OSError) as err:
             status.warn(f"{key} : exportée mais toujours dans plan.json ({err})")
 
@@ -470,6 +466,7 @@ class PlanRun:
                 if self.previews:
                     self.previews.drop(e.id)
                 status.discarded += 1
+                self._remove_from_plan(e.key, status)
                 lots.add(lot)
         return lots
 
@@ -492,3 +489,11 @@ class PlanRun:
         _remove_if_empty(d)
         if not d.exists():
             status.lots_removed.append(lot)
+
+            def fn(pl: Plan) -> None:
+                pl.lots.pop(lot, None)
+
+            try:
+                self.atelier.update_plan(fn)
+            except (InvalidFile, ValueError, OSError) as err:
+                status.warn(f"lot {lot} : ordre non retiré de plan.json ({err})")

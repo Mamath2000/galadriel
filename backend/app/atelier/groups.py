@@ -143,18 +143,31 @@ class Group(BaseModel):
 
 
 class Plan(BaseModel):
-    """`plan.json` : les groupes, communs à tous les lots. Une photo appartient à un groupe au plus."""
+    """`plan.json` : les groupes, communs à tous les lots (une photo appartient à un groupe au plus), et l'ordre des
+    photos de chaque lot choisi à l'étape Trier (`lots` : lot → noms de base ; les photos absentes de la liste
+    viennent après, par nom)."""
 
     model_config = ConfigDict(extra="forbid")
 
     version: int = PLAN_VERSION
     groups: list[Group] = []
+    lots: dict[str, list[str]] = {}
 
     @field_validator("version")
     @classmethod
     def _check_version(cls, v: int) -> int:
         if v != PLAN_VERSION:
             raise ValueError(f"version de plan non prise en charge : {v}")
+        return v
+
+    @field_validator("lots")
+    @classmethod
+    def _check_lots(cls, v: dict[str, list[str]]) -> dict[str, list[str]]:
+        for lot, stems in v.items():
+            for stem in stems:
+                check_photo_key(f"{lot}/{stem}")
+            if len(set(stems)) != len(stems):
+                raise ValueError(f"photo en double dans l'ordre du lot {lot}")
         return v
 
     @model_validator(mode="after")
@@ -179,6 +192,22 @@ class Plan(BaseModel):
 
     def group(self, group_id: str) -> Group | None:
         return next((g for g in self.groups if g.id == group_id), None)
+
+    def ordered(self, lot: str, stems: list[str]) -> list[str]:
+        """Noms de base d'un lot dans l'ordre choisi ; ceux qui n'y sont pas à la fin, par nom."""
+        pos = {s: i for i, s in enumerate(self.lots.get(lot, []))}
+        return sorted(stems, key=lambda s: (pos.get(s, len(pos)), s))
+
+    def forget(self, key: str) -> None:
+        """Retire une photo (`<lot>/<nom de base>`) de son groupe et de l'ordre de son lot."""
+        lot, stem = key.split("/", 1)
+        for g in self.groups:
+            if key in g.photos:
+                g.photos.remove(key)
+        if stem in self.lots.get(lot, []):
+            self.lots[lot].remove(stem)
+            if not self.lots[lot]:
+                del self.lots[lot]
 
     def group_of(self, key: str) -> Group | None:
         """Groupe d'une photo (`<lot>/<nom de base>`), ou None."""

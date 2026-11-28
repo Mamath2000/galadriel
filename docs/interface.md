@@ -21,7 +21,9 @@ navigateur fonctionne.
 | Albums | `#/albums`, `#/albums?modifier=nouveau\|<id>` | Voir ci-dessous |
 | Album | `#/album/<id>` | Règle de l'album, puis ses photos ; « Modifier la règle » |
 | Date à préciser | `#/a-dater` | Photos sans date |
-| Atelier | `#/atelier`, `#/atelier/lot/<id>?n=<rang>` | Lots à ouvrir et lots en cours, vérification photo par photo : voir [Atelier d'import](atelier.md#écrans) |
+| Atelier | `#/atelier` | Lots à ouvrir et lots en cours : voir [Atelier d'import](atelier.md#écrans) |
+| Trier | `#/atelier/lot/<id>` | Mosaïque du lot : sens, ordre, mise de côté |
+| Retoucher | `#/atelier/retoucher/<id>?n=<rang>` | Photo par photo : cadre, couleurs, tags ; valider |
 | Regrouper | `#/atelier/regrouper` | Affecter les photos vérifiées aux groupes |
 | Revoir un groupe | `#/atelier/groupe/<id>` | Modifier l'ordre, les métadonnées et les tags |
 | Exécuter le plan | `#/atelier/exporter[/<id>]` | Prévisualiser puis exporter un groupe ou tous les groupes prêts |

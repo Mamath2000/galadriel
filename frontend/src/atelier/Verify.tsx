@@ -1,199 +1,143 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { CATEGORIES, type TagCategory, type TagRef } from "../library/api";
-import { knownCategory, useKnownTags } from "../library/tags";
+import { CATEGORIES, fmt, type TagCategory, type TagRef } from "../library/api";
+import { knownCategory, useKnownTags, type KnownTag } from "../library/tags";
 import { href } from "../router";
-import { atelier, STATE_LABEL, type AtelierPhoto, type CropRatio, type DetectMode, type LotSummary, type PhotoPatch, type Point } from "./api";
-import { CropTool } from "./CropTool";
-import { FixedCropTool } from "./FixedCropTool";
-import { Steps } from "./Steps";
+import { atelier, STATE_LABEL, type AtelierPhoto, type CropRatio, type DetectMode, type PhotoPatch, type Point } from "./api";
 import "./atelier.css";
+import { CropTool } from "./CropTool";
+import { fixedFrame, framePortrait, hasRatio } from "./crop";
+import { LotHead, TileImage, useLot } from "./Mosaic";
+import { useSaver } from "./saver";
+import { Steps } from "./Steps";
 
 const MODES: { value: DetectMode; label: string }[] = [
   { value: "auto", label: "Auto" },
   { value: "paper", label: "Tirage" },
   { value: "slide", label: "Diapo" },
 ];
-const CROP_RATIOS: { value: CropRatio; label: string }[] = [
-  { value: "1:1", label: "Carré · 1:1" },
-  { value: "4:3", label: "Classique · 4:3" },
-  { value: "3:2", label: "Tirage · 3:2" },
-  { value: "16:9", label: "Panoramique · 16:9" },
+const FRAMES: { value: CropRatio | null; label: string; title: string }[] = [
+  { value: null, label: "Libre", title: "4 coins libres" },
+  { value: "1:1", label: "1:1", title: "Carré" },
+  { value: "4:3", label: "4:3", title: "Classique" },
+  { value: "3:2", label: "3:2", title: "Tirage 10×15" },
+  { value: "16:9", label: "16:9", title: "Panoramique" },
 ];
 const STRIP = 6; // vignettes de part et d'autre de la photo courante
 
-type SaveStatus = "idle" | "saving" | "saved" | "error";
-
-/** Enregistrement au fil de l'eau : modifications regroupées par photo, envoyées 400 ms après la dernière
- * (ou tout de suite avant de changer de photo), dans l'ordre. La réponse du serveur fait foi, sauf pour les
- * champs modifiés depuis l'envoi. */
-function useSaver(onSaved: (p: AtelierPhoto, stillPending: PhotoPatch | undefined) => void) {
-  const pending = useRef(new Map<string, PhotoPatch>());
-  const timer = useRef<number>();
-  const chain = useRef<Promise<void>>(Promise.resolve());
-  const [status, setStatus] = useState<SaveStatus>("idle");
-  const [error, setError] = useState<string | null>(null);
-  const saved = useRef(onSaved);
-  saved.current = onSaved;
-
-  const flush = useCallback(() => {
-    window.clearTimeout(timer.current);
-    const batch = [...pending.current];
-    pending.current.clear();
-    if (batch.length) {
-      setStatus("saving");
-      chain.current = chain.current.then(async () => {
-        for (const [id, patch] of batch) {
-          try {
-            const p = await atelier.patch(id, patch);
-            saved.current(p, pending.current.get(id));
-            setStatus("saved");
-            setError(null);
-          } catch (e) {
-            setStatus("error");
-            setError((e as Error).message);
-          }
-        }
-      });
-    }
-    return chain.current;
-  }, []);
-
-  const queue = useCallback(
-    (id: string, patch: PhotoPatch) => {
-      pending.current.set(id, { ...pending.current.get(id), ...patch });
-      window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(flush, 400);
-    },
-    [flush],
-  );
-
-  useEffect(() => {
-    const hide = () => document.visibilityState === "hidden" && flush();
-    document.addEventListener("visibilitychange", hide);
-    return () => {
-      document.removeEventListener("visibilitychange", hide);
-      flush();
-    };
-  }, [flush]);
-
-  return { queue, flush, status, error };
-}
-
-/** Atelier, écran 3 : recadrer et renseigner les tags photo par photo. */
+/** Atelier, étape 3 : photo par photo, dans l'ordre du lot (étape Trier) — recadrage, noir et blanc, tags,
+ * description. « Valider, suivante » rend la photo vérifiée : seules les vérifiées se regroupent. */
 export function Verify({ id, n }: { id: string; n?: number }) {
-  const [lot, setLot] = useState<LotSummary | null>(null);
-  const [list, setList] = useState<AtelierPhoto[] | null>(null);
-  const [idx, setIdx] = useState(n ?? 0);
-  const [error, setError] = useState<string | null>(null);
-  const detected = useRef(new Set<string>()); // détection automatique déjà tentée dans cette session
-  const detectedBounds = useRef(new Map<string, Point[] | null>());
-  const lastCropRatio = useRef<CropRatio | null>(null);
-  const lastPhotoId = useRef<string | null>(null);
+  const { lot, list, setList, error, setError, put } = useLot(id);
+  const [idx, setIdx] = useState<number | null>(null); // rang dans le lot
+  const [natural, setNatural] = useState<{ id: string; size: [number, number] } | null>(null);
+  const detected = useRef(new Map<string, Point[] | null>()); // bords détectés (cette session)
+  const lastRatio = useRef<CropRatio | null>(null); // dernier cadre fixe choisi, repris sur les photos suivantes
   const tagInput = useRef<HTMLInputElement>(null);
   const known = useKnownTags(true);
+  const saver = useSaver(useCallback((p: AtelierPhoto, still: PhotoPatch | undefined) => put(p.id, { ...p, ...still }), [put]));
 
-  const saver = useSaver(
-    useCallback((p: AtelierPhoto, still: PhotoPatch | undefined) => {
-      setList((l) => l && l.map((x) => (x.id === p.id ? { ...p, ...still } : x)));
-    }, []),
-  );
-
+  const keptIdx = list?.map((p, i) => (p.state !== "discarded" ? i : -1)).filter((i) => i >= 0) ?? [];
+  // Photo de départ : le rang demandé (ou la suivante gardée), sinon la première à valider.
   useEffect(() => {
-    atelier
-      .lot(id)
-      .then((r) => {
-        setLot(r.lot);
-        setList(r.photos);
-        setIdx((i) => Math.min(Math.max(0, n ?? r.lot.next ?? 0), Math.max(0, r.photos.length - 1)));
-        if (r.plan_error) setError(`plan.json illisible, à corriger à la main : ${r.plan_error}`);
-      })
-      .catch((e) => setError((e as Error).message));
+    if (!list || idx !== null) return;
+    const want = n ?? list.findIndex((p) => p.state === "todo");
+    setIdx(keptIdx.find((i) => i >= Math.max(0, want)) ?? keptIdx[0] ?? 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
+  }, [list]);
 
-  const photo = list?.[idx];
+  const photo = idx !== null ? list?.[idx] : undefined;
   const editable = !!photo && !photo.error;
+  const size = natural && photo && natural.id === photo.id ? natural.size : null;
+  const pos = idx !== null ? keptIdx.indexOf(idx) : -1;
+  const prev = pos > 0 ? list?.[keptIdx[pos - 1]] : undefined;
 
   const edit = useCallback(
     (patch: PhotoPatch) => {
       if (!photo || photo.error) return;
-      setList((l) => l && l.map((x) => (x.id === photo.id ? { ...x, ...patch } : x)));
+      put(photo.id, patch);
       saver.queue(photo.id, patch);
     },
-    [photo, saver],
-  );
-
-  useEffect(() => {
-    if (!photo || lastPhotoId.current === photo.id) return;
-    lastPhotoId.current = photo.id;
-    if (photo.crop_ratio) {
-      lastCropRatio.current = photo.crop_ratio;
-    } else if (lastCropRatio.current) {
-      edit({ crop_ratio: lastCropRatio.current });
-    }
-  }, [photo?.id, edit]);
-
-  const setCropRatio = useCallback(
-    (cropRatio: CropRatio | null) => {
-      lastCropRatio.current = cropRatio;
-      edit({ crop_ratio: cropRatio });
-    },
-    [edit],
+    [photo, put, saver],
   );
 
   const go = useCallback(
-    (i: number) => {
-      if (!list?.length) return;
+    (i: number | undefined) => {
+      if (i === undefined || !list?.[i]) return;
       saver.flush();
-      const next = Math.min(Math.max(0, i), list.length - 1);
-      setIdx(next);
-      history.replaceState(null, "", href({ name: "atelier-edit", id, n: next }));
+      setIdx(i);
+      history.replaceState(null, "", href({ name: "atelier-edit", id, n: i }));
     },
     [list, saver, id],
   );
+  const step = (d: -1 | 1) => go(keptIdx[pos + d]);
 
-  const detect = useCallback(
-    async (mode?: DetectMode) => {
-      if (!photo || photo.error) return;
-      try {
-        const { corners } = await atelier.detect(photo.id, mode ?? photo.detect_mode);
-        detectedBounds.current.set(photo.id, corners);
-        lastCropRatio.current = null;
-        edit({ corners, crop_ratio: null, ...(mode ? { detect_mode: mode } : {}) });
-      } catch (e) {
-        setError((e as Error).message);
-      }
-    },
-    [photo, edit],
+  // Cadre fixe pour la photo courante (sa taille d'origine est connue une fois l'image chargée).
+  const frame = useCallback(
+    (ratio: CropRatio, reference: Point[] | null, portrait?: boolean) => (size ? fixedFrame(reference, photo!.rotate, ratio, size, portrait) : undefined),
+    [size, photo],
   );
 
-  // Photo sans coins enregistrés : détecter automatiquement les bords, une fois.
+  // Photo jamais recadrée : bords détectés une fois ; cadre fixe repris de la photo précédente le cas échéant.
   useEffect(() => {
     if (!photo || photo.error || photo.state === "discarded" || photo.corners || detected.current.has(photo.id)) return;
-    detected.current.add(photo.id);
+    detected.current.set(photo.id, null);
+    const ratio = photo.crop_ratio ?? lastRatio.current;
+    if (ratio && !photo.crop_ratio) edit({ crop_ratio: ratio });
     atelier
       .detect(photo.id, photo.detect_mode)
       .then(({ corners }) => {
-        detectedBounds.current.set(photo.id, corners);
-        if (corners) {
-          if (lastCropRatio.current || photo.crop_ratio) {
-            setList((l) => l && l.map((x) => (x.id === photo.id ? { ...x } : x)));
-          } else {
-            setList((l) => l && l.map((x) => (x.id === photo.id ? { ...x, corners } : x)));
-            saver.queue(photo.id, { corners });
-          }
+        detected.current.set(photo.id, corners);
+        if (!ratio && corners) {
+          put(photo.id, { corners });
+          saver.queue(photo.id, { corners });
+        } else if (ratio && size) {
+          const c = fixedFrame(corners, photo.rotate, ratio, size);
+          put(photo.id, { corners: c });
+          saver.queue(photo.id, { corners: c });
         }
       })
       .catch(() => {});
-  }, [photo, saver]);
+  }, [photo, edit, put, saver, size]);
 
-  // Image suivante chargée à l'avance : « Suivante » s'affiche sans attendre.
+  // Cadre fixe qui n'a pas (ou plus) sa proportion : refait dans les bords détectés ou le cadre actuel.
   useEffect(() => {
-    const next = list?.[idx + 1];
-    if (next) new Image().src = atelier.image(next.id);
-  }, [list, idx]);
+    if (!photo?.crop_ratio || !size || photo.error) return;
+    if (hasRatio(photo.corners, photo.rotate, photo.crop_ratio, size)) return;
+    const c = fixedFrame(detected.current.get(photo.id) ?? photo.corners, photo.rotate, photo.crop_ratio, size);
+    put(photo.id, { corners: c });
+    saver.queue(photo.id, { corners: c });
+  }, [photo, size, put, saver]);
 
-  const prev = idx > 0 ? list?.[idx - 1] : undefined;
+  // Image suivante chargée à l'avance.
+  useEffect(() => {
+    const next = list?.[keptIdx[pos + 1]];
+    if (next) new Image().src = atelier.image(next.id);
+  }, [list, pos, keptIdx]);
+
+  const chooseFrame = (ratio: CropRatio | null) => {
+    if (!photo) return;
+    lastRatio.current = ratio;
+    if (!ratio) return edit({ crop_ratio: null });
+    const c = frame(ratio, detected.current.get(photo.id) ?? photo.corners);
+    edit(c === undefined ? { crop_ratio: ratio } : { crop_ratio: ratio, corners: c });
+  };
+  const turnFrame = () => {
+    if (!photo?.crop_ratio || !size) return;
+    const c = frame(photo.crop_ratio, detected.current.get(photo.id) ?? null, !framePortrait(photo.corners, photo.rotate, size));
+    if (c !== undefined) edit({ corners: c });
+  };
+  const detect = async (mode?: DetectMode) => {
+    if (!photo || photo.error) return;
+    try {
+      const { corners } = await atelier.detect(photo.id, mode ?? photo.detect_mode);
+      detected.current.set(photo.id, corners);
+      const c = photo.crop_ratio ? frame(photo.crop_ratio, corners) : corners;
+      edit({ corners: c === undefined ? corners : c, ...(mode ? { detect_mode: mode } : {}) });
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
+
   const addTags = useCallback(
     (tags: TagRef[]) => {
       if (!photo) return;
@@ -203,16 +147,32 @@ export function Verify({ id, n }: { id: string; n?: number }) {
     },
     [photo, edit],
   );
-  const samePrev = useCallback(() => prev && addTags(prev.tags), [prev, addTags]);
+  const samePrev = () => prev && addTags(prev.tags);
+
+  const validate = () => {
+    if (!photo || photo.error) return;
+    if (photo.state !== "checked") edit({ state: "checked" });
+    if (pos < keptIdx.length - 1) step(1);
+    else saver.flush();
+  };
+  const putAside = () => {
+    if (!photo || photo.error) return;
+    edit({ state: "discarded" });
+    const next = keptIdx[pos + 1] ?? keptIdx[pos - 1];
+    if (next !== undefined) go(next);
+    else setList((l) => l && [...l]);
+  };
 
   // Raccourcis : ignorés dans un champ de saisie et avec Ctrl / Alt / Cmd.
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement;
-      if (e.ctrlKey || e.metaKey || e.altKey || t.closest("input, textarea, select, [contenteditable]")) return;
+      if (e.ctrlKey || e.metaKey || e.altKey || t.closest("input, textarea, select, button, [contenteditable]")) return;
       const k = e.key;
-      if (k === "ArrowLeft") go(idx - 1);
-      else if (k === "ArrowRight") go(idx + 1);
+      if (k === "ArrowLeft") step(-1);
+      else if (k === "ArrowRight") step(1);
+      else if (k === "Enter") validate();
+      else if (k === "x" || k === "X") putAside();
       else if ((k === "b" || k === "B") && photo) edit({ bw: !photo.bw });
       else if (k === "t" || k === "T") tagInput.current?.focus();
       else if (k === "p" || k === "P") samePrev();
@@ -221,190 +181,171 @@ export function Verify({ id, n }: { id: string; n?: number }) {
     };
     addEventListener("keydown", on);
     return () => removeEventListener("keydown", on);
-  }, [go, idx, photo, edit, samePrev]);
+  });
 
-  if (error && !list) return <><Steps current="edit" lotId={id} n={idx} /><main className="page"><p className="error">{error}</p></main></>;
-  if (!list || !lot) return <Steps current="edit" lotId={id} n={idx} />;
-  if (!photo)
+  if (error && !list) return <><Steps current="edit" lotId={id} /><main className="page"><p className="error">{error}</p></main></>;
+  if (!list || !lot) return <Steps current="edit" lotId={id} />;
+  if (!photo || photo.state === "discarded")
     return (
       <>
-        <Steps current="edit" lotId={id} n={idx} />
+        <Steps current="edit" lotId={id} />
         <main className="page">
-          <a className="btn" href={href({ name: "atelier" })}>← Lots</a>
-          <div className="notice">Ce lot ne contient aucune photo.</div>
+          <div className="notice">
+            Aucune photo à retoucher dans ce lot. <a href={href({ name: "atelier-lot", id })}>Trier le lot</a>
+          </div>
         </main>
       </>
     );
 
-  const strip = list.slice(Math.max(0, idx - STRIP), idx + STRIP + 1);
+  const kept = keptIdx.map((i) => list[i]);
+  const validated = kept.filter((p) => p.state === "checked").length;
+  const allDone = validated === kept.length;
+  const strip = kept.slice(Math.max(0, pos - STRIP), pos + STRIP + 1);
 
   return (
     <>
-    <Steps current="edit" lotId={id} n={idx} />
-    <div className="at-verify">
-      <header className="at-vhead">
-        <a className="btn" href={href({ name: "atelier" })}>
-          ← Lots
-        </a>
-        <div className="at-vtitle">
-          <span>
-            {lot.name} <span className="at-meta">· {photo.files.join(" + ")}</span>
-          </span>
-          <span className="at-meta">Photo {idx + 1} sur {list.length}</span>
-        </div>
-        <div className="at-grow" />
-        <span className={`at-save ${saver.status}`} role="status">
-          {saver.status === "saving" ? "Enregistrement…" : saver.status === "saved" ? "Enregistré" : saver.status === "error" ? saver.error : ""}
-        </span>
-      </header>
+      <Steps current="edit" lotId={id} version={validated} />
+      <div className="at-verify">
+        <LotHead lot={lot} meta={`Photo ${pos + 1} sur ${kept.length} · ${fmt(validated)} validée(s) · ${photo.files.join(" + ")}`} save={saver.label} />
 
-      <div className="at-vbody">
-        <section className="at-vmain" aria-label="Recadrage et tags">
-          <div className="at-vimage">
-            {photo.crop_ratio ? (
-              <FixedCropTool
-                src={atelier.image(photo.id)}
-                rotate={photo.rotate}
-                bw={photo.bw}
-                corners={photo.corners}
-                photoBounds={detectedBounds.current.get(photo.id) ?? photo.corners}
-                cropRatio={photo.crop_ratio}
-                onChange={(corners) => edit({ corners })}
-              />
-            ) : (
+        <div className="at-vbody">
+          <section className="at-vmain" aria-label="Recadrage">
+            <div className="at-vimage">
               <CropTool
                 src={atelier.image(photo.id)}
                 rotate={photo.rotate}
                 bw={photo.bw}
                 corners={photo.corners}
-                onChange={(corners) => edit({ corners })}
+                locked={!!photo.crop_ratio}
+                onChange={editable ? (corners) => edit({ corners }) : undefined}
+                onSize={(s) => setNatural({ id: photo.id, size: s })}
               />
-            )}
-            <button className="at-nav prev" aria-label="Photo précédente" onClick={() => go(idx - 1)} disabled={idx === 0}>
-              ‹
-            </button>
-            <button className="at-nav next" aria-label="Photo suivante sans la vérifier" onClick={() => go(idx + 1)} disabled={idx === list.length - 1}>
-              ›
-            </button>
-          </div>
-          <div className="at-keys" aria-label="Raccourcis clavier">
-            <span><kbd>← →</kbd> naviguer</span>
-            <span><kbd>B</kbd> noir et blanc</span>
-            <span><kbd>T</kbd> tag</span>
-            <span><kbd>P</kbd> tags de la précédente</span>
-          </div>
-          <div className="at-strip">
-            {strip.map((p) => {
-              const i = list.indexOf(p);
-              return (
+              <button className="at-nav prev" aria-label="Photo précédente" onClick={() => step(-1)} disabled={pos === 0}>‹</button>
+              <button className="at-nav next" aria-label="Photo suivante sans la valider" onClick={() => step(1)} disabled={pos === kept.length - 1}>›</button>
+            </div>
+            <div className="at-keys" aria-label="Raccourcis clavier">
+              <span><kbd>Entrée</kbd> valider, suivante</span>
+              <span><kbd>X</kbd> mettre de côté</span>
+              <span><kbd>← →</kbd> naviguer</span>
+              <span><kbd>B</kbd> noir et blanc</span>
+              <span><kbd>T</kbd> tag</span>
+              <span><kbd>P</kbd> tags de la précédente</span>
+            </div>
+            <div className="at-strip">
+              {strip.map((p) => (
                 <button
                   key={p.id}
-                  className={`at-thumb${i === idx ? " on" : ""}`}
-                  onClick={() => go(i)}
-                  aria-label={`Photo ${i + 1}, ${STATE_LABEL[p.state].toLowerCase()}`}
-                  aria-current={i === idx ? "true" : undefined}
+                  className={`at-thumb${p.id === photo.id ? " on" : ""}`}
+                  onClick={() => go(list.indexOf(p))}
+                  aria-label={`Photo ${kept.indexOf(p) + 1}, ${STATE_LABEL[p.state].toLowerCase()}`}
+                  aria-current={p.id === photo.id ? "true" : undefined}
                 >
-                  <img src={atelier.thumb(p.id)} alt="" loading="lazy" style={{ filter: p.bw ? "grayscale(1)" : undefined, transform: `rotate(${p.rotate}deg)` }} />
+                  <TileImage photo={p} />
                   {p.state === "checked" && <span className="badge ok" aria-hidden="true">✓</span>}
-                  {p.state === "discarded" && <span className="badge out" aria-hidden="true">×</span>}
                 </button>
-              );
-            })}
-          </div>
-        </section>
+              ))}
+            </div>
+          </section>
 
-        <aside className="at-vside" aria-label="Réglages et informations de la photo">
-          {photo.error && <p className="error">JSON illisible, à corriger à la main : {photo.error}</p>}
-          {error && <p className="error">{error}</p>}
-          {done && (
-            <div className="at-report" role="status">
-              <div className="at-grow">
-                <strong>Lot vérifié.</strong>
-                <span>{countsLabel.replace(" · 0 à vérifier", "")}.</span>
+          <aside className="at-vside" aria-label="Réglages de la photo">
+            {photo.error && <p className="error">JSON illisible, à corriger à la main : {photo.error}</p>}
+            {error && <p className="error">{error}</p>}
+
+            <div className="at-block">
+              <div className="at-row">
+                <span className="at-label">Cadre</span>
+                <div className="at-grow" />
+                {photo.crop_ratio && (
+                  <button className="btn small" disabled={!editable || !size} onClick={turnFrame} title="Passer le cadre en portrait ou en paysage">
+                    ⟲ Pivoter le cadre
+                  </button>
+                )}
               </div>
-              <a className="btn primary" href={href({ name: "atelier-group" })}>Regrouper</a>
-            </div>
-          )}
-
-          <div className="at-block">
-            <span className="at-label">Image</span>
-            <div className="at-row">
-              <button className={`btn at-bw${photo.bw ? " on" : ""}`} role="switch" aria-checked={photo.bw} disabled={!editable} onClick={() => edit({ bw: !photo.bw })}>
-                Noir et blanc
-              </button>
-            </div>
-            <div className="at-row">
-              <div className="seg" role="radiogroup" aria-label="Type de support pour la détection">
-                {MODES.map((m) => (
-                  <label key={m.value} className={photo.detect_mode === m.value ? "on" : ""}>
-                    <input type="radio" name="mode" checked={photo.detect_mode === m.value} disabled={!editable} onChange={() => detect(m.value)} />
-                    {m.label}
+              <div className="seg at-frames" role="radiogroup" aria-label="Forme du cadre">
+                {FRAMES.map((f) => (
+                  <label key={f.label} className={(photo.crop_ratio ?? null) === f.value ? "on" : ""} title={f.title}>
+                    <input type="radio" name="frame" checked={(photo.crop_ratio ?? null) === f.value} disabled={!editable} onChange={() => chooseFrame(f.value)} />
+                    {f.label}
                   </label>
                 ))}
               </div>
-              <button className="btn small" disabled={!editable} onClick={() => detect()}>Détecter</button>
-              <button
-                className="btn small"
-                disabled={!editable || (!photo.corners && !photo.crop_ratio)}
-                onClick={() => {
-                  setCropRatio(null);
-                  edit({ corners: null });
-                }}
-              >
-                Image entière
+              <span className="at-meta">
+                {photo.crop_ratio
+                  ? "Glissez le cadre pour le déplacer, un coin pour l'agrandir ou le réduire. La proportion suit le sens de la photo."
+                  : photo.corners
+                    ? "Déplacez les coins sur les bords de la photo (ou au clavier)."
+                    : "Image entière : déplacez un coin pour recadrer."}
+              </span>
+              <div className="at-row">
+                <div className="seg" role="radiogroup" aria-label="Support, pour la détection des bords">
+                  {MODES.map((m) => (
+                    <label key={m.value} className={photo.detect_mode === m.value ? "on" : ""}>
+                      <input type="radio" name="mode" checked={photo.detect_mode === m.value} disabled={!editable} onChange={() => detect(m.value)} />
+                      {m.label}
+                    </label>
+                  ))}
+                </div>
+                <button className="btn small" disabled={!editable} onClick={() => detect()}>Détecter</button>
+                <button
+                  className="btn small"
+                  disabled={!editable || (!photo.corners && !photo.crop_ratio)}
+                  onClick={() => {
+                    lastRatio.current = null;
+                    edit({ corners: null, crop_ratio: null });
+                  }}
+                >
+                  Image entière
+                </button>
+              </div>
+            </div>
+
+            <div className="at-block">
+              <span className="at-label">Couleurs</span>
+              <div className="at-row">
+                <button className={`btn at-bw${photo.bw ? " on" : ""}`} role="switch" aria-checked={photo.bw} disabled={!editable} onClick={() => edit({ bw: !photo.bw })}>
+                  Noir et blanc
+                </button>
+              </div>
+            </div>
+
+            <TagsBlock photo={photo} prev={prev} known={known} input={tagInput} disabled={!editable} onAdd={addTags} onSet={(tags) => edit({ tags })} onSamePrev={samePrev} />
+
+            <Description key={photo.id} value={photo.description} disabled={!editable} onChange={(description) => edit({ description })} />
+
+            <div className="at-note">
+              Date et lieu viennent du groupe, à l'étape <a href={href({ name: "atelier-group" })}>Regrouper</a>.
+              {photo.group && <> Groupe : <strong>{photo.group.name}</strong>.</>}
+            </div>
+
+            {allDone && (
+              <div className="at-report" role="status">
+                <div className="at-grow">
+                  <strong>Lot retouché.</strong>
+                  <span>Les {fmt(kept.length)} photos gardées sont validées.</span>
+                </div>
+                <a className="btn primary" href={href({ name: "atelier-group" })} onClick={() => void saver.flush()}>Regrouper →</a>
+              </div>
+            )}
+
+            <div className="at-grow" />
+            <div className="at-row">
+              <button className="btn" disabled={!editable} onClick={putAside}>Mettre de côté</button>
+              <button className="btn primary at-next" disabled={!editable} onClick={validate}>
+                {pos < kept.length - 1 ? "Valider, suivante →" : photo.state === "checked" ? "Validée" : "Valider"}
               </button>
             </div>
-            <label className="at-frame-control">
-              <input
-                type="checkbox"
-                checked={!!photo.crop_ratio}
-                disabled={!editable}
-                onChange={(e) => setCropRatio(e.target.checked ? "3:2" : null)}
-              />
-              <span>Cadre à proportion fixe</span>
-            </label>
-            {photo.crop_ratio ? (
-              <>
-                <select
-                  className="at-input"
-                  aria-label="Proportion du cadre"
-                  value={photo.crop_ratio}
-                  disabled={!editable}
-                  onChange={(e) => setCropRatio(e.target.value as CropRatio)}
-                >
-                  {CROP_RATIOS.map((r) => <option key={r.value} value={r.value}>{r.label}</option>)}
-                </select>
-                <span className="at-meta">Glissez l’intérieur pour déplacer le cadre. Utilisez la poignée ↘ pour le redimensionner sans le déformer.</span>
-              </>
-            ) : (
-              <span className="at-meta">{photo.corners ? "Déplacez les coins du cadre sur l’image." : "Image entière : déplacez un coin pour recadrer."}</span>
-            )}
-          </div>
-
-          <TagsBlock photo={photo} prev={prev} known={known} input={tagInput} disabled={!editable} onAdd={addTags} onSet={(tags) => edit({ tags })} onSamePrev={samePrev} />
-
-          <Description key={photo.id} value={photo.description} disabled={!editable} onChange={(description) => edit({ description })} />
-
-          <div className="at-note">
-            Groupe, date et lieu : à l'étape <a href={href({ name: "atelier-group" })}>Regrouper</a>. Tout est enregistré au fil de l'eau à côté de la photo.
-            {photo.group && <> Groupe : <strong>{photo.group.name}</strong>.</>}
-          </div>
-
-          <div className="at-grow" />
-          <div className="at-row">
-            <button className="btn" disabled={!editable} onClick={() => mark("discarded")}>Écarter</button>
-            <button className="btn primary at-next" disabled={!editable} onClick={() => mark("checked")}>Vérifiée, suivante</button>
-          </div>
-        </aside>
+          </aside>
+        </div>
       </div>
-    </div>
+    </>
   );
 }
 
+/** Tags de la photo : appliqués (retirables), suggestions de la catégorie choisie, saisie d'un nouveau tag. */
 function TagsBlock(p: {
   photo: AtelierPhoto;
   prev?: AtelierPhoto;
-  known: { name: string; category: TagCategory; count: number }[];
+  known: KnownTag[];
   input: React.RefObject<HTMLInputElement>;
   disabled: boolean;
   onAdd: (tags: TagRef[]) => void;
@@ -414,71 +355,40 @@ function TagsBlock(p: {
   const [name, setName] = useState("");
   const [category, setCategory] = useState<TagCategory>("theme");
   const have = new Set(p.photo.tags.map((t) => t.name.toLowerCase()));
-  const suggestions = p.known.filter((t) => t.category === category && !have.has(t.name.toLowerCase()));
+  const suggestions = p.known.filter((t) => t.category === category && !have.has(t.name.toLowerCase())).slice(0, 40);
   const valid = name.trim().length > 0 && !/[|,]/.test(name);
   const prevTags = p.prev?.tags.filter((t) => !have.has(t.name.toLowerCase())) ?? [];
 
   return (
-    <section className="at-block at-tag-block" aria-label="Tags de la photo">
+    <section className="at-block" aria-label="Tags de la photo">
       <span className="at-label">Tags</span>
-      <div className="at-tags" aria-label="Tags appliqués à cette photo">
+      <div className="at-tags">
         {p.photo.tags.length ? (
           p.photo.tags.map((t) => (
             <span key={t.name} className="tag" title={CATEGORIES.find((c) => c.value === t.category)?.label}>
               {t.name}
-              <button aria-label={`Retirer le tag ${t.name}`} disabled={p.disabled} onClick={() => p.onSet(p.photo.tags.filter((x) => x !== t))}>
-                ×
-              </button>
+              <button aria-label={`Retirer le tag ${t.name}`} disabled={p.disabled} onClick={() => p.onSet(p.photo.tags.filter((x) => x !== t))}>×</button>
             </span>
           ))
         ) : (
-          <span className="at-meta">Aucun tag sur cette photo</span>
+          <span className="at-meta">Aucun tag</span>
         )}
       </div>
-      <div
-        className="at-tag-tabs"
-        role="tablist"
-        aria-label="Catégorie de tags"
-        onKeyDown={(e) => {
-          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-          e.preventDefault();
-          e.stopPropagation();
-          const current = CATEGORIES.findIndex((c) => c.value === category);
-          const offset = e.key === "ArrowRight" ? 1 : -1;
-          const next = (current + offset + CATEGORIES.length) % CATEGORIES.length;
-          setCategory(CATEGORIES[next].value);
-          e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
-        }}
-      >
+      {prevTags.length > 0 && (
+        <button className="btn small at-same" disabled={p.disabled} onClick={p.onSamePrev}>
+          Mêmes tags que la précédente ({prevTags.map((t) => t.name).join(", ")})
+        </button>
+      )}
+      <div className="seg" role="radiogroup" aria-label="Catégorie">
         {CATEGORIES.map((c) => (
-          <button
-            key={c.value}
-            type="button"
-            role="tab"
-            id={`at-tag-tab-${c.value}`}
-            aria-selected={category === c.value}
-            aria-controls="at-tag-panel"
-            className={category === c.value ? "on" : ""}
-            onClick={() => setCategory(c.value)}
-          >
+          <label key={c.value} className={category === c.value ? "on" : ""}>
+            <input type="radio" name="tag-category" checked={category === c.value} onChange={() => setCategory(c.value)} />
             {c.label}
-            <span>{p.known.filter((t) => t.category === c.value).length}</span>
-          </button>
+          </label>
         ))}
       </div>
-      <div id="at-tag-panel" role="tabpanel" aria-labelledby={`at-tag-tab-${category}`} className="at-tag-suggestions">
-        {suggestions.length ? (
-          suggestions.map((t) => (
-            <button key={t.name} className="tag add" disabled={p.disabled} onClick={() => p.onAdd([{ name: t.name, category: t.category }])}>
-              + {t.name}
-            </button>
-          ))
-        ) : (
-          <span className="at-meta">Aucun tag disponible dans cette catégorie.</span>
-        )}
-      </div>
       <form
-        className="at-tag-create"
+        className="at-row"
         onSubmit={(e) => {
           e.preventDefault();
           if (!valid || p.disabled) return;
@@ -489,8 +399,8 @@ function TagsBlock(p: {
         <input
           ref={p.input}
           className="at-input at-grow"
-          aria-label="Ajouter un tag"
-          placeholder={`Nouveau tag ${CATEGORIES.find((c) => c.value === category)?.label.toLowerCase()}…`}
+          aria-label="Nouveau tag"
+          placeholder={`Ajouter (${CATEGORIES.find((c) => c.value === category)?.label.toLowerCase()})…`}
           list="at-known-tags"
           value={name}
           maxLength={100}
@@ -503,18 +413,19 @@ function TagsBlock(p: {
           }}
           onKeyDown={(e) => e.key === "Escape" && e.currentTarget.blur()}
         />
-        <button type="submit" className="btn small" disabled={!valid || p.disabled}>Ajouter</button>
         <datalist id="at-known-tags">
-          {p.known.map((t) => (
-            <option key={t.name} value={t.name} />
-          ))}
+          {p.known.map((t) => <option key={t.name} value={t.name} />)}
         </datalist>
       </form>
       {name && !valid && <span className="error">Pas de « | » ni de « , » dans un tag.</span>}
-      {prevTags.length > 0 && (
-        <button className="btn small at-same" disabled={p.disabled} onClick={p.onSamePrev}>
-          Mêmes tags que la précédente ({prevTags.map((t) => t.name).join(", ")})
-        </button>
+      {suggestions.length > 0 && (
+        <div className="at-tags at-suggest">
+          {suggestions.map((t) => (
+            <button key={t.name} className="tag add" disabled={p.disabled} onClick={() => p.onAdd([{ name: t.name, category: t.category }])}>
+              + {t.name}
+            </button>
+          ))}
+        </div>
       )}
     </section>
   );

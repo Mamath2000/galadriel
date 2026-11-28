@@ -1,31 +1,25 @@
 import { useEffect, useState } from "react";
-import { fmt, photos } from "../library/api";
-import { href } from "../router";
+import { fmt } from "../library/api";
+import { href, type Route } from "../router";
 import { atelier } from "./api";
 
-/** Étapes de l'atelier ; `version` : recharger les compteurs. */
-export function Steps({
-  current,
-  version = 0,
-  lotId,
-  n,
-}: {
-  current: "check" | "sense" | "edit" | "group" | "export";
-  version?: number;
-  lotId?: string;
-  n?: number;
-}) {
-  const [c, setC] = useState<{ todo: number; ungrouped: number; groups: number; grouped: number } | null>(null);
+export type Step = "lots" | "sort" | "edit" | "group" | "export";
+
+/** Étapes de l'atelier : 1 Lots, 2 Trier, 3 Retoucher, 4 Regrouper, 5 Exporter. `lotId` : lot en cours (étapes 2 et 3) ;
+ * `version` : recharger les compteurs. */
+export function Steps({ current, lotId, version = 0 }: { current: Step; lotId?: string; version?: number }) {
+  const [c, setC] = useState<{ lots: number; todo: number; ungrouped: number; groups: number; ready: number } | null>(null);
   useEffect(() => {
     let live = true;
     Promise.all([atelier.lots(), atelier.plan()])
       .then(([l, p]) => {
         if (!live) return;
         setC({
+          lots: l.lots.length,
           todo: l.lots.reduce((n, x) => n + x.todo, 0),
           ungrouped: l.lots.reduce((n, x) => n + x.ungrouped, 0),
           groups: p.groups.length,
-          grouped: p.groups.reduce((n, g) => n + g.photos.length, 0),
+          ready: p.groups.filter((g) => g.photos.length > 0 && g.unchecked === 0).length,
         });
       })
       .catch(() => {});
@@ -34,30 +28,35 @@ export function Steps({
     };
   }, [version]);
 
+  const steps: { key: Step; label: string; route?: Route; meta?: string }[] = [
+    { key: "lots", label: "Lots", route: { name: "atelier" }, meta: c ? (c.lots ? `${fmt(c.lots)} en cours` : "aucun lot") : undefined },
+    { key: "sort", label: "Trier", route: lotId ? { name: "atelier-lot", id: lotId } : undefined },
+    { key: "edit", label: "Retoucher", route: lotId ? { name: "atelier-edit", id: lotId } : undefined, meta: c?.todo ? `${fmt(c.todo)} à valider` : undefined },
+    { key: "group", label: "Regrouper", route: { name: "atelier-group" }, meta: c ? (c.ungrouped ? `${fmt(c.ungrouped)} sans groupe` : "tout est regroupé") : undefined },
+    { key: "export", label: "Exporter", route: { name: "atelier-export" }, meta: c ? (c.ready ? `${fmt(c.ready)} groupe(s) prêt(s)` : "aucun groupe prêt") : undefined },
+  ];
+
   return (
     <nav className="at-steps" aria-label="Étapes de l'atelier">
-      <a className="at-step" href={lotId ? href({ name: "atelier-lot", id: lotId, n }) : href({ name: "atelier" })} aria-current={current === "check" ? "page" : undefined}>
-        <span className="num">1</span>Vérifier
-        {c && <span className="at-meta">{c.todo ? `${fmt(c.todo)} à vérifier` : "tout est vérifié"}</span>}
-      </a>
-      <span className="at-chevron" aria-hidden="true">›</span>
-      <a className="at-step" href={lotId ? href({ name: "atelier-sense", id: lotId, n }) : href({ name: "atelier" })} aria-current={current === "sense" ? "page" : undefined}>
-        <span className="num">2</span>Sens
-      </a>
-      <span className="at-chevron" aria-hidden="true">›</span>
-      <a className="at-step" href={lotId ? href({ name: "atelier-edit", id: lotId, n }) : href({ name: "atelier" })} aria-current={current === "edit" ? "page" : undefined}>
-        <span className="num">3</span>Recadrage et tags
-      </a>
-      <span className="at-chevron" aria-hidden="true">›</span>
-      <a className="at-step" href={href({ name: "atelier-group" })} aria-current={current === "group" ? "page" : undefined}>
-        <span className="num">4</span>Regrouper
-        {c && <span className="at-meta">{c.ungrouped ? `${fmt(c.ungrouped)} sans groupe` : "tout est regroupé"}</span>}
-      </a>
-      <span className="at-chevron" aria-hidden="true">›</span>
-      <a className="at-step" href={href({ name: "atelier-export" })} aria-current={current === "export" ? "page" : undefined}>
-        <span className="num">5</span>Exporter
-        {c && <span className="at-meta">{c.groups ? `${fmt(c.groups)} groupe(s), ${photos(c.grouped).toLowerCase()}` : "aucun groupe"}</span>}
-      </a>
+      {steps.map((s, i) => {
+        const body = (
+          <>
+            <span className="num">{i + 1}</span>
+            {s.label}
+            {s.meta && <span className="at-meta">{s.meta}</span>}
+          </>
+        );
+        return (
+          <span key={s.key} className="at-step-wrap">
+            {i > 0 && <span className="at-chevron" aria-hidden="true">›</span>}
+            {s.route ? (
+              <a className="at-step" href={href(s.route)} aria-current={current === s.key ? "page" : undefined}>{body}</a>
+            ) : (
+              <span className="at-step disabled" title="Choisissez d'abord un lot">{body}</span>
+            )}
+          </span>
+        );
+      })}
     </nav>
   );
 }

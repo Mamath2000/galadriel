@@ -13,9 +13,8 @@ export type Route =
   | { name: "albums"; edit?: number | "new" }
   | { name: "album"; id: number }
   | { name: "atelier" }
-  | { name: "atelier-lot"; id: string; n?: number } // n : rang de la photo (0, 1…), gardé à la reprise
-  | { name: "atelier-sense"; id: string; n?: number }
-  | { name: "atelier-edit"; id: string; n?: number }
+  | { name: "atelier-lot"; id: string } // trier : mosaïque du lot (sens, ordre, mise de côté)
+  | { name: "atelier-edit"; id: string; n?: number } // retoucher, n : rang de la photo dans le lot (0, 1…)
   | { name: "atelier-group" } // regrouper
   | { name: "atelier-review"; id: string } // revoir un groupe
   | { name: "atelier-export"; group?: string }; // exécuter le plan (un groupe, ou tous les groupes prêts)
@@ -60,8 +59,7 @@ export function parse(hash: string): Route {
       return id ? { name: "album", id } : { name: "albums" };
     }
     case "atelier": {
-      if (a === "lot" && b && /^[0-9a-f]{16}$/.test(b)) return { name: "atelier-lot", id: b, n: num(new URLSearchParams(query).get("n") ?? undefined) };
-      if (a === "sens" && b && /^[0-9a-f]{16}$/.test(b)) return { name: "atelier-sense", id: b, n: num(new URLSearchParams(query).get("n") ?? undefined) };
+      if (a === "lot" && b && /^[0-9a-f]{16}$/.test(b)) return { name: "atelier-lot", id: b };
       if (a === "retoucher" && b && /^[0-9a-f]{16}$/.test(b)) return { name: "atelier-edit", id: b, n: num(new URLSearchParams(query).get("n") ?? undefined) };
       if (a === "regrouper") return { name: "atelier-group" };
       if (a === "groupe" && b && /^[0-9a-z]{6,32}$/.test(b)) return { name: "atelier-review", id: b };
@@ -101,9 +99,7 @@ export function href(r: Route): string {
     case "atelier":
       return "#/atelier";
     case "atelier-lot":
-      return `#/atelier/lot/${r.id}${r.n !== undefined ? `?n=${r.n}` : ""}`;
-    case "atelier-sense":
-      return `#/atelier/sens/${r.id}${r.n !== undefined ? `?n=${r.n}` : ""}`;
+      return `#/atelier/lot/${r.id}`;
     case "atelier-edit":
       return `#/atelier/retoucher/${r.id}${r.n !== undefined ? `?n=${r.n}` : ""}`;
     case "atelier-group":

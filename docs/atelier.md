@@ -1,14 +1,14 @@
 ---
 title: Atelier d'import
-description: Atelier d'import - ouverture d'un lot, vérification photo par photo, JSON par photo, plan des groupes, chemin et nom des groupes
+description: Atelier d'import - parcours en cinq étapes (lots, trier, retoucher, regrouper, exporter), JSON par photo, plan des groupes, chemin et nom des groupes
 sidebar_position: 6
 ---
 
 # Atelier d'import
 
-L'atelier est la zone de travail entre la boîte d'arrivée et la bibliothèque : on y vérifie les photos (recadrage,
-noir et blanc, tags), on les regroupe, on les ordonne, puis on exécute le plan, qui exporte chaque groupe dans la
-bibliothèque.
+L'atelier est la zone de travail entre la boîte d'arrivée et la bibliothèque : on y trie les photos d'un lot (sens,
+ordre, mise de côté), on les retouche une par une (recadrage, couleurs, tags), on les regroupe, puis on exécute le
+plan, qui exporte chaque groupe dans la bibliothèque.
 
 ```
 inbox ──ouverture du lot──► ATELIER (images + JSON à côté) ──exécution du plan──► bibliothèque (JPEG + XMP) ─► index
@@ -71,13 +71,15 @@ jamais par un chemin fourni par le client.
 
 | Route | Rôle |
 |---|---|
-| `GET /api/atelier/lots` | Lots de l'atelier : `total`, `checked`, `discarded`, `todo`, `grouped`, `next` (rang de la première photo à vérifier), `errors` (JSON illisibles), `cover` (4 photos) ; `plan_error` si `plan.json` est illisible |
+| `GET /api/atelier/lots` | Lots de l'atelier, photos dans l'ordre choisi à l'étape Trier : `total`, `checked`, `discarded`, `todo`, `grouped`, `ungrouped`, `next` (rang de la première photo à valider), `errors` (JSON illisibles), `cover` (4 photos) ; `plan_error` si `plan.json` est illisible |
 | `GET /api/atelier/lots/{id}` | Le lot et ses photos dans l'ordre des noms : fichiers, réglages du JSON, groupe, `error` |
 | `PATCH /api/atelier/photos/{id}` | Modifie les champs envoyés du JSON (les autres restent tels quels) : `422` valeur invalide, `409` JSON ou `plan.json` illisible (jamais écrasés) |
 | `GET /api/atelier/photos/{id}/thumb` | Vignette WebP 320 px (aperçu intégré pour un RAW seul) |
 | `GET /api/atelier/photos/{id}/image` | Aperçu JPEG 2000 px **dans le repère de l'original** (orientation EXIF appliquée, sans rotation) ; `X-Galadriel-Source` : `image`, `raw`, `raw-jxl` ou `preview` (RAW non développé) |
 | `POST /api/atelier/photos/{id}/detect?mode=` | Bords détectés, coins dans le repère de l'original ; `null` si rien de convaincant |
 | `GET /api/atelier/tags` | Tags utilisés dans l'atelier, avec leur nombre de photos |
+| `PUT /api/atelier/lots/{id}/order` | Ordre des photos du lot (`ids` : exactement toutes ses photos) ; `409` liste incomplète |
+| `POST /api/atelier/lots/{id}/check` | Valide d'un coup les photos à vérifier du lot : `updated`, `failed` |
 
 - **Écarter** une photo la retire de son groupe. Une date ou un lieu égal à celui du groupe n'est pas répété dans le JSON.
 - Vignettes et aperçus sont générés à la demande et gardés dans `GALADRIEL_DATA/atelier-previews/` (régénérés quand
@@ -85,48 +87,73 @@ jamais par un chemin fourni par le client.
 
 ## Écrans
 
-Onglet **Atelier** de la barre du haut.
+Onglet **Atelier** de la barre du haut. Le parcours se fait en cinq étapes, rappelées en haut de chaque écran :
 
-**Lots** (`#/atelier`) : les lots arrivés dans la boîte d'arrivée (rafraîchis toutes les 15 s), avec **Ouvrir** et le
-compte rendu de l'ouverture (photos ouvertes, fichiers renommés, laissés ou non pris en charge) ; puis les lots de
-l'atelier avec leur avancement (vérifiées, écartées, à vérifier) et **Commencer**, **Reprendre à la photo n** (la
-première à vérifier) ou **Revoir**.
+```
+1 Lots ─► 2 Trier ─► 3 Retoucher ─► 4 Regrouper ─► 5 Exporter
+```
 
-**Vérifier, photo par photo** (`#/atelier/lot/<id>?n=<rang>`) :
+**1. Lots** (`#/atelier`) : on y choisit le lot à traiter. Les lots arrivés dans la boîte d'arrivée (rafraîchis
+toutes les 15 s) avec **Ouvrir** et le compte rendu de l'ouverture (photos ouvertes, fichiers renommés, laissés ou non
+pris en charge) ; puis les lots de l'atelier avec leur avancement (validées, mises de côté) et **Trier** /
+**Retoucher**.
 
-- **Recadrage** : en mode libre, 4 coins déplaçables à la souris, au doigt ou au clavier (flèches, Maj : pas plus grand). Une photo
-  à vérifier jamais recadrée est détectée automatiquement à sa première ouverture ; **Détecter** relance la
-  détection selon le support (Auto, Tirage, Diapo), **Image entière** annule le recadrage. Les coins restent dans le
-  repère de l'original : tourner l'image ne les change pas.
-- **Cadre à proportion fixe** : choisir 1:1, 4:3, 3:2 ou 16:9 ; glisser l'intérieur du cadre pour le déplacer et sa
-  poignée ↘ pour le redimensionner sans déformation. Quand la détection trouve les bords du tirage, le cadre reste
-  dans ce contour. Le dernier mode et ratio sont repris sur les photos suivantes du lot sans cadre fixe enregistré ;
-  chaque photo conserve sa propre valeur.
-- **Rotation** (90°) et **noir et blanc**, appliqués à l'affichage ; le rendu se fait à l'exécution du plan.
-- **Tags** : tags connus affichés par onglets (Thème, Personne, Lieu), ajout par clic ou saisie et retrait des tags
-  appliqués ; **Mêmes tags que la précédente** ; **description**.
-- **Vérifiée, suivante** / **Écarter** ; après la dernière photo, retour à la première encore à vérifier. Flèches et
-  frise du lot pour naviguer.
-- **Enregistrement au fil de l'eau** dans le JSON de la photo (400 ms après la dernière modification, et avant de
-  changer de photo).
+**2. Trier** (`#/atelier/lot/<id>`) : le lot en **mosaïque**, pour régler vite le sens, l'ordre et les photos à
+écarter.
+
+- **Clic gauche** sur une photo : un quart de tour vers la gauche ; **clic droit** : vers la droite.
+- **Glisser** une photo : changer sa place. L'ordre du lot est repris à l'étape Retoucher et à l'ajout dans un groupe
+  (il est gardé dans `plan.json`).
+- **✕** sur une photo, ou la glisser dans **Mises de côté** : l'écarter ; **↩** ou la glisser dans la mosaïque : la
+  reprendre. Les photos mises de côté ne sont pas exportées ; elles partent à l'archive à l'exécution du plan.
+- **⤢** : agrandir (← → pour naviguer, R / Maj+R pour tourner, X pour mettre de côté, Échap pour fermer).
+- Taille des vignettes réglable (gardée dans le navigateur) ; chaque changement est enregistré aussitôt.
+
+| Raccourci (photo sélectionnée) | Action |
+|---|---|
+| ← → | Tourner à gauche / à droite |
+| Alt+← → | Déplacer d'une place |
+| X, Suppr | Mettre de côté / reprendre |
+| Entrée, Espace | Agrandir |
+
+**3. Retoucher** (`#/atelier/retoucher/<id>?n=<rang>`) : photo par photo, dans l'ordre du lot (sans les photos mises
+de côté). **Valider, suivante** rend la photo **vérifiée** : seules les vérifiées se regroupent et s'exportent.
+
+- **Cadre** : **Libre** (4 coins déplaçables à la souris, au doigt ou au clavier ; flèches, Maj : pas plus grand) ou
+  à proportion fixe **1:1, 4:3, 3:2, 16:9** (glisser le cadre pour le déplacer, un coin pour l'agrandir ou le réduire
+  depuis le coin opposé, sans déformation). La proportion suit le sens de la photo (3:2 devient 2:3 en portrait) ;
+  **Pivoter le cadre** passe en portrait ou en paysage. Le dernier cadre fixe choisi est repris sur les photos
+  suivantes jamais recadrées.
+- Une photo jamais recadrée est **détectée** à sa première ouverture (le cadre fixe se place dans les bords trouvés) ;
+  **Détecter** relance la détection selon le support (Auto, Tirage, Diapo), **Image entière** annule le recadrage.
+  Les coins restent dans le repère de l'original : tourner l'image ne les change pas.
+- **Couleurs** : noir et blanc (appliqué à l'affichage, rendu à l'exécution du plan).
+- **Tags** : tags de la photo (retirables), **Mêmes tags que la précédente**, catégorie (Thème, Personne, Lieu) puis
+  saisie ou suggestions des tags connus de cette catégorie ; **description**.
+- **Mettre de côté** reste possible ; quand toutes les photos gardées sont validées : **Regrouper →**.
+- Enregistrement au fil de l'eau dans le JSON de la photo (400 ms après la dernière modification, et avant de changer
+  de photo).
 
 | Raccourci | Action |
 |---|---|
-| Entrée | Vérifiée, suivante |
-| X | Écarter |
-| ← → | Photo précédente / suivante |
-| R, Maj+R | Tourner à droite, à gauche |
+| Entrée | Valider, suivante |
+| X | Mettre de côté |
+| ← → | Photo précédente / suivante (sans valider) |
 | B | Noir et blanc |
 | T | Saisir un tag |
 | P | Mêmes tags que la précédente |
 
 Les raccourcis sont ignorés pendant une saisie (Échap quitte le champ).
-Dans les onglets de catégories de tags, ← et → passent à l'onglet précédent ou suivant.
 
-**Exécuter le plan** (`#/atelier/exporter[/<id>]`) : choisir un groupe ou tous les groupes prêts, puis relire le
-récapitulatif avant de lancer l'exécution. Pour chaque photo, il indique le chemin et le nom de destination, la date,
-le lieu, la description, les tags et les réglages de rendu ; les photos non exportées et leur raison sont également
-affichées. Les photos écartées des lots terminés qui seront archivées sont listées séparément.
+**4. Regrouper** (`#/atelier/regrouper`) : photos vérifiées de tous les lots à gauche (dans l'ordre de leur lot),
+groupes à droite. Un lot qui a encore des photos non validées est signalé, avec **Retoucher** et **Valider tout le
+lot** (pour les photos qu'on ne retouche pas). **Revoir un groupe** (`#/atelier/groupe/<id>`) pour sa date, son label,
+son lieu et l'ordre de ses photos ; **Retoucher** y rouvre la photo à l'étape 3.
+
+**5. Exporter** (`#/atelier/exporter[/<id>]`) : tous les groupes prêts (toutes leurs photos validées) ou un groupe.
+Le récapitulatif montre, par groupe, le dossier, les noms des fichiers, la date, le lieu et les tags communs, et les
+photos numérotées (survol : détail de la photo) ; les photos laissées dans l'atelier et les mises de côté à archiver
+sont signalées.
 
 L'exécution produit les JPEG dans `GALADRIEL_LIBRARY/<YYYY>/<YYYY-MM-DD - Label>/`, efface l'EXIF d'origine,
 écrit puis relit les métadonnées XMP, met à jour l'index et les miniatures sans rescan, et déplace les originaux
@@ -188,13 +215,20 @@ fichier existant ; la numérotation continue après le plus grand rang du dossie
       "place": "Carnac",
       "photos": ["2026-11-28 14:05/20261128_140512", "2026-11-28 14:05/20261128_140530"]
     }
-  ]
+  ],
+  "lots": {
+    "2026-11-28 14:05": ["20261128_140530", "20261128_140512", "20261128_140601"]
+  }
 }
 ```
 
 Les groupes sont **communs à tous les lots**, et leurs photos sont **dans l'ordre d'export**. Règles vérifiées à chaque
 lecture et écriture : une photo appartient à un groupe au plus, deux groupes ne visent pas le même dossier (sans
 tenir compte de la casse), identifiants uniques.
+
+`lots` garde l'ordre des photos de chaque lot choisi à l'étape Trier (noms de base) ; les photos qui n'y figurent pas
+(arrivées ensuite) viennent après, par nom. Une photo exportée ou archivée en est retirée, comme le lot quand il quitte
+l'atelier.
 
 ## Chemin et nom d'un groupe
 

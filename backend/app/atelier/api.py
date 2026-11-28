@@ -67,10 +67,12 @@ class RunBody(BaseModel):
     groups: list[str] | None = Field(None, max_length=1000)  # None = tous les groupes prêts
 
 
-def _rank(e: PhotoEntry) -> int:
-    """Rang de la photo dans son lot (ordre des noms de base), sans relire les JSON."""
+def _rank(e: PhotoEntry, plan: Plan) -> int:
+    """Rang de la photo dans son lot (ordre choisi, sinon des noms de base), sans relire les JSON."""
     d = e.json_path.parent
-    stems = sorted({p.stem for p in d.iterdir() if p.is_file() and not p.name.startswith(".") and is_supported(p)})
+    stems = plan.ordered(
+        e.lot, list({p.stem for p in d.iterdir() if p.is_file() and not p.name.startswith(".") and is_supported(p)})
+    )
     return stems.index(e.stem) if e.stem in stems else 0
 
 
@@ -81,7 +83,7 @@ def _photo_out(e: PhotoEntry, plan: Plan, rank: int | None = None) -> dict:
         "id": e.id,
         "lot": lot_id(e.lot),
         "lot_name": e.lot,
-        "rank": _rank(e) if rank is None else rank,  # place dans le lot : `?n=` de l'écran Vérifier
+        "rank": _rank(e, plan) if rank is None else rank,  # place dans le lot : `?n=` de l'écran Retoucher
         "name": e.stem,
         "files": [p.name for p in e.images],
         "has_raw": e.raw_file is not None,
@@ -181,13 +183,16 @@ def create_router(inbox: Inbox, previews: Previews, library: Path, runner: PlanR
         except InvalidFile as e:
             return Plan(), e.reason
 
-    def lots() -> list[tuple[str, list[PhotoEntry]]]:
+    def lots(p: Plan | None = None) -> list[tuple[str, list[PhotoEntry]]]:
+        """Lots de l'atelier et leurs photos, dans l'ordre choisi à l'étape Trier (sinon des noms)."""
+        p = p or plan()[0]
         out = []
         for name in atelier.lots():
             try:
-                out.append((name, atelier.photos(name)))
+                photos = {e.stem: e for e in atelier.photos(name)}
             except (ValueError, FileNotFoundError):  # nom inutilisable, dossier disparu
                 continue
+            out.append((name, [photos[s] for s in p.ordered(name, list(photos))]))
         return out
 
     def find(uid: str) -> PhotoEntry:
@@ -220,20 +225,59 @@ def create_router(inbox: Inbox, previews: Previews, library: Path, runner: PlanR
     def atelier_lots():
         """Lots de l'atelier et leur avancement ; `next` : rang de la première photo à vérifier."""
         p, error = plan()
-        return {"lots": [_lot_out(name, photos, p) for name, photos in lots()], "plan_error": error}
+        return {"lots": [_lot_out(name, photos, p) for name, photos in lots(p)], "plan_error": error}
 
     @r.get("/lots/{lid}")
     def atelier_lot(lid: str):
-        """Un lot et ses photos, dans l'ordre des noms."""
+        """Un lot et ses photos, dans l'ordre choisi à l'étape Trier (sinon des noms)."""
         p, error = plan()
-        for name, photos in lots():
+        name, photos = lot_or_404(lid, p)
+        return {
+            "lot": _lot_out(name, photos, p),
+            "photos": [_photo_out(e, p, i) for i, e in enumerate(photos)],
+            "plan_error": error,
+        }
+
+    def lot_or_404(lid: str, p: Plan | None = None) -> tuple[str, list[PhotoEntry]]:
+        for name, photos in lots(p):
             if lot_id(name) == lid:
-                return {
-                    "lot": _lot_out(name, photos, p),
-                    "photos": [_photo_out(e, p, i) for i, e in enumerate(photos)],
-                    "plan_error": error,
-                }
+                return name, photos
         raise HTTPException(404, "lot introuvable")
+
+    @r.put("/lots/{lid}/order")
+    def order_lot(lid: str, req: PhotoIds):
+        """Ordre des photos du lot (étape Trier) : exactement toutes ses photos, mises de côté comprises."""
+        name, photos = lot_or_404(lid)
+        by_id = {e.id: e.stem for e in photos}
+        ids = list(dict.fromkeys(req.ids))
+        if sorted(ids) != sorted(by_id):
+            raise HTTPException(409, "l'ordre doit reprendre exactement les photos du lot (rechargez la page)")
+        stems = [by_id[i] for i in ids]
+
+        def fn(pl: Plan) -> None:
+            pl.lots[name] = stems
+
+        change(fn)
+        return atelier_lot(lid)
+
+    @r.post("/lots/{lid}/check")
+    def check_lot(lid: str):
+        """Valide d'un coup les photos du lot encore à vérifier (celles qu'on ne retouche pas) ; une photo en échec
+        (JSON illisible) n'arrête pas les autres."""
+        _, photos = lot_or_404(lid)
+        updated, failed = 0, []
+        for e in photos:
+            if e.error:
+                failed.append({"id": e.id, "error": e.error})
+                continue
+            if e.data.state != PhotoState.TODO:
+                continue
+            try:
+                atelier.write_photo(e.key, e.data.model_copy(update={"state": PhotoState.CHECKED}))
+                updated += 1
+            except (InvalidFile, ValueError, OSError) as err:
+                failed.append({"id": e.id, "error": getattr(err, "reason", str(err))})
+        return {"updated": updated, "failed": failed}
 
     # --- photos ---
     @r.get("/photos/{uid}")

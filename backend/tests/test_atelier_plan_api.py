@@ -118,3 +118,48 @@ def test_missing_photo_and_unreadable_plan(client, photos, settings):
     assert client.get("/api/atelier/plan").json()["plan_error"]
     assert client.post("/api/atelier/groups", json={"date": "1990", "label": "X"}).status_code == 409
     assert (settings.atelier / "plan.json").read_text() == "{"
+
+
+def test_lot_order(client, photos, settings):
+    from app.atelier.inbox import lot_id
+
+    lid = lot_id(LOT_A)
+    r = client.put(f"/api/atelier/lots/{lid}/order", json={"ids": [photos["a3"], photos["a1"], photos["a2"]]})
+    assert r.status_code == 200, r.text
+    assert [p["name"] for p in r.json()["photos"]] == ["a3", "a1", "a2"]
+    assert json.loads((settings.atelier / "plan.json").read_text())["lots"] == {LOT_A: ["a3", "a1", "a2"]}
+    assert client.get(f"/api/atelier/photos/{photos['a1']}").json()["rank"] == 1
+    # Ordre repris partout : photos vérifiées de tous les lots (Regrouper).
+    names = [p["name"] for p in client.get("/api/atelier/photos?state=checked").json()["photos"]]
+    assert names == ["a1", "a2", "b1"]
+    # Photo arrivée après le tri : à la fin.
+    make_scan(settings.atelier / LOT_A / "a0.jpg", size=(120, 90))
+    assert [p["name"] for p in client.get(f"/api/atelier/lots/{lid}").json()["photos"]] == ["a3", "a1", "a2", "a0"]
+    # Exactement les photos du lot.
+    assert client.put(f"/api/atelier/lots/{lid}/order", json={"ids": [photos["a1"]]}).status_code == 409
+    assert client.put(f"/api/atelier/lots/{lot_id(LOT_B)}/order", json={"ids": [photos["a1"]]}).status_code == 409
+    assert client.put("/api/atelier/lots/inconnu/order", json={"ids": [photos["a1"]]}).status_code == 404
+
+
+def test_check_lot(client, photos, settings):
+    from app.atelier.inbox import lot_id
+
+    (settings.atelier / LOT_A / "a2.json").write_text(json.dumps({"version": 1, "state": "discarded"}))
+    r = client.post(f"/api/atelier/lots/{lot_id(LOT_A)}/check").json()
+    assert r == {"updated": 1, "failed": []}  # a3 (à vérifier) ; a1 déjà vérifiée, a2 écartée inchangées
+    states = {p["name"]: p["state"] for p in client.get(f"/api/atelier/lots/{lot_id(LOT_A)}").json()["photos"]}
+    assert states == {"a1": "checked", "a2": "discarded", "a3": "checked"}
+
+
+def test_plan_lots_validated(settings):
+    from app.atelier.groups import Plan
+
+    with pytest.raises(ValueError):
+        Plan.model_validate({"lots": {LOT_A: ["a1", "a1"]}})
+    with pytest.raises(ValueError):
+        Plan.model_validate({"lots": {"..": ["a1"]}})
+    p = Plan.model_validate({"lots": {LOT_A: ["a2", "a1"]}})
+    assert p.ordered(LOT_A, ["a1", "a3", "a2", "a0"]) == ["a2", "a1", "a0", "a3"]
+    p.forget(f"{LOT_A}/a2")
+    p.forget(f"{LOT_A}/a1")
+    assert p.lots == {}

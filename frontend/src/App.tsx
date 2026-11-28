@@ -2,9 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Export } from "./atelier/Export";
 import { GroupReview } from "./atelier/GroupReview";
 import { Lots } from "./atelier/Lots";
-import { Check } from "./atelier/Check";
-import { Orientation } from "./atelier/Orientation";
 import { Regroup } from "./atelier/Regroup";
+import { Sort } from "./atelier/Sort";
 import { Verify } from "./atelier/Verify";
 import { fmt, library, photos, type ScanStatus, type Summary } from "./library/api";
 import { YearsView, YearView } from "./library/Explorer";
@@ -21,7 +20,7 @@ const VIEWS: { label: string; route: Route; match: Route["name"][] }[] = [
   { label: "Chronologie", route: { name: "timeline" }, match: ["timeline"] },
   { label: "Dossiers", route: { name: "folders" }, match: ["folders", "folder"] },
   { label: "Albums", route: { name: "albums" }, match: ["albums", "album"] },
-  { label: "Atelier", route: { name: "atelier" }, match: ["atelier", "atelier-lot", "atelier-sense", "atelier-edit", "atelier-group", "atelier-review", "atelier-export"] },
+  { label: "Atelier", route: { name: "atelier" }, match: ["atelier", "atelier-lot", "atelier-edit", "atelier-group", "atelier-review", "atelier-export"] },
 ];
 
 export default function App() {
@@ -119,9 +118,7 @@ export default function App() {
       {route.name === "atelier" ? (
         <Lots />
       ) : route.name === "atelier-lot" ? (
-        <Check key={route.id} id={route.id} n={route.n} />
-      ) : route.name === "atelier-sense" ? (
-        <Orientation key={route.id} id={route.id} n={route.n} />
+        <Sort key={route.id} id={route.id} />
       ) : route.name === "atelier-edit" ? (
         <Verify key={route.id} id={route.id} n={route.n} />
       ) : route.name === "atelier-group" ? (

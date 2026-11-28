@@ -6,7 +6,8 @@ import { atelier, type InboxLot, type LotSummary, type OpenResult } from "./api"
 import "./atelier.css";
 import { Steps } from "./Steps";
 
-/** Atelier, écran 1 : lots arrivés dans la boîte d'arrivée (à ouvrir) et lots de l'atelier avec leur avancement. */
+/** Atelier, étape 1 : lots arrivés dans la boîte d'arrivée (à ouvrir) et lots de l'atelier, avec leur avancement ;
+ * on y choisit le lot à traiter. */
 export function Lots() {
   const [inbox, setInbox] = useState<InboxLot[] | null>(null);
   const [lots, setLots] = useState<LotSummary[] | null>(null);
@@ -54,13 +55,13 @@ export function Lots() {
 
   return (
     <>
-    <Steps current="verify" version={lots?.length ?? 0} />
+    <Steps current="lots" version={lots?.length ?? 0} />
     <main className="page at-page">
       <div className="page-head">
         <div>
           <div className="crumb">Atelier</div>
           <h1>Les lots</h1>
-          <div className="sub">Vérifier chaque photo, puis les regrouper et les exporter vers la bibliothèque.</div>
+          <div className="sub">Choisissez un lot : trier (sens, ordre, mise de côté), retoucher photo par photo, puis regrouper et exporter.</div>
         </div>
       </div>
       {error && <p className="error">{error}</p>}
@@ -141,8 +142,8 @@ function OpenReport({ result, lotId, onClose }: { result: OpenResult; lotId: str
         {result.unsupported.length > 0 && <span>Non pris en charge, déplacés avec le lot : {result.unsupported.join(", ")}.</span>}
       </div>
       {lotId && (
-        <a className="btn primary" href={href({ name: "atelier-lot", id: lotId, n: 0 })}>
-          Commencer
+        <a className="btn primary" href={href({ name: "atelier-lot", id: lotId })}>
+          Trier
         </a>
       )}
       <button className="icon-btn" aria-label="Fermer" onClick={onClose}>
@@ -155,7 +156,7 @@ function OpenReport({ result, lotId, onClose }: { result: OpenResult; lotId: str
 function LotRow({ lot, fresh }: { lot: LotSummary; fresh: boolean }) {
   const done = lot.todo === 0;
   const pct = (n: number) => (lot.total ? (n / lot.total) * 100 : 0);
-  const cta = done ? "Revoir" : lot.checked + lot.discarded === 0 ? "Commencer" : `Reprendre à la photo ${(lot.next ?? 0) + 1}`;
+  const kept = lot.total - lot.discarded;
   return (
     <div className={`at-lot${fresh ? " fresh" : ""}`}>
       <div className="at-cover" aria-hidden="true">
@@ -169,18 +170,21 @@ function LotRow({ lot, fresh }: { lot: LotSummary; fresh: boolean }) {
             {lot.grouped > 0 && ` · ${fmt(lot.grouped)} dans un groupe`}
           </span>
         </div>
-        <div className="at-bar" role="img" aria-label={`${lot.checked} vérifiées, ${lot.discarded} écartées, ${lot.todo} à vérifier`}>
+        <div className="at-bar" role="img" aria-label={`${lot.checked} validées, ${lot.discarded} mises de côté, ${lot.todo} à retoucher`}>
           <div style={{ width: `${pct(lot.checked)}%` }} />
           <div className="discarded" style={{ width: `${pct(lot.discarded)}%` }} />
         </div>
         <span className="at-meta">
-          {done ? "Tout est vérifié · " : ""}
-          {fmt(lot.checked)} vérifiées · {fmt(lot.discarded)} écartées{done ? "" : ` · ${fmt(lot.todo)} à vérifier`}
+          {done ? `Les ${fmt(kept)} photos gardées sont validées` : `${fmt(lot.checked)} validées sur ${fmt(kept)}`}
+          {lot.discarded > 0 && ` · ${fmt(lot.discarded)} mises de côté`}
           {lot.errors > 0 && <span className="error"> · {lot.errors} JSON illisible(s)</span>}
         </span>
       </div>
-      <a className={`btn${done ? "" : " primary"}`} href={href({ name: "atelier-lot", id: lot.id, n: done ? 0 : lot.next ?? 0 })}>
-        {cta}
+      <a className={`btn${done ? "" : " primary"}`} href={href({ name: "atelier-lot", id: lot.id })}>
+        Trier
+      </a>
+      <a className="btn" href={href({ name: "atelier-edit", id: lot.id, n: done ? 0 : lot.next ?? 0 })}>
+        {done || lot.checked === 0 ? "Retoucher" : `Retoucher à partir de la photo ${(lot.next ?? 0) + 1}`}
       </a>
     </div>
   );

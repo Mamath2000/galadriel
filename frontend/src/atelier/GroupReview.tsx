@@ -218,7 +218,7 @@ export function GroupReview({ id }: { id: string }) {
               </div>
               <div className="at-grow" />
               <div className="at-row">
-                <a className="btn at-grow-btn" href={href({ name: "atelier-lot", id: photo.lot, n: photo.rank })}>Retoucher</a>
+                <a className="btn at-grow-btn" href={href({ name: "atelier-edit", id: photo.lot, n: photo.rank })}>Retoucher</a>
                 <button className="btn at-grow-btn" disabled={busy} onClick={() => run(async () => {
                   setGroup(await atelier.removeFromGroup(id, [photo.id]));
                   await reload();
