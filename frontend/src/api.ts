@@ -1,4 +1,5 @@
 export type Point = [number, number];
+export type Mode = "auto" | "paper" | "slide";
 
 export interface Photo {
   id: string;
@@ -36,10 +37,11 @@ export interface BatchResult {
 export const api = {
   photos: () => call<Photo[]>("/api/photos"),
   info: (id: string) => call<{ source: "image" | "raw" | "raw-jxl" | "preview" }>(`/api/photos/${id}/info`),
-  previewUrl: (id: string) => `/api/photos/${id}/preview`,
-  detect: (id: string) => call<{ corners: Point[] | null }>(`/api/photos/${id}/detect`, { method: "POST" }),
-  export: (id: string, corners: Point[] | null, group: string, metadata: Meta) =>
-    call<{ path: string }>(`/api/photos/${id}/export`, post({ corners, group, metadata })),
-  batchExport: (ids: string[], group: string, metadata: Meta, autoCrop: boolean) =>
-    call<BatchResult>("/api/batch/export", post({ ids, group, metadata, auto_crop: autoCrop })),
+  previewUrl: (id: string, rotate = 0) => `/api/photos/${id}/preview?rotate=${rotate}`,
+  detect: (id: string, rotate = 0, mode: Mode = "auto") =>
+    call<{ corners: Point[] | null }>(`/api/photos/${id}/detect?rotate=${rotate}&mode=${mode}`, { method: "POST" }),
+  export: (id: string, corners: Point[] | null, group: string, metadata: Meta, rotate = 0) =>
+    call<{ path: string }>(`/api/photos/${id}/export`, post({ corners, group, metadata, rotate })),
+  batchExport: (ids: string[], group: string, metadata: Meta, autoCrop: boolean, rotate: number, mode: Mode) =>
+    call<BatchResult>("/api/batch/export", post({ ids, group, metadata, auto_crop: autoCrop, rotate, mode })),
 };

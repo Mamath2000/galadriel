@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import io
 import os
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import Response
 from fastapi.staticfiles import StaticFiles
+from PIL import Image
 from pydantic import BaseModel, Field
 
 from .config import Settings
-from .images import detect_corners, load_image
+from .images import DETECT_MODES, detect_corners
 from .metadata import Metadata, exiftool_available
 from .service import Service, safe_group
 
@@ -25,6 +27,7 @@ class ExportRequest(BaseModel):
     )
     group: str
     metadata: Metadata = Metadata()
+    rotate: int = Field(0, description="Rotation horaire appliquée avant le recadrage : 0, 90, 180 ou 270")
 
 
 class BatchRequest(BaseModel):
@@ -32,6 +35,14 @@ class BatchRequest(BaseModel):
     group: str
     metadata: Metadata = Metadata()
     auto_crop: bool = True
+    rotate: int = 0
+    mode: str = Field("auto", description="Détection : auto, paper ou slide")
+
+
+def _rotation(value: int) -> int:
+    if value not in (0, 90, 180, 270):
+        raise HTTPException(422, "rotation : 0, 90, 180 ou 270")
+    return value
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -53,10 +64,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return svc.list_photos()
 
     @app.get("/api/photos/{pid}/preview")
-    def preview(pid: str):
+    def preview(pid: str, rotate: int = 0):
         _get(pid)
         try:
-            data, source = svc.preview(pid)
+            data, source = svc.preview(pid, rotate=_rotation(rotate))
         except RuntimeError as e:
             raise HTTPException(422, str(e)) from None
         return Response(data, media_type="image/jpeg", headers={"X-Galadriel-Source": source})
@@ -72,15 +83,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"source": source}
 
     @app.post("/api/photos/{pid}/detect")
-    def detect(pid: str):
-        img = load_image(_get(pid))
-        return {"corners": detect_corners(img)}
+    def detect(pid: str, rotate: int = 0, mode: str = "auto"):
+        if mode not in DETECT_MODES:
+            raise HTTPException(422, f"mode de détection inconnu : {mode}")
+        _get(pid)
+        try:
+            data, _ = svc.preview(
+                pid, rotate=_rotation(rotate)
+            )  # l'aperçu en cache suffit : la détection réduit l'image
+        except RuntimeError as e:
+            raise HTTPException(422, str(e)) from None
+        with Image.open(io.BytesIO(data)) as img:
+            return {"corners": detect_corners(img.convert("RGB"), mode)}
 
     @app.post("/api/photos/{pid}/export")
     def export(pid: str, req: ExportRequest):
         _get(pid)
         try:
-            dest = svc.export(pid, req.corners, req.group, req.metadata)
+            dest = svc.export(pid, req.corners, req.group, req.metadata, rotate=_rotation(req.rotate))
         except ValueError as e:
             raise HTTPException(422, str(e)) from None
         except RuntimeError as e:
@@ -94,10 +114,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             safe_group(req.group)
         except ValueError as e:
             raise HTTPException(422, str(e)) from None
+        if req.mode not in DETECT_MODES:
+            raise HTTPException(422, f"mode de détection inconnu : {req.mode}")
+        rotate = _rotation(req.rotate)
         results = []
         for pid in dict.fromkeys(req.ids):
             try:
-                dest = svc.export(pid, None, req.group, req.metadata, auto_crop=req.auto_crop)
+                dest = svc.export(
+                    pid, None, req.group, req.metadata, auto_crop=req.auto_crop, rotate=rotate, mode=req.mode
+                )
                 results.append({"id": pid, "path": dest.relative_to(svc.s.export).as_posix()})
             except FileNotFoundError:
                 results.append({"id": pid, "error": "photo introuvable"})

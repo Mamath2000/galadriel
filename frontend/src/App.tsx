@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type Meta, type Photo, type Point } from "./api";
+import { api, type Meta, type Mode, type Photo, type Point } from "./api";
 import CropEditor from "./CropEditor";
 
 const FULL: Point[] = [[0, 0], [1, 0], [1, 1], [0, 1]];
@@ -14,6 +14,9 @@ export default function App() {
   const [msg, setMsg] = useState<string | null>(null);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [autoCrop, setAutoCrop] = useState(true);
+  const [rotation, setRotation] = useState(0); // horaire, appliquée à l'aperçu et à l'export
+  const [batchRotation, setBatchRotation] = useState(0);
+  const [mode, setMode] = useState<Mode>("auto");
 
   const refresh = useCallback(() => api.photos().then(setPhotos).catch((e) => setMsg(e.message)), []);
   useEffect(() => {
@@ -24,12 +27,13 @@ export default function App() {
 
   const open = async (p: Photo) => {
     setCurrent(p);
+    setRotation(0);
     setCorners(FULL);
     setMsg(null);
     try {
       const { source } = await api.info(p.id);
       if (source === "preview") setMsg("RAW non décodé : l'aperçu JPEG intégré du fichier est utilisé (sans développement RAW).");
-      const { corners } = await api.detect(p.id);
+      const { corners } = await api.detect(p.id, 0, mode);
       if (corners) setCorners(corners);
     } catch (e) {
       setMsg((e as Error).message);
@@ -48,9 +52,22 @@ export default function App() {
     }
   };
 
+  // Rotation de 90° horaire : l'aperçu pivote et les coins suivent ((x, y) → (1 − y, x)).
+  const rotate = () => {
+    setRotation((r) => (r + 90) % 360);
+    setCorners((cs) => cs.map(([x, y]) => [1 - y, x] as Point));
+  };
+
+  const detectAgain = () =>
+    run(async () => {
+      const r = await api.detect(current!.id, rotation, mode);
+      setCorners(r.corners ?? FULL);
+      if (!r.corners) setMsg("Aucun bord détecté : ajustez les poignées à la main.");
+    });
+
   const exportPhoto = () =>
     run(async () => {
-      const { path } = await api.export(current!.id, corners, group, meta);
+      const { path } = await api.export(current!.id, corners, group, meta, rotation);
       setMsg(`Exporté : ${path}`);
       await refresh();
       const next = photos.find((p) => !p.exported && p.id !== current!.id);
@@ -68,7 +85,7 @@ export default function App() {
 
   const exportBatch = () =>
     run(async () => {
-      const r = await api.batchExport([...selected], group, meta, autoCrop);
+      const r = await api.batchExport([...selected], group, meta, autoCrop, batchRotation, mode);
       const errors = r.results.filter((x) => x.error).map((x) => x.error);
       setMsg(`${r.ok} exportée(s), ${r.failed} en échec${errors.length ? ` : ${errors.join(" ; ")}` : ""}`);
       setSelected(new Set(r.results.filter((x) => x.error).map((x) => x.id)));
@@ -102,7 +119,7 @@ export default function App() {
       </aside>
       <main>
         {current ? (
-          <CropEditor src={api.previewUrl(current.id)} corners={corners} onChange={setCorners} />
+          <CropEditor key={`${current.id}-${rotation}`} src={api.previewUrl(current.id, rotation)} corners={corners} onChange={setCorners} />
         ) : (
           <p className="empty">Choisissez une photo.</p>
         )}
@@ -127,10 +144,16 @@ export default function App() {
           <label>Latitude<input type="number" step="any" value={meta.latitude ?? ""} onChange={(e) => set("latitude", e.target.value === "" ? "" : Number(e.target.value))} /></label>
           <label>Longitude<input type="number" step="any" value={meta.longitude ?? ""} onChange={(e) => set("longitude", e.target.value === "" ? "" : Number(e.target.value))} /></label>
         </div>
+        <label>Type de support
+          <select value={mode} onChange={(e) => setMode(e.target.value as Mode)}>
+            <option value="auto">Automatique</option>
+            <option value="slide">Diapositive (cadre noir)</option>
+            <option value="paper">Tirage papier</option>
+          </select>
+        </label>
         <div className="row">
-          <button disabled={!current || busy} onClick={() => run(async () => { const r = await api.detect(current!.id); setCorners(r.corners ?? FULL); })}>
-            Détecter les bords
-          </button>
+          <button disabled={!current || busy} onClick={rotate} title="Pivoter de 90° dans le sens horaire">↻ Pivoter</button>
+          <button disabled={!current || busy} onClick={detectAgain}>Détecter les bords</button>
           <button className="primary" disabled={!current || !group.trim() || busy} onClick={exportPhoto}>
             {busy ? "…" : "Exporter"}
           </button>
@@ -140,6 +163,14 @@ export default function App() {
             <label className="check">
               <input type="checkbox" checked={autoCrop} onChange={(e) => setAutoCrop(e.target.checked)} />
               Recadrer automatiquement (détection des bords)
+            </label>
+            <label>Rotation du lot
+              <select value={batchRotation} onChange={(e) => setBatchRotation(Number(e.target.value))}>
+                <option value={0}>Aucune</option>
+                <option value={90}>90° horaire</option>
+                <option value={180}>180°</option>
+                <option value={270}>90° anti-horaire</option>
+              </select>
             </label>
             <button className="primary" disabled={!group.trim() || busy} onClick={exportBatch}>
               {busy ? "…" : `Exporter le lot (${selected.size})`}

@@ -12,7 +12,7 @@ from pathlib import Path
 from PIL import Image
 
 from .config import Settings
-from .images import detect_corners, is_supported, load_image, load_image_ex, warp_quad
+from .images import detect_corners, is_supported, load_image, load_image_ex, rotate_image, warp_quad
 from .metadata import Metadata, write_metadata
 
 _BAD_PART = re.compile(r'[\\:*?"<>|\x00-\x1f]')
@@ -81,14 +81,15 @@ class Service:
             raise FileNotFoundError(pid) from None
 
     # --- aperçu ---
-    def preview(self, pid: str, max_side: int = 1800) -> tuple[bytes, str]:
+    def preview(self, pid: str, max_side: int = 1800, rotate: int = 0) -> tuple[bytes, str]:
         """Aperçu JPEG et source de l'image (`image`, `raw`, `raw-jxl`, `preview`), mis en cache."""
         src = self.path_of(pid)
-        cache = self.s.data / "previews" / f"{pid}-{int(src.stat().st_mtime)}-{max_side}.jpg"
+        cache = self.s.data / "previews" / f"{pid}-{int(src.stat().st_mtime)}-{max_side}-r{rotate}.jpg"
         meta = cache.with_suffix(".src")
         if cache.exists() and meta.exists():
             return cache.read_bytes(), meta.read_text()
         img, source = load_image_ex(src)
+        img = rotate_image(img, rotate)
         img.thumbnail((max_side, max_side))
         buf = io.BytesIO()
         img.save(buf, "JPEG", quality=88)
@@ -104,13 +105,15 @@ class Service:
         group: str,
         meta: Metadata,
         auto_crop: bool = False,
+        rotate: int = 0,
+        mode: str = "auto",
     ) -> Path:
         src = self.path_of(pid)
         dest_dir = self.s.export / safe_group(group)
         dest_dir.mkdir(parents=True, exist_ok=True)
-        img: Image.Image = load_image(src)
+        img: Image.Image = rotate_image(load_image(src), rotate)
         if corners is None and auto_crop:
-            corners = detect_corners(img)  # None si rien de convaincant : image entière
+            corners = detect_corners(img, mode)  # None si rien de convaincant : image entière
         if corners:
             img = warp_quad(img, corners)
         dest = dest_dir / f"{src.stem}.jpg"

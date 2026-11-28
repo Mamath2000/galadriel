@@ -50,3 +50,15 @@ def make_linear_dng(path, size=(160, 120)):
     ]
     tifffile.imwrite(path, a, photometric=34892, planarconfig="contig", compression="jpegxl", extratags=tags)
     return path
+
+
+def make_slide(path, size=(1200, 900), rect=(150, 110, 1050, 790)):
+    """Diapositive : image claire (avec un bas sombre) dans un cadre noir."""
+    img = Image.new("RGB", size, (18, 16, 18))
+    d = ImageDraw.Draw(img)
+    x0, y0, x1, y1 = rect
+    d.rectangle(rect, fill=(200, 205, 215))
+    d.rectangle((x0, y1 - 160, x1, y1), fill=(70, 65, 110))  # zone sombre en bas de l'image
+    d.ellipse((500, 300, 700, 500), fill=(120, 90, 80))
+    img.save(path, "JPEG", quality=92)
+    return path

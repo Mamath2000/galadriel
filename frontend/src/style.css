@@ -28,3 +28,4 @@ li input { margin-right: 6px; }
 label.check { display: flex; gap: 6px; align-items: center; }
 label.check input { width: auto; margin: 0; }
 .hint { font-size: .75rem; opacity: .7; }
+select { display: block; width: 100%; box-sizing: border-box; margin-top: 3px; padding: 6px; font: inherit; }

@@ -61,6 +61,17 @@ def warp_quad(img: Image.Image, corners: list[tuple[float, float]]) -> Image.Ima
     """Redresse le quadrilatère `corners` (coordonnées normalisées 0..1, ordre HG, HD, BD, BG)."""
     w, h = img.size
     src = order_corners(np.array(corners) * np.array([w, h], dtype=np.float32))
+    if (
+        np.ptp(src[[0, 3], 0]) < 1.5
+        and np.ptp(src[[1, 2], 0]) < 1.5
+        and np.ptp(src[[0, 1], 1]) < 1.5
+        and np.ptp(src[[2, 3], 1]) < 1.5
+    ):
+        # rectangle droit : simple recadrage, sans rééchantillonnage
+        left, right = int(round(src[[0, 3], 0].mean())), int(round(src[[1, 2], 0].mean()))
+        top, bottom = int(round(src[[0, 1], 1].mean())), int(round(src[[2, 3], 1].mean()))
+        if right > left and bottom > top:
+            return img.crop((left, top, right, bottom))
     top = np.linalg.norm(src[1] - src[0])
     bottom = np.linalg.norm(src[2] - src[3])
     left = np.linalg.norm(src[3] - src[0])
@@ -73,20 +84,37 @@ def warp_quad(img: Image.Image, corners: list[tuple[float, float]]) -> Image.Ima
     return Image.fromarray(warped)
 
 
-def detect_corners(img: Image.Image) -> list[tuple[float, float]] | None:
-    """Détecte le plus grand quadrilatère (la photo posée sur son support).
+DETECT_MODES = ("auto", "paper", "slide")
 
-    Retourne 4 coins normalisés (HG, HD, BD, BG), ou None si rien de convaincant.
-    """
+
+def rotate_image(img: Image.Image, degrees: int) -> Image.Image:
+    """Pivote dans le sens des aiguilles d'une montre (0, 90, 180 ou 270)."""
+    ops = {90: Image.Transpose.ROTATE_270, 180: Image.Transpose.ROTATE_180, 270: Image.Transpose.ROTATE_90}
+    if degrees % 360 not in (0, 90, 180, 270):
+        raise ValueError("rotation : 0, 90, 180 ou 270")
+    return img.transpose(ops[degrees % 360]) if degrees % 360 else img
+
+
+def _small_gray(img: Image.Image) -> np.ndarray:
     arr = np.asarray(img.convert("L"))
     scale = 800 / max(arr.shape)
-    small = cv2.resize(arr, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else arr
-    blur = cv2.GaussianBlur(small, (5, 5), 0)
+    return cv2.resize(arr, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA) if scale < 1 else arr
+
+
+def _normalized(quad: np.ndarray, shape: tuple[int, int]) -> list[tuple[float, float]]:
+    h, w = shape
+    ordered = order_corners(quad) / np.array([w, h], dtype=np.float32)
+    return [(float(x), float(y)) for x, y in np.clip(ordered, 0, 1)]
+
+
+def _detect_paper(gray: np.ndarray) -> list[tuple[float, float]] | None:
+    """Tirage papier : plus grand quadrilatère convexe trouvé par les contours."""
+    blur = cv2.GaussianBlur(gray, (5, 5), 0)
     edges = cv2.Canny(blur, 40, 120)
     edges = cv2.dilate(edges, np.ones((3, 3), np.uint8), iterations=2)
     contours, _ = cv2.findContours(edges, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
     best, best_area = None, 0.0
-    total = small.shape[0] * small.shape[1]
+    total = gray.shape[0] * gray.shape[1]
     for c in contours:
         area = cv2.contourArea(c)
         if area < total * 0.1 or area <= best_area:
@@ -94,8 +122,67 @@ def detect_corners(img: Image.Image) -> list[tuple[float, float]] | None:
         approx = cv2.approxPolyDP(c, 0.02 * cv2.arcLength(c, True), True)
         if len(approx) == 4 and cv2.isContourConvex(approx):
             best, best_area = approx, area
-    if best is None:
+    return None if best is None else _normalized(best.reshape(4, 2), gray.shape)
+
+
+def _detect_slide(gray: np.ndarray) -> list[tuple[float, float]] | None:
+    """Diapositive : image claire dans un cadre noir. Seuil de luminosité, puis enveloppe convexe de la zone claire."""
+    blur = cv2.GaussianBlur(gray, (9, 9), 0)
+    otsu, _ = cv2.threshold(blur, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    threshold = max(otsu * 0.45, 12)
+    if float((blur <= threshold).mean()) < 0.05:  # pas de cadre sombre : rien à détourer
         return None
-    h, w = small.shape
-    ordered = order_corners(best.reshape(4, 2)) / np.array([w, h], dtype=np.float32)
-    return [(float(x), float(y)) for x, y in ordered]
+    mask = (blur > threshold).astype(np.uint8) * 255
+    edge = max(2, round(min(gray.shape) * 0.02))  # halos de lumière au bord de la prise de vue
+    mask[:edge], mask[-edge:], mask[:, :edge], mask[:, -edge:] = 0, 0, 0, 0
+    k = max(3, round(max(gray.shape) * 0.03))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, np.ones((max(3, k // 2),) * 2, np.uint8))
+    # Sur un support la diapositive est face à l'appareil : on cherche un rectangle droit (pas de perspective).
+    # Ses bords sont les premières lignes / colonnes dont la moitié au moins est claire, ce qui ignore les
+    # coins mordus par un halo ou un fond sombre.
+    contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not contours:
+        return None
+    x, y, w, h = cv2.boundingRect(cv2.convexHull(max(contours, key=cv2.contourArea)))
+    region = mask[y : y + h, x : x + w] > 0
+    rows = np.flatnonzero(region.mean(axis=1) >= 0.3)
+    cols = np.flatnonzero(region.mean(axis=0) >= 0.3)
+    if rows.size == 0 or cols.size == 0:
+        return None
+    top, bottom, left, right = y + rows[0], y + rows[-1] + 1, x + cols[0], x + cols[-1] + 1
+    fraction = (bottom - top) * (right - left) / (gray.shape[0] * gray.shape[1])
+    if not 0.2 < fraction < 0.99:
+        return None
+    quad = np.array([[left, top], [right, top], [right, bottom], [left, bottom]], dtype=np.float32)
+    return _normalized(quad, gray.shape)
+
+
+def looks_like_slide(gray: np.ndarray) -> bool:
+    """Cadre noir autour d'une image beaucoup plus claire (anneau extérieur sombre)."""
+    h, w = gray.shape
+    m = max(2, round(min(h, w) * 0.04))
+    ring = np.concatenate([gray[:m].ravel(), gray[-m:].ravel(), gray[:, :m].ravel(), gray[:, -m:].ravel()])
+    center = gray[h // 4 : 3 * h // 4, w // 4 : 3 * w // 4]
+    return float(ring.mean()) < 45 and float(ring.mean()) < 0.6 * float(center.mean())
+
+
+def detect_corners(img: Image.Image, mode: str = "auto") -> list[tuple[float, float]] | None:
+    """Détecte les 4 coins de la photo (normalisés, HG, HD, BD, BG), ou None si rien de convaincant.
+
+    `mode` : `paper` (tirage), `slide` (diapositive, cadre noir) ou `auto` (choisi d'après l'anneau extérieur ;
+    en cas d'échec, l'autre méthode est essayée).
+    """
+    if mode not in DETECT_MODES:
+        raise ValueError(f"mode de détection inconnu : {mode}")
+    gray = _small_gray(img)
+    if mode == "paper":
+        return _detect_paper(gray)
+    if mode == "slide":
+        return _detect_slide(gray)
+    order = (_detect_slide, _detect_paper) if looks_like_slide(gray) else (_detect_paper, _detect_slide)
+    for fn in order:
+        found = fn(gray)
+        if found:
+            return found
+    return None
