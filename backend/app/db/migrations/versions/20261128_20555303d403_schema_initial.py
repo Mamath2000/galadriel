@@ -1,8 +1,8 @@
 """schema initial
 
-Revision ID: d90141154219
+Revision ID: 20555303d403
 Revises:
-Create Date: 2026-11-28 15:15:13.967767
+Create Date: 2026-11-28 15:46:03.513003
 
 """
 
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from alembic import op
 
 # revision identifiers, used by Alembic.
-revision: str = "d90141154219"
+revision: str = "20555303d403"
 down_revision: str | Sequence[str] | None = None
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
@@ -130,6 +130,7 @@ def upgrade() -> None:
         sa.Column("place", sa.String(length=255), nullable=True),
         sa.Column("lat", sa.Float(), nullable=True),
         sa.Column("lon", sa.Float(), nullable=True),
+        sa.Column("search_text", sa.Text(), nullable=True),
         sa.Column("indexed_at", sa.DateTime(), server_default=sa.text("(CURRENT_TIMESTAMP)"), nullable=False),
         sa.CheckConstraint(
             "(year IS NULL AND date_precision IS NULL AND taken_at IS NULL)"

@@ -141,6 +141,9 @@ class Photo(Base):
     lat: Mapped[float | None] = mapped_column(Float)
     lon: Mapped[float | None] = mapped_column(Float)
 
+    # Texte de recherche normalisé (minuscules, sans accents) : dossiers, nom, description, lieu, tags (library.search).
+    search_text: Mapped[str | None] = mapped_column(Text)
+
     indexed_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.current_timestamp())
 
     folder: Mapped[Folder] = relationship(back_populates="photos")

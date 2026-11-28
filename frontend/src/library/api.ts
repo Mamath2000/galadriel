@@ -43,6 +43,32 @@ export interface PhotoPage {
   next: string | null;
 }
 
+export interface SearchResult extends PhotoPage {
+  query: { year: number | null; month: number | null; decade: number | null; words: string[] };
+  suggestions?: {
+    years: { year: number; count: number }[];
+    folders: { id: number; rel_path: string; name: string }[];
+    tags: { id: number; name: string; category: string; count: number }[];
+  };
+}
+
+export interface FolderInfo {
+  id: number;
+  parent_id: number | null;
+  rel_path: string;
+  name: string;
+  count: number;
+  total: number;
+  children: number;
+}
+
+export interface TagInfo {
+  id: number;
+  name: string;
+  category: "theme" | "place" | "person";
+  count: number;
+}
+
 export interface ScanStatus {
   running: boolean;
   error: string | null;
@@ -68,6 +94,8 @@ export interface PhotoFilter {
   year?: number;
   month?: number; // 0 = datées de l'année seulement
   undated?: boolean;
+  folder?: number;
+  tag?: number;
 }
 
 export const library = {
@@ -79,9 +107,18 @@ export const library = {
     if (f.year !== undefined) q.set("year", String(f.year));
     if (f.month !== undefined) q.set("month", String(f.month));
     if (f.undated) q.set("undated", "true");
+    if (f.folder !== undefined) q.set("folder", String(f.folder));
+    if (f.tag !== undefined) q.set("tag", String(f.tag));
     if (cursor) q.set("cursor", cursor);
     return call<PhotoPage>(`/api/library/photos?${q}`);
   },
+  search: (q: string, cursor?: string | null, limit = 120) => {
+    const p = new URLSearchParams({ q, limit: String(limit) });
+    if (cursor) p.set("cursor", cursor);
+    return call<SearchResult>(`/api/library/search?${p}`);
+  },
+  folders: () => call<FolderInfo[]>("/api/library/folders"),
+  tags: () => call<TagInfo[]>("/api/library/tags"),
   scan: () => call<ScanStatus>("/api/library/scan", { method: "POST" }),
   scanStatus: () => call<ScanStatus>("/api/library/scan"),
   thumb: (uid: string, size: 320 | 1280 = 320) => `/api/library/photos/${uid}/thumb/${size}`,

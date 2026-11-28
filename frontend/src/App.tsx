@@ -3,12 +3,13 @@ import ImportView from "./import/ImportView";
 import { fmt, library, MONTHS, photos, type ScanStatus, type Summary } from "./library/api";
 import { YearsView, YearView } from "./library/Explorer";
 import { PhotoGrid } from "./library/PhotoGrid";
+import { FolderPage, SearchPage, TagPage } from "./library/Results";
 import { href, useRoute, type Route } from "./router";
 
 const VIEWS: { label: string; route: Route; match: Route["name"][] }[] = [
   { label: "Explorer", route: { name: "years" }, match: ["years", "year"] },
   { label: "Chronologie", route: { name: "timeline" }, match: ["timeline"] },
-  { label: "Dossiers", route: { name: "folders" }, match: ["folders"] },
+  { label: "Dossiers", route: { name: "folders" }, match: ["folders", "folder"] },
   { label: "Albums", route: { name: "albums" }, match: ["albums"] },
 ];
 
@@ -73,15 +74,29 @@ export default function App() {
             </a>
           ))}
         </nav>
-        <div className="search">
-          <label title="La recherche arrive avec l'API de recherche (homelab#394)">
+        <form
+          className="search"
+          role="search"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const q = new FormData(e.currentTarget).get("q")?.toString().trim();
+            if (q) location.hash = href({ name: "search", q });
+          }}
+        >
+          <label>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--muted)" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
               <circle cx="11" cy="11" r="7" />
               <path d="M20 20l-3.5-3.5" />
             </svg>
-            <input aria-label="Rechercher" placeholder="Une date, un lieu, un tag, un dossier… (bientôt)" disabled />
+            <input
+              name="q"
+              aria-label="Rechercher"
+              placeholder="Une date, un lieu, un tag, un dossier…"
+              defaultValue={route.name === "search" ? route.q : ""}
+              key={route.name === "search" ? route.q : ""}
+            />
           </label>
-        </div>
+        </form>
         <a className="btn" href={href({ name: "import" })} aria-current={route.name === "import" ? "page" : undefined}>
           Importer
         </a>
@@ -141,6 +156,12 @@ function Page({ route, summary, version, onScan }: { route: Route; summary: Summ
           <PhotoGrid filter={{ undated: true }} version={version} />
         </>
       );
+    case "search":
+      return <SearchPage q={route.q} version={version} />;
+    case "folder":
+      return <FolderPage id={route.id} version={version} />;
+    case "tag":
+      return <TagPage id={route.id} version={version} />;
     case "folders":
       return <Soon title="Dossiers" ticket="#397" />;
     case "albums":

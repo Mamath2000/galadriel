@@ -27,7 +27,7 @@ from ..db import Database
 from ..db.models import AlbumTag, Folder, Photo, PhotoTag, Tag, TagCategory
 from ..images import IMAGE_EXTS, RAW_EXTS
 from ..service import photo_id
-from . import dates, thumbs
+from . import dates, search, thumbs
 from .exiftool import ExifTool
 
 log = logging.getLogger("galadriel.scanner")
@@ -210,6 +210,13 @@ def merge_sidecar(meta: dict, sidecar: dict) -> dict:
     return out
 
 
+def photo_search_text(photo: Photo, rel: PurePosixPath) -> str:
+    """Texte de recherche : dossiers du chemin, nom du fichier, description, lieu, tags."""
+    return search.search_text(
+        *rel.parent.parts, rel.stem, photo.description, photo.place, *(t.name for t in photo.tags)
+    )
+
+
 # --- scanner ----------------------------------------------------------------------------------------------------------
 
 
@@ -338,6 +345,7 @@ class Scanner:
         photo.lat, photo.lon = _gps(meta) if exif_trusted else (None, None)
         photo.indexed_at = datetime.now().replace(microsecond=0)
         photo.tags = [self._tag(s, c, n, tags) for c, n in sorted(parse_tags(meta))]
+        photo.search_text = photo_search_text(photo, entry.rel)
 
     def _folder(self, s: Session, rel: str, cache: dict[str, int]) -> int:
         if rel in cache:

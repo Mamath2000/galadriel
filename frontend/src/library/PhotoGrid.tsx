@@ -1,22 +1,33 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { formatDate, library, type PhotoFilter, type PhotoItem } from "./api";
+import { formatDate, library, type PhotoFilter, type PhotoItem, type PhotoPage } from "./api";
 import { Tile } from "./Tile";
 
-/** Grille de photos à défilement continu (pages de l'API par curseur). */
-export function PhotoGrid({ filter, version }: { filter: PhotoFilter; version: number }) {
+/** Grille de photos à défilement continu (pages de l'API par curseur) : liste filtrée ou résultats de recherche. */
+export function PhotoGrid({
+  filter,
+  search,
+  version,
+  onFirstPage,
+}: {
+  filter?: PhotoFilter;
+  search?: string;
+  version: number;
+  onFirstPage?: (page: PhotoPage) => void;
+}) {
   const [items, setItems] = useState<PhotoItem[]>([]);
   const [next, setNext] = useState<string | null | undefined>(undefined); // undefined = première page pas encore lue
   const [error, setError] = useState<string | null>(null);
   const loading = useRef(false);
   const sentinel = useRef<HTMLDivElement>(null);
-  const key = JSON.stringify(filter);
+  const key = JSON.stringify({ filter, search });
 
   const load = useCallback(
     async (cursor: string | null | undefined, reset: boolean) => {
       if (loading.current) return;
       loading.current = true;
       try {
-        const page = await library.photos(filter, cursor);
+        const page = search !== undefined ? await library.search(search, cursor) : await library.photos(filter ?? {}, cursor);
+        if (reset) onFirstPage?.(page);
         setItems((prev) => (reset ? page.items : [...prev, ...page.items]));
         setNext(page.next);
       } catch (e) {

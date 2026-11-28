@@ -83,12 +83,52 @@ Une photo déplacée ou renommée est vue comme une suppression suivie d'un ajou
 | `GET /api/library/summary` | Total, photos sans date, favoris, première et dernière année, albums |
 | `GET /api/library/years` | Par année : nombre, répartition sur les 12 mois (frise), photos datées de l'année seulement, 4 photos de couverture |
 | `GET /api/library/years/{année}` | Les 12 mois (nombre, 3 photos de couverture) et le « mois inconnu » (photos datées de l'année seulement) |
-| `GET /api/library/photos` | Photos dans l'ordre chronologique, sans date à la fin. Filtres `year`, `month` (`0` = mois inconnu), `undated`, `folder` ; pagination par curseur opaque (`next`), `limit` ≤ 500 |
-| `GET /api/library/photos/{uid}/thumb/{320\|1280}` | Miniature WebP, `Cache-Control` un jour puis revalidation par `ETag` (304) |
+| `GET /api/library/photos` | Photos dans l'ordre chronologique, sans date à la fin. Filtres `year`, `month` (`0` = mois inconnu), `undated`, `folder` (sous-dossiers compris), `tag`, `favorites` ; pagination par curseur opaque (`next`), `limit` ≤ 500 |
+| `GET /api/library/folders` | Tous les dossiers : nombre de photos directes (`count`), sous-dossiers compris (`total`), nombre de sous-dossiers ; `?parent=` pour un seul niveau |
+| `GET /api/library/tags` | Tags avec leur nombre de photos ; `?category=theme\|place\|person` |
+| `GET /api/library/search?q=` | Recherche (voir ci-dessous), paginée comme `photos` ; la première page porte des suggestions (années, dossiers, tags) |
+| `GET /api/library/photos/{uid}` | Détail : fichier, dossier, RAW associé, dimensions, date (précision, source), description, lieu, GPS, tags, favori, albums dont la photo fait partie |
+| `GET /api/library/photos/{uid}/thumb/{320\|1280}` | Miniature WebP |
+| `GET /api/library/photos/{uid}/image` | Image complète : le fichier lui-même (JPEG, PNG, WebP), sinon un JPEG de 2560 px développé une fois et gardé dans `GALADRIEL_DATA/library-previews/` (RAW, TIFF) |
+| `GET /api/library/photos/{uid}/original` | Téléchargement du fichier d'origine ; `?raw=true` pour le RAW associé |
 | `POST` / `GET /api/library/scan` | Lancer un scan, suivre sa progression |
 
-Les photos de couverture sont choisies dans l'ordre de leur identifiant (un hash) : un échantillon étalé et stable d'un
-appel à l'autre.
+Miniatures, images et originaux : `Cache-Control` un jour puis revalidation par `ETag` (304). Les photos de couverture
+sont choisies dans l'ordre de leur identifiant (un hash) : un échantillon étalé et stable d'un appel à l'autre.
+
+## Recherche
+
+La requête est lue ainsi :
+
+| Dans la requête | Compris comme |
+|---|---|
+| `1977` | année |
+| `1970s`, `70s`, `années 70`, `années 1970` | décennie |
+| `juillet` (les douze mois en français) | mois |
+| tout autre mot (hors `de`, `la`, `et`…) | doit apparaître dans le texte de la photo : noms des dossiers du chemin, nom du fichier, description, lieu, tags |
+
+Tous les critères se cumulent (`juillet 1977 plage`). Les mots sont cherchés sans accents ni majuscules, et en début de
+mot comme au milieu (`bret` trouve « Bretagne »). Le texte de chaque photo est normalisé au scan dans
+`photo.search_text`, ce qui ramène la recherche à un `LIKE` portable entre SQLite et PostgreSQL.
+
+## Temps de réponse
+
+`make bench [PHOTOS=50000]` mesure l'API sur une bibliothèque fictive (index seul, base SQLite jetable : 50 000 photos,
+2 047 dossiers, 191 tags, ~100 000 liens photo-tag, 5 % sans date, 60 % datées à l'année). Médiane de 7 appels sur le
+poste de développement :
+
+| Requête | Temps |
+|---|---:|
+| Résumé | 10 ms |
+| Années (Explorer) | 81 ms |
+| Mois d'une année | 4 ms |
+| Photos d'une année, 1re page / page suivante (200) | 14 ms / 7 ms |
+| Photos d'un dossier, sous-dossiers compris | 9 ms |
+| Photos d'un tag | 21 ms |
+| Dossiers (arbre complet, 250 Ko) | 32 ms |
+| Tags avec comptes | 13 ms |
+| Recherche (un ou plusieurs mots, avec année ou décennie) | 23 à 45 ms |
+| Détail d'une photo | 9 ms |
 
 ## Miniatures
 

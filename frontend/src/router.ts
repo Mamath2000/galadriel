@@ -6,12 +6,16 @@ export type Route =
   | { name: "year"; year: number }
   | { name: "timeline"; year?: number; month?: number }
   | { name: "undated" }
+  | { name: "search"; q: string }
+  | { name: "folder"; id: number }
+  | { name: "tag"; id: number }
   | { name: "folders" }
   | { name: "albums" }
   | { name: "import" };
 
 export function parse(hash: string): Route {
-  const [head, a, b] = hash.replace(/^#\/?/, "").split("/");
+  const [path, query = ""] = hash.replace(/^#\/?/, "").split("?");
+  const [head, a, b] = path.split("/");
   const num = (v?: string) => (v && /^\d+$/.test(v) ? Number(v) : undefined);
   switch (head) {
     case "explorer": {
@@ -22,6 +26,16 @@ export function parse(hash: string): Route {
       return { name: "timeline", year: num(a), month: num(b) };
     case "a-dater":
       return { name: "undated" };
+    case "recherche":
+      return { name: "search", q: new URLSearchParams(query).get("q") ?? "" };
+    case "dossier": {
+      const id = num(a);
+      return id ? { name: "folder", id } : { name: "folders" };
+    }
+    case "tag": {
+      const id = num(a);
+      return id ? { name: "tag", id } : { name: "years" };
+    }
     case "dossiers":
       return { name: "folders" };
     case "albums":
@@ -43,6 +57,12 @@ export function href(r: Route): string {
       return ["#/chronologie", r.year, r.month].filter((v) => v !== undefined).join("/");
     case "undated":
       return "#/a-dater";
+    case "search":
+      return `#/recherche?${new URLSearchParams({ q: r.q })}`;
+    case "folder":
+      return `#/dossier/${r.id}`;
+    case "tag":
+      return `#/tag/${r.id}`;
     case "folders":
       return "#/dossiers";
     case "albums":

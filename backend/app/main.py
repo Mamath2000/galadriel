@@ -59,7 +59,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.db = db
     scan_job = ScanJob(lambda: Scanner(db, settings.library, settings.thumbs))
     app.state.scan_job = scan_job
-    app.include_router(library_router(db, settings.thumbs))
+    app.include_router(library_router(db, settings.library, settings.thumbs, settings.data / "library-previews"))
 
     def _get(pid: str) -> Path:
         try:
