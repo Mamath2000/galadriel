@@ -12,6 +12,7 @@ est `20261128_140512.json`. Une seule instance d'`Atelier` par processus (verrou
 from __future__ import annotations
 
 import enum
+import hashlib
 import json
 import os
 import tempfile
@@ -28,6 +29,11 @@ from .groups import Group, PartialDate, Plan, check_photo_key
 
 PHOTO_VERSION = 1
 PLAN_FILE = "plan.json"
+
+
+def photo_id(key: str) -> str:
+    """Identifiant d'une photo exposé par l'API : empreinte de sa clé `<lot>/<nom de base>`, jamais la clé elle-même."""
+    return hashlib.sha1(f"photo:{key}".encode()).hexdigest()[:16]
 
 
 class InvalidFile(Exception):
@@ -148,6 +154,10 @@ class PhotoEntry:
         return f"{self.lot}/{self.stem}"
 
     @property
+    def id(self) -> str:
+        return photo_id(self.key)
+
+    @property
     def jpeg(self) -> Path | None:
         return next((p for p in self.images if p.suffix.lower() not in RAW_EXTS), None)
 
@@ -236,6 +246,23 @@ class Atelier:
         if not images:
             raise FileNotFoundError(key)
         return self._entry(lot, stem, images)
+
+    def find(self, uid: str) -> PhotoEntry:
+        """Une photo par son identifiant (`photo_id`) ; `FileNotFoundError` si aucune ne correspond."""
+        for lot in self.lots():
+            try:
+                d = self._lot_dir(lot)
+            except (ValueError, FileNotFoundError):
+                continue
+            for p in d.iterdir():
+                if (
+                    p.is_file()
+                    and not p.name.startswith(".")
+                    and is_supported(p)
+                    and photo_id(f"{lot}/{p.stem}") == uid
+                ):
+                    return self.photo(f"{lot}/{p.stem}")
+        raise FileNotFoundError(uid)
 
     def _entry(self, lot: str, stem: str, images: list[Path]) -> PhotoEntry:
         entry = PhotoEntry(lot, stem, images, self.root / lot / f"{stem}.json")

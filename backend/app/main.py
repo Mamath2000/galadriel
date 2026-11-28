@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from .atelier import Atelier
 from .atelier.api import create_router as atelier_router
 from .atelier.inbox import Inbox
+from .atelier.previews import Previews
 from .config import Settings
 from .db import Database
 from .images import DETECT_MODES, detect_corners
@@ -66,7 +67,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         library_router(db, settings.library, settings.thumbs, settings.data / "library-previews", scan_job)
     )
 
-    app.include_router(atelier_router(Inbox(settings.inbox, Atelier(settings.atelier))))
+    app.include_router(
+        atelier_router(Inbox(settings.inbox, Atelier(settings.atelier)), Previews(settings.data / "atelier-previews"))
+    )
 
     def _get(pid: str) -> Path:
         try:

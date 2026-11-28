@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Lots } from "./atelier/Lots";
+import { Verify } from "./atelier/Verify";
 import ImportView from "./import/ImportView";
 import { fmt, library, photos, type ScanStatus, type Summary } from "./library/api";
 import { YearsView, YearView } from "./library/Explorer";
@@ -15,6 +17,7 @@ const VIEWS: { label: string; route: Route; match: Route["name"][] }[] = [
   { label: "Chronologie", route: { name: "timeline" }, match: ["timeline"] },
   { label: "Dossiers", route: { name: "folders" }, match: ["folders", "folder"] },
   { label: "Albums", route: { name: "albums" }, match: ["albums", "album"] },
+  { label: "Atelier", route: { name: "atelier" }, match: ["atelier", "atelier-lot"] },
 ];
 
 export default function App() {
@@ -114,6 +117,10 @@ export default function App() {
 
       {route.name === "import" ? (
         <ImportView />
+      ) : route.name === "atelier" ? (
+        <Lots />
+      ) : route.name === "atelier-lot" ? (
+        <Verify key={route.id} id={route.id} n={route.n} />
       ) : route.name === "timeline" ? (
         <Timeline year={route.year} month={route.month} filter={route.filter} version={version} />
       ) : route.name === "albums" ? (

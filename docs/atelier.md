@@ -1,6 +1,6 @@
 ---
 title: Atelier d'import
-description: Atelier d'import - ouverture d'un lot, JSON par photo, plan des groupes, chemin et nom des groupes
+description: Atelier d'import - ouverture d'un lot, vérification photo par photo, JSON par photo, plan des groupes, chemin et nom des groupes
 sidebar_position: 6
 ---
 
@@ -63,6 +63,60 @@ API :
 |---|---|
 | `GET /api/atelier/inbox` | Lots à ouvrir : `id`, `name` (`null` = racine), `photos`, `files`, `pending` (nom, raison), `unsupported`, `subfolders` |
 | `POST /api/atelier/inbox/{id}/open` | Ouvre le lot : `lot`, `merged`, `moved`, `photos`, `renamed`, et ce qui reste (`pending`…) ; `404` lot introuvable, `409` rien à ouvrir |
+
+## Lots et photos (API)
+
+Les lots et les photos sont désignés par une empreinte (`id`) de leur nom et de leur clé `<lot>/<nom de base>`,
+jamais par un chemin fourni par le client.
+
+| Route | Rôle |
+|---|---|
+| `GET /api/atelier/lots` | Lots de l'atelier : `total`, `checked`, `discarded`, `todo`, `grouped`, `next` (rang de la première photo à vérifier), `errors` (JSON illisibles), `cover` (4 photos) ; `plan_error` si `plan.json` est illisible |
+| `GET /api/atelier/lots/{id}` | Le lot et ses photos dans l'ordre des noms : fichiers, réglages du JSON, groupe, `error` |
+| `PATCH /api/atelier/photos/{id}` | Modifie les champs envoyés du JSON (les autres restent tels quels) : `422` valeur invalide, `409` JSON ou `plan.json` illisible (jamais écrasés) |
+| `GET /api/atelier/photos/{id}/thumb` | Vignette WebP 320 px (aperçu intégré pour un RAW seul) |
+| `GET /api/atelier/photos/{id}/image` | Aperçu JPEG 2000 px **dans le repère de l'original** (orientation EXIF appliquée, sans rotation) ; `X-Galadriel-Source` : `image`, `raw`, `raw-jxl` ou `preview` (RAW non développé) |
+| `POST /api/atelier/photos/{id}/detect?mode=` | Bords détectés, coins dans le repère de l'original ; `null` si rien de convaincant |
+| `GET /api/atelier/tags` | Tags utilisés dans l'atelier, avec leur nombre de photos |
+
+- **Écarter** une photo la retire de son groupe. Une date ou un lieu égal à celui du groupe n'est pas répété dans le JSON.
+- Vignettes et aperçus sont générés à la demande et gardés dans `GALADRIEL_DATA/atelier-previews/` (régénérés quand
+  la source change) ; ce cache peut être supprimé.
+
+## Écrans
+
+Onglet **Atelier** de la barre du haut (le bouton **Importer** du POC reste jusqu'à l'exécution du plan, homelab#412).
+
+**Lots** (`#/atelier`) : les lots arrivés dans la boîte d'arrivée (rafraîchis toutes les 15 s), avec **Ouvrir** et le
+compte rendu de l'ouverture (photos ouvertes, fichiers renommés, laissés ou non pris en charge) ; puis les lots de
+l'atelier avec leur avancement (vérifiées, écartées, à vérifier) et **Commencer**, **Reprendre à la photo n** (la
+première à vérifier) ou **Revoir**.
+
+**Vérifier, photo par photo** (`#/atelier/lot/<id>?n=<rang>`) :
+
+- **Recadrage** : 4 coins déplaçables à la souris, au doigt ou au clavier (flèches, Maj : pas plus grand). Une photo
+  à vérifier jamais recadrée est détectée automatiquement à sa première ouverture ; **Détecter** relance la
+  détection selon le support (Auto, Tirage, Diapo), **Image entière** annule le recadrage. Les coins restent dans le
+  repère de l'original : tourner l'image ne les change pas.
+- **Rotation** (90°) et **noir et blanc**, appliqués à l'affichage ; le rendu se fait à l'exécution du plan.
+- **Tags** : saisie avec les tags connus (bibliothèque et atelier) et leur catégorie, suggestions, **Mêmes tags que
+  la précédente** ; **description**.
+- **Vérifiée, suivante** / **Écarter** ; après la dernière photo, retour à la première encore à vérifier. Flèches et
+  frise du lot pour naviguer.
+- **Enregistrement au fil de l'eau** dans le JSON de la photo (400 ms après la dernière modification, et avant de
+  changer de photo).
+
+| Raccourci | Action |
+|---|---|
+| Entrée | Vérifiée, suivante |
+| X | Écarter |
+| ← → | Photo précédente / suivante |
+| R, Maj+R | Tourner à droite, à gauche |
+| B | Noir et blanc |
+| T | Saisir un tag |
+| P | Mêmes tags que la précédente |
+
+Les raccourcis sont ignorés pendant une saisie (Échap quitte le champ). Regrouper et revoir un groupe : homelab#413.
 
 ## JSON d'une photo
 

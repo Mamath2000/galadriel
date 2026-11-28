@@ -6,7 +6,7 @@ sidebar_position: 5
 
 # Interface
 
-Thème sombre, une barre du haut commune : les vues (Explorer, Chronologie, Dossiers, Albums), la recherche et le bouton
+Thème sombre, une barre du haut commune : les vues (Explorer, Chronologie, Dossiers, Albums, Atelier), la recherche et le bouton
 **Importer**. Chaque écran a sa propre adresse (`#/…`), qu'on peut mettre en favori ou partager ; le retour arrière du
 navigateur fonctionne.
 
@@ -21,7 +21,8 @@ navigateur fonctionne.
 | Albums | `#/albums`, `#/albums?modifier=nouveau\|<id>` | Voir ci-dessous |
 | Album | `#/album/<id>` | Règle de l'album, puis ses photos ; « Modifier la règle » |
 | Date à préciser | `#/a-dater` | Photos sans date |
-| Importer | `#/importer` | Boîte d'arrivée, recadrage, métadonnées, export (en attendant l'assistant d'import) |
+| Atelier | `#/atelier`, `#/atelier/lot/<id>?n=<rang>` | Lots à ouvrir et lots en cours, vérification photo par photo : voir [Atelier d'import](atelier.md#écrans) |
+| Importer | `#/importer` | Boîte d'arrivée, recadrage, métadonnées, export (POC, jusqu'à l'exécution du plan de l'atelier) |
 
 La colonne de gauche donne le nombre de photos, de favoris et de photos sans date, les albums, et le bouton
 **Mettre à jour l'index** (scan de la bibliothèque, avec sa progression).

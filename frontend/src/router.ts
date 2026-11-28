@@ -12,7 +12,9 @@ export type Route =
   | { name: "folders" }
   | { name: "albums"; edit?: number | "new" }
   | { name: "album"; id: number }
-  | { name: "import" };
+  | { name: "import" }
+  | { name: "atelier" }
+  | { name: "atelier-lot"; id: string; n?: number }; // n : rang de la photo (0, 1…), gardé à la reprise
 
 /** Filtres de la chronologie, tels qu'écrits dans l'URL (`?filtre=lieu`). */
 export type TimelineFilter = "lieu" | "a-preciser" | "favoris";
@@ -55,6 +57,10 @@ export function parse(hash: string): Route {
     }
     case "importer":
       return { name: "import" };
+    case "atelier": {
+      if (a === "lot" && b && /^[0-9a-f]{16}$/.test(b)) return { name: "atelier-lot", id: b, n: num(new URLSearchParams(query).get("n") ?? undefined) };
+      return { name: "atelier" };
+    }
     default:
       return { name: "years" };
   }
@@ -87,14 +93,19 @@ export function href(r: Route): string {
       return `#/album/${r.id}`;
     case "import":
       return "#/importer";
+    case "atelier":
+      return "#/atelier";
+    case "atelier-lot":
+      return `#/atelier/lot/${r.id}${r.n !== undefined ? `?n=${r.n}` : ""}`;
   }
 }
 
-/** L'adresse sans `photo=` (visionneuse) : ouvrir ou fermer une photo ne change pas d'écran. */
+/** L'adresse sans `photo=` (visionneuse) ni `n=` (photo de l'atelier) : changer de photo ne change pas d'écran. */
 function screenKey(hash: string): string {
   const [path, q = ""] = hash.split("?");
   const params = new URLSearchParams(q);
   params.delete("photo");
+  params.delete("n");
   return `${path}?${params}`;
 }
 

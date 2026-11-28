@@ -1,15 +1,15 @@
 import { useEffect, useRef, useState } from "react";
-import { CATEGORIES, library, type TagCategory, type TagInfo, type TagRef } from "./api";
+import { CATEGORIES, type TagCategory, type TagRef } from "./api";
+import { knownCategory, useKnownTags } from "./tags";
 
 /** Fenêtre « Ajouter un tag » : nom (avec les tags existants en suggestion) et catégorie. */
 export function TagPicker(p: { target: string; busy: boolean; onSubmit: (t: TagRef) => void; onClose: () => void }) {
   const [name, setName] = useState("");
   const [category, setCategory] = useState<TagCategory>("theme");
-  const [known, setKnown] = useState<TagInfo[]>([]);
+  const known = useKnownTags();
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    library.tags().then(setKnown).catch(() => setKnown([]));
     input.current?.focus();
     const esc = (e: KeyboardEvent) => e.key === "Escape" && p.onClose();
     addEventListener("keydown", esc);
@@ -20,8 +20,8 @@ export function TagPicker(p: { target: string; busy: boolean; onSubmit: (t: TagR
   // Un tag existant choisi dans la liste reprend sa catégorie.
   const pick = (value: string) => {
     setName(value);
-    const hit = known.find((t) => t.name.toLowerCase() === value.trim().toLowerCase());
-    if (hit) setCategory(hit.category);
+    const cat = knownCategory(known, value);
+    if (cat) setCategory(cat);
   };
   const valid = name.trim().length > 0 && !/[|,]/.test(name);
 
@@ -45,7 +45,7 @@ export function TagPicker(p: { target: string; busy: boolean; onSubmit: (t: TagR
           <input ref={input} list="known-tags" value={name} onChange={(e) => pick(e.target.value)} maxLength={100} autoComplete="off" />
           <datalist id="known-tags">
             {known.map((t) => (
-              <option key={t.id} value={t.name} />
+              <option key={t.name} value={t.name} />
             ))}
           </datalist>
         </label>
