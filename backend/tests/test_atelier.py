@@ -112,6 +112,7 @@ def test_write_and_read_photo(atelier):
     data = PhotoFile(
         state=PhotoState.CHECKED,
         corners=[(0.1, 0.1), (0.9, 0.1), (0.9, 0.9), (0.1, 0.9)],
+        crop_ratio="3:2",
         rotate=90,
         detect_mode="slide",
         bw=True,
@@ -124,6 +125,7 @@ def test_write_and_read_photo(atelier):
     atelier.write_photo(key, data)
     entry = atelier.photo(key)
     assert entry.data.state == PhotoState.CHECKED and entry.data.rotate == 90 and entry.data.bw
+    assert entry.data.crop_ratio == "3:2"
     assert entry.data.tags == [PhotoTag(category=TagCategory.PERSON, name="Paul"), PhotoTag(name="plage")]
     assert entry.data.description == "Sur la jetée"
     assert entry.source_file.suffix == ".dng"
@@ -149,6 +151,7 @@ def test_invalid_photo_json_is_reported_never_overwritten(atelier):
     [
         {"corners": [(0, 0), (1, 0), (1, 1)]},
         {"corners": [(0, 0), (1.2, 0), (1, 1), (0, 1)]},
+        {"crop_ratio": "2:1"},
         {"rotate": 45},
         {"detect_mode": "film"},
     ],

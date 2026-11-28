@@ -20,6 +20,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
@@ -29,6 +30,7 @@ from .groups import Group, PartialDate, Plan, check_photo_key
 
 PHOTO_VERSION = 1
 PLAN_FILE = "plan.json"
+CropRatio = Literal["1:1", "4:3", "3:2", "16:9"]
 
 
 def photo_id(key: str) -> str:
@@ -72,6 +74,7 @@ class PhotoFile(BaseModel):
     state: PhotoState = PhotoState.TODO
     # Coins normalisés (0..1) dans le repère de l'original, HG HD BD BG ; None = image entière.
     corners: list[tuple[float, float]] | None = None
+    crop_ratio: CropRatio | None = None
     rotate: int = 0  # appliquée après le recadrage
     detect_mode: str = "auto"
     bw: bool = False

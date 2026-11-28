@@ -3,6 +3,7 @@ import { call, json, type TagRef } from "../library/api";
 export type Point = [number, number];
 export type PhotoState = "todo" | "checked" | "discarded";
 export type DetectMode = "auto" | "paper" | "slide";
+export type CropRatio = "1:1" | "4:3" | "3:2" | "16:9";
 
 export interface InboxLot {
   id: string;
@@ -51,6 +52,7 @@ export interface AtelierPhoto {
   has_jpeg: boolean;
   state: PhotoState;
   corners: Point[] | null; // repère de l'original, HG HD BD BG ; null = image entière
+  crop_ratio: CropRatio | null; // null = coins libres
   rotate: number; // horaire, appliquée après le recadrage
   detect_mode: DetectMode;
   bw: boolean;
@@ -64,7 +66,7 @@ export interface AtelierPhoto {
 }
 
 export type PhotoPatch = Partial<
-  Pick<AtelierPhoto, "state" | "corners" | "rotate" | "detect_mode" | "bw" | "source" | "tags" | "description" | "date" | "place">
+  Pick<AtelierPhoto, "state" | "corners" | "crop_ratio" | "rotate" | "detect_mode" | "bw" | "source" | "tags" | "description" | "date" | "place">
 >;
 
 export interface Group {

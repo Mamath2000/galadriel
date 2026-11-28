@@ -94,13 +94,17 @@ première à vérifier) ou **Revoir**.
 
 **Vérifier, photo par photo** (`#/atelier/lot/<id>?n=<rang>`) :
 
-- **Recadrage** : 4 coins déplaçables à la souris, au doigt ou au clavier (flèches, Maj : pas plus grand). Une photo
+- **Recadrage** : en mode libre, 4 coins déplaçables à la souris, au doigt ou au clavier (flèches, Maj : pas plus grand). Une photo
   à vérifier jamais recadrée est détectée automatiquement à sa première ouverture ; **Détecter** relance la
   détection selon le support (Auto, Tirage, Diapo), **Image entière** annule le recadrage. Les coins restent dans le
   repère de l'original : tourner l'image ne les change pas.
+- **Cadre à proportion fixe** : choisir 1:1, 4:3, 3:2 ou 16:9 ; glisser l'intérieur du cadre pour le déplacer et sa
+  poignée ↘ pour le redimensionner sans déformation. Quand la détection trouve les bords du tirage, le cadre reste
+  dans ce contour. Le dernier mode et ratio sont repris sur les photos suivantes du lot sans cadre fixe enregistré ;
+  chaque photo conserve sa propre valeur.
 - **Rotation** (90°) et **noir et blanc**, appliqués à l'affichage ; le rendu se fait à l'exécution du plan.
-- **Tags** : saisie avec les tags connus (bibliothèque et atelier) et leur catégorie, suggestions, **Mêmes tags que
-  la précédente** ; **description**.
+- **Tags** : tags connus affichés par onglets (Thème, Personne, Lieu), ajout par clic ou saisie et retrait des tags
+  appliqués ; **Mêmes tags que la précédente** ; **description**.
 - **Vérifiée, suivante** / **Écarter** ; après la dernière photo, retour à la première encore à vérifier. Flèches et
   frise du lot pour naviguer.
 - **Enregistrement au fil de l'eau** dans le JSON de la photo (400 ms après la dernière modification, et avant de
@@ -117,6 +121,7 @@ première à vérifier) ou **Revoir**.
 | P | Mêmes tags que la précédente |
 
 Les raccourcis sont ignorés pendant une saisie (Échap quitte le champ).
+Dans les onglets de catégories de tags, ← et → passent à l'onglet précédent ou suivant.
 
 **Exécuter le plan** (`#/atelier/exporter[/<id>]`) : choisir un groupe ou tous les groupes prêts, puis relire le
 récapitulatif avant de lancer l'exécution. Pour chaque photo, il indique le chemin et le nom de destination, la date,
@@ -136,6 +141,7 @@ fichier existant ; la numérotation continue après le plus grand rang du dossie
   "version": 1,
   "state": "checked",
   "corners": [[0.08, 0.11], [0.93, 0.09], [0.94, 0.9], [0.07, 0.92]],
+  "crop_ratio": null,
   "rotate": 90,
   "detect_mode": "paper",
   "bw": true,
@@ -153,6 +159,7 @@ fichier existant ; la numérotation continue après le plus grand rang du dossie
 | `version` | Version du format (1) |
 | `state` | `todo` (à vérifier), `checked` (vérifiée), `discarded` (écartée) |
 | `corners` | Coins normalisés (0..1) dans le repère de l'original, HG HD BD BG ; `null` = image entière |
+| `crop_ratio` | `null` = coins libres ; proportion verrouillée parmi `1:1`, `4:3`, `3:2`, `16:9` |
 | `rotate` | 0, 90, 180 ou 270, appliquée après le recadrage |
 | `detect_mode` | Détection des bords : `auto`, `paper` (tirage), `slide` (diapositive) |
 | `bw` | Rendu en noir et blanc |

@@ -10,6 +10,8 @@ Back **FastAPI** (`backend/`), front **React + Vite + TypeScript** (`frontend/`)
   L'exécution du plan écrit les JPEG finaux dans `GALADRIEL_LIBRARY/<YYYY>/<YYYY-MM-DD - Label>/` et déplace les originaux,
   RAW compris, ainsi que les JSON dans `GALADRIEL_ARCHIVE`.
 - Les coins de recadrage sont **normalisés (0..1)**, ordre HG, HD, BD, BG ; l'image entière = pas de coins.
+  `crop_ratio` verrouille un cadre rectangulaire (1:1, 4:3, 3:2 ou 16:9) ; dans ce mode, on déplace ou redimensionne
+  le cadre sans déformer sa proportion.
 - L'EXIF d'origine est **effacé** (`exiftool -all=`) puis seules les métadonnées saisies sont écrites.
 - Le nom de groupe vient de l'utilisateur : toujours le passer par `service.safe_group` (pas de `..`).
 - **Atelier d'import = fichiers, pas de tables** (`app/atelier/`, `GALADRIEL_ATELIER`) : un JSON à côté de chaque photo,

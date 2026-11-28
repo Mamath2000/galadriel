@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from ..images import DETECT_MODES, RAW_EXTS, detect_corners, is_supported
 from ..metadata import exiftool_available
 from .execute import Busy, PlanRun, Prepared, next_rank
-from .files import InvalidFile, PhotoEntry, PhotoFile, PhotoState, PhotoTag, Source
+from .files import CropRatio, InvalidFile, PhotoEntry, PhotoFile, PhotoState, PhotoTag, Source
 from .groups import Group, PartialDate, Plan
 from .inbox import Inbox, lot_id
 from .previews import Previews
@@ -33,6 +33,7 @@ class PhotoPatch(BaseModel):
 
     state: PhotoState | None = None
     corners: list[tuple[float, float]] | None = None  # None = image entière
+    crop_ratio: CropRatio | None = None
     rotate: int | None = None
     detect_mode: str | None = None
     bw: bool | None = None
@@ -43,7 +44,7 @@ class PhotoPatch(BaseModel):
     place: str | None = None  # None = celui du groupe
 
 
-NULLABLE = {"corners", "source", "description", "date", "place"}
+NULLABLE = {"corners", "crop_ratio", "source", "description", "date", "place"}
 
 
 class GroupBody(BaseModel):
@@ -87,6 +88,7 @@ def _photo_out(e: PhotoEntry, plan: Plan, rank: int | None = None) -> dict:
         "has_jpeg": e.jpeg is not None,
         "state": d.state.value,
         "corners": d.corners,
+        "crop_ratio": d.crop_ratio,
         "rotate": d.rotate,
         "detect_mode": d.detect_mode,
         "bw": d.bw,

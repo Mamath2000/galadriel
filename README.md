@@ -16,7 +16,7 @@ Téléphone ──Syncthing──► data/inbox ──► atelier (vérifier, re
 ```
 
 - **Atelier** : les lots déposés dans `data/inbox` sont vérifiés photo par photo, regroupés et ordonnés avant exécution du plan.
-- **Rendu** : recadrage, rotation, noir et blanc, et développement des RAW pris en charge.
+- **Rendu** : recadrage libre ou à proportion fixe, rotation, noir et blanc et développement des RAW pris en charge.
 - **Métadonnées** : l'EXIF du téléphone est effacé ; date, lieu, description et tags sont écrits en XMP puis relus.
 - **Bibliothèque** : les JPEG finaux sont numérotés selon l'ordre du groupe et indexés directement.
 - **Archive** : originaux (RAW compris) et JSON sont déplacés après export ; les originaux ne sont jamais modifiés.

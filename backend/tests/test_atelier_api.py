@@ -40,7 +40,7 @@ def test_lot_photos(client, lot):
     body = client.get(f"/api/atelier/lots/{lot_id(LOT)}").json()
     a, b, c = body["photos"]
     assert a["id"] == pid("a") and a["files"] == ["a.dng", "a.jpg"] and a["has_raw"] and a["has_jpeg"]
-    assert a["state"] == "todo" and a["corners"] is None and a["group"] is None
+    assert a["state"] == "todo" and a["corners"] is None and a["crop_ratio"] is None and a["group"] is None
     assert c["state"] == "checked" and c["tags"] == [{"category": "theme", "name": "noël"}]
     assert client.get("/api/atelier/lots/inconnu").status_code == 404
 
@@ -64,10 +64,20 @@ def test_patch_photo(client, lot):
     assert saved["corners"] is None and saved["rotate"] == 90 and saved["description"] == "Noël"
 
 
+def test_patch_crop_ratio(client, lot):
+    r = client.patch(f"/api/atelier/photos/{pid('a')}", json={"crop_ratio": "3:2"})
+    assert r.status_code == 200 and r.json()["crop_ratio"] == "3:2"
+    saved = json.loads((lot / "a.json").read_text())
+    assert saved["crop_ratio"] == "3:2"
+    r = client.patch(f"/api/atelier/photos/{pid('a')}", json={"crop_ratio": None})
+    assert r.status_code == 200 and r.json()["crop_ratio"] is None
+
+
 @pytest.mark.parametrize(
     "body",
     [
         {"rotate": 45},
+        {"crop_ratio": "2:1"},
         {"state": None},
         {"corners": [[0, 0]]},
         {"date": "1987-02-30"},

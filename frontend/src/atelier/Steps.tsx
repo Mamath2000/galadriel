@@ -3,8 +3,18 @@ import { fmt, photos } from "../library/api";
 import { href } from "../router";
 import { atelier } from "./api";
 
-/** Étapes de l'atelier (Vérifier, Regrouper, Exporter) avec leurs compteurs ; `version` : recharger les compteurs. */
-export function Steps({ current, version = 0 }: { current: "verify" | "group" | "export"; version?: number }) {
+/** Étapes de l'atelier ; `version` : recharger les compteurs. */
+export function Steps({
+  current,
+  version = 0,
+  lotId,
+  n,
+}: {
+  current: "check" | "sense" | "edit" | "group" | "export";
+  version?: number;
+  lotId?: string;
+  n?: number;
+}) {
   const [c, setC] = useState<{ todo: number; ungrouped: number; groups: number; grouped: number } | null>(null);
   useEffect(() => {
     let live = true;
@@ -26,18 +36,26 @@ export function Steps({ current, version = 0 }: { current: "verify" | "group" | 
 
   return (
     <nav className="at-steps" aria-label="Étapes de l'atelier">
-      <a className="at-step" href={href({ name: "atelier" })} aria-current={current === "verify" ? "page" : undefined}>
+      <a className="at-step" href={lotId ? href({ name: "atelier-lot", id: lotId, n }) : href({ name: "atelier" })} aria-current={current === "check" ? "page" : undefined}>
         <span className="num">1</span>Vérifier
         {c && <span className="at-meta">{c.todo ? `${fmt(c.todo)} à vérifier` : "tout est vérifié"}</span>}
       </a>
       <span className="at-chevron" aria-hidden="true">›</span>
+      <a className="at-step" href={lotId ? href({ name: "atelier-sense", id: lotId, n }) : href({ name: "atelier" })} aria-current={current === "sense" ? "page" : undefined}>
+        <span className="num">2</span>Sens
+      </a>
+      <span className="at-chevron" aria-hidden="true">›</span>
+      <a className="at-step" href={lotId ? href({ name: "atelier-edit", id: lotId, n }) : href({ name: "atelier" })} aria-current={current === "edit" ? "page" : undefined}>
+        <span className="num">3</span>Recadrage et tags
+      </a>
+      <span className="at-chevron" aria-hidden="true">›</span>
       <a className="at-step" href={href({ name: "atelier-group" })} aria-current={current === "group" ? "page" : undefined}>
-        <span className="num">2</span>Regrouper
+        <span className="num">4</span>Regrouper
         {c && <span className="at-meta">{c.ungrouped ? `${fmt(c.ungrouped)} sans groupe` : "tout est regroupé"}</span>}
       </a>
       <span className="at-chevron" aria-hidden="true">›</span>
       <a className="at-step" href={href({ name: "atelier-export" })} aria-current={current === "export" ? "page" : undefined}>
-        <span className="num">3</span>Exporter
+        <span className="num">5</span>Exporter
         {c && <span className="at-meta">{c.groups ? `${fmt(c.groups)} groupe(s), ${photos(c.grouped).toLowerCase()}` : "aucun groupe"}</span>}
       </a>
     </nav>
