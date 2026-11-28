@@ -10,6 +10,9 @@ Back **FastAPI** (`backend/`), front **React + Vite + TypeScript** (`frontend/`)
 - Les coins de recadrage sont **normalisés (0..1)**, ordre HG, HD, BD, BG ; l'image entière = pas de coins.
 - L'EXIF d'origine est **effacé** (`exiftool -all=`) puis seules les métadonnées saisies sont écrites.
 - Le nom de groupe vient de l'utilisateur : toujours le passer par `service.safe_group` (pas de `..`).
+- **Atelier d'import = fichiers, pas de tables** (`app/atelier/`, `GALADRIEL_ATELIER`) : un JSON à côté de chaque photo,
+  `plan.json` pour les groupes ; un JSON illisible est signalé, jamais écrasé ; écriture atomique. La base reste un index
+  reconstructible de la bibliothèque. Groupe = `<YYYY>/<YYYY-MM-DD - Label>` (`xx` si mois / jour inconnu, année obligatoire).
 - Les photos sont identifiées par un hash de leur chemin relatif, jamais par un chemin fourni par le client.
 
 ## Commandes

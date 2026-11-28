@@ -14,6 +14,10 @@ class Settings:
     data: Path
     # Bibliothèque : arborescence de référence, indexée par la base (jamais modifiée par l'index).
     library: Path = Path("./data/library")
+    # Atelier d'import : lots en cours de traitement, JSON à côté de chaque photo, plan des groupes.
+    atelier: Path = Path("./data/atelier")
+    # Archive : originaux, RAW et JSON des photos exportées ou écartées (jamais modifiés).
+    archive: Path = Path("./data/archive")
     # URL SQLAlchemy ; vide = SQLite dans `data/galadriel.db`. Ex. : postgresql+psycopg://user@host/galadriel
     db_url: str = ""
 
@@ -32,5 +36,7 @@ class Settings:
             export=Path(os.environ.get("GALADRIEL_EXPORT", "./data/export")).resolve(),
             data=Path(os.environ.get("GALADRIEL_DATA", "./data/state")).resolve(),
             library=Path(os.environ.get("GALADRIEL_LIBRARY", "./data/library")).resolve(),
+            atelier=Path(os.environ.get("GALADRIEL_ATELIER", "./data/atelier")).resolve(),
+            archive=Path(os.environ.get("GALADRIEL_ARCHIVE", "./data/archive")).resolve(),
             db_url=os.environ.get("GALADRIEL_DB_URL", ""),
         )

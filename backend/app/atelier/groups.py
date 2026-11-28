@@ -1,0 +1,182 @@
+"""Groupes de l'atelier : date partielle, chemin dans la bibliothèque, plan.
+
+Un groupe devient un dossier de la bibliothèque : `<YYYY>/<YYYY-MM-DD - Label>`, `xx` pour un mois ou un jour
+inconnu (`1987/1987-07-xx - Vacances`). L'année est toujours connue. Les fichiers exportés prennent le nom du groupe
+suivi de leur rang : `1987-07-xx - Vacances - 001.jpg`.
+"""
+
+from __future__ import annotations
+
+import re
+import secrets
+from datetime import date
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from ..db.models import DatePrecision
+from ..service import safe_group
+
+PLAN_VERSION = 1
+_NAME_DATE = re.compile(r"^(\d{4})-(\d{2}|xx)-(\d{2}|xx)$")
+_ISO_DATE = re.compile(r"^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?$")
+_KEY_PART_BAD = re.compile(r"[\\/\x00-\x1f]")
+
+
+class PartialDate(BaseModel):
+    """Date connue à l'année, au mois ou au jour (pas de jour sans mois)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    year: int = Field(ge=1800, le=2100)
+    month: int | None = Field(None, ge=1, le=12)
+    day: int | None = Field(None, ge=1, le=31)
+
+    @model_validator(mode="after")
+    def _check(self) -> PartialDate:
+        if self.day is not None:
+            if self.month is None:
+                raise ValueError("jour sans mois")
+            date(self.year, self.month, self.day)  # ValueError si le jour n'existe pas (30 février)
+        return self
+
+    @property
+    def precision(self) -> DatePrecision:
+        if self.month is None:
+            return DatePrecision.YEAR
+        return DatePrecision.MONTH if self.day is None else DatePrecision.DAY
+
+    @property
+    def label(self) -> str:
+        """Forme du nom de groupe : `1987-07-xx`."""
+        mm = f"{self.month:02d}" if self.month else "xx"
+        dd = f"{self.day:02d}" if self.day else "xx"
+        return f"{self.year:04d}-{mm}-{dd}"
+
+    @property
+    def iso(self) -> str:
+        """Forme courte, celle de `Metadata.date_taken` : `1987`, `1987-07`, `1987-07-14`."""
+        return self.label.split("-xx")[0]
+
+    @classmethod
+    def parse(cls, value: str) -> PartialDate:
+        """Lit `1987-07-xx` (forme du nom de groupe) ou `1987-07` (forme courte) ; la précision vient des `xx`."""
+        value = value.strip()
+        m = _NAME_DATE.match(value) or _ISO_DATE.match(value)
+        if not m:
+            raise ValueError(f"date invalide : {value!r}")
+        y, mo, d = (None if p in (None, "xx") else int(p) for p in m.groups())
+        return cls(year=y, month=mo, day=d)
+
+
+def check_photo_key(key: str) -> str:
+    """Valide une clé de photo `<lot>/<nom de base>` : deux segments, ni `..`, ni fichier caché."""
+    parts = key.split("/")
+    if len(parts) != 2:
+        raise ValueError(f"clé de photo invalide : {key!r}")
+    for p in parts:
+        if not p or p != p.strip() or p.startswith(".") or _KEY_PART_BAD.search(p) or len(p) > 200:
+            raise ValueError(f"clé de photo invalide : {key!r}")
+    return key
+
+
+def _new_id() -> str:
+    return secrets.token_hex(6)
+
+
+class Group(BaseModel):
+    """Un groupe du plan : futur dossier de la bibliothèque, photos dans l'ordre d'export."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(default_factory=_new_id, pattern=r"^[0-9a-z]{6,32}$")
+    date: PartialDate
+    label: str = Field(min_length=1, max_length=80)
+    place: str | None = Field(None, max_length=200)
+    photos: list[str] = []
+
+    @field_validator("label")
+    @classmethod
+    def _check_label(cls, v: str) -> str:
+        v = " ".join(v.split())
+        if not v or "/" in v or "\\" in v or v.endswith("."):
+            raise ValueError(f"label invalide : {v!r}")
+        return v
+
+    @field_validator("place")
+    @classmethod
+    def _check_place(cls, v: str | None) -> str | None:
+        v = " ".join(v.split()) if v else None
+        return v or None
+
+    @field_validator("photos")
+    @classmethod
+    def _check_photos(cls, v: list[str]) -> list[str]:
+        for key in v:
+            check_photo_key(key)
+        if len(set(v)) != len(v):
+            raise ValueError("photo en double dans le groupe")
+        return v
+
+    @model_validator(mode="after")
+    def _check_path(self) -> Group:
+        safe_group(f"{self.date.year:04d}/{self.name}")  # caractères interdits, longueur
+        return self
+
+    @property
+    def name(self) -> str:
+        """Nom du dossier : `1987-07-xx - Vacances`."""
+        return f"{self.date.label} - {self.label}"
+
+    @property
+    def path(self) -> Path:
+        """Chemin relatif dans la bibliothèque : `1987/1987-07-xx - Vacances`."""
+        return safe_group(f"{self.date.year:04d}/{self.name}")
+
+    def file_name(self, rank: int, ext: str = ".jpg") -> str:
+        """Nom du fichier exporté de rang `rank` (1, 2…) : `1987-07-xx - Vacances - 001.jpg`."""
+        width = max(3, len(str(len(self.photos))))
+        return f"{self.name} - {rank:0{width}d}{ext}"
+
+
+class Plan(BaseModel):
+    """`plan.json` : les groupes, communs à tous les lots. Une photo appartient à un groupe au plus."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    version: int = PLAN_VERSION
+    groups: list[Group] = []
+
+    @field_validator("version")
+    @classmethod
+    def _check_version(cls, v: int) -> int:
+        if v != PLAN_VERSION:
+            raise ValueError(f"version de plan non prise en charge : {v}")
+        return v
+
+    @model_validator(mode="after")
+    def _check(self) -> Plan:
+        ids: set[str] = set()
+        paths: set[str] = set()
+        owner: dict[str, str] = {}
+        for g in self.groups:
+            if g.id in ids:
+                raise ValueError(f"identifiant de groupe en double : {g.id}")
+            ids.add(g.id)
+            # Insensible à la casse : la bibliothèque peut être servie par un système de fichiers qui l'ignore.
+            p = g.path.as_posix().casefold()
+            if p in paths:
+                raise ValueError(f"deux groupes pour le même dossier : {g.path.as_posix()}")
+            paths.add(p)
+            for key in g.photos:
+                if key in owner:
+                    raise ValueError(f"photo dans deux groupes : {key}")
+                owner[key] = g.id
+        return self
+
+    def group(self, group_id: str) -> Group | None:
+        return next((g for g in self.groups if g.id == group_id), None)
+
+    def group_of(self, key: str) -> Group | None:
+        """Groupe d'une photo (`<lot>/<nom de base>`), ou None."""
+        return next((g for g in self.groups if key in g.photos), None)

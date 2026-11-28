@@ -45,6 +45,7 @@ L'API écoute sur le port 8000 et l'interface sur le 5173 (voir [Configuration](
 | `backend/app/metadata.py` | Écriture des métadonnées (exiftool) |
 | `backend/app/db/` | Index de la bibliothèque : modèles, requêtes, sauvegarde, migrations Alembic, commandes `python -m app.db` |
 | `backend/app/library/` | Scanner : parcours, règle de date (`dates.py`), exiftool en `-stay_open`, miniatures, tâche de fond de l'API, `python -m app.library scan` |
+| `backend/app/atelier/` | Fichiers de l'atelier d'import : JSON par photo, `plan.json`, chemin et nom des groupes (`groups.py`), écriture atomique (`files.py`) |
 | `tools/bench_library.py` | Banc d'essai de l'API (`make bench`) |
 | `backend/tests/` | Tests pytest (les tests d'export sont ignorés sans exiftool) |
 | `frontend/src/App.tsx`, `router.ts`, `theme.css` | Socle de l'interface : barre du haut, navigation (routage par `#/…`), colonne Bibliothèque, thème sombre |

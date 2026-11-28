@@ -8,6 +8,8 @@ services:
       - ./data/export:/data/export   # résultat : à indexer dans PhotoPrism / Nextcloud
       - ./data/state:/data/state     # base SQLite, miniatures, sauvegardes
       - ./data/library:/data/library # bibliothèque de photos (référence)
+      - ./data/atelier:/data/atelier # atelier d'import : lots en cours, JSON par photo, plan des groupes
+      - ./data/archive:/data/archive # originaux, RAW et JSON après export
     restart: unless-stopped
 
   # Réception des scans depuis le téléphone (Syncthing-Fork sur Android).

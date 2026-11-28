@@ -18,7 +18,7 @@ LIBRARY  ?= $(CURDIR)/data-images
 LOG_FILE ?= $(DATA)/galadriel.log
 VENV     := $(CURDIR)/backend/.venv
 PY       := $(VENV)/bin/python
-RUN_ENV  := export GALADRIEL_INBOX=$(DATA)/inbox GALADRIEL_EXPORT=$(DATA)/export GALADRIEL_DATA=$(DATA)/state GALADRIEL_LIBRARY=$(LIBRARY) GALADRIEL_API=http://127.0.0.1:$(PORT);
+RUN_ENV  := export GALADRIEL_INBOX=$(DATA)/inbox GALADRIEL_EXPORT=$(DATA)/export GALADRIEL_DATA=$(DATA)/state GALADRIEL_LIBRARY=$(LIBRARY) GALADRIEL_ATELIER=$(DATA)/atelier GALADRIEL_ARCHIVE=$(DATA)/archive GALADRIEL_API=http://127.0.0.1:$(PORT);
 
 help: ## Affiche cette aide
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[32m%-22s\033[0m %s\n", $$1, $$2}'

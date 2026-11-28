@@ -18,6 +18,7 @@ PhotoPrism ou Nextcloud indexent.
 - Variables d'environnement et ports : [Configuration](configuration.md).
 - Indexation de la bibliothèque (règle de date, tags, rescan, miniatures) : [Bibliothèque et scan](bibliotheque.md).
 - Index de la bibliothèque (schéma, dates, albums, sauvegarde) : [Base de données](base-de-donnees.md).
+- Atelier d'import (JSON par photo, plan des groupes) : [Atelier d'import](atelier.md).
 - Écrans de consultation (Explorer, chronologie, recherche) : [Interface](interface.md).
 - Commandes et conventions de code : [Développement](developpement.md).
 
@@ -47,6 +48,7 @@ dernier recours l'aperçu JPEG intégré est utilisé et l'interface le signale.
 - **EXIF du téléphone effacé** (`exiftool -all=`) : seules les métadonnées saisies sont écrites.
 - **La bibliothèque est la référence** : la base n'est qu'un index, reconstructible par un rescan. Seuls les albums et
   les favoris n'existent que dans la base ; ils s'exportent en JSON.
+- **L'atelier d'import est fait de fichiers** (JSON à côté de chaque photo, `plan.json`), sans table en base.
 
 ## Licence
 
