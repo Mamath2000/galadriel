@@ -1,0 +1,120 @@
+import json
+
+import pytest
+from conftest import make_scan
+
+from app.atelier import Atelier
+from app.atelier.files import photo_id
+
+LOT_A = "2026-11-26 10:12"
+LOT_B = "2026-11-28 14:05"
+
+
+@pytest.fixture
+def photos(settings):
+    """Deux lots : a1, a2, a3 (vérifiées sauf a3) et b1 (vérifiée)."""
+    for lot, names in ((LOT_A, ("a1", "a2", "a3")), (LOT_B, ("b1",))):
+        d = settings.atelier / lot
+        d.mkdir(parents=True)
+        for n in names:
+            make_scan(d / f"{n}.jpg", size=(120, 90))
+            if n != "a3":
+                (d / f"{n}.json").write_text(json.dumps({"version": 1, "state": "checked"}))
+    return {n: photo_id(f"{lot}/{n}") for lot, n in ((LOT_A, "a1"), (LOT_A, "a2"), (LOT_A, "a3"), (LOT_B, "b1"))}
+
+
+def new_group(client, **kw):
+    r = client.post("/api/atelier/groups", json={"date": "1987-12-24", "label": "Noël", **kw})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def test_create_and_list(client, photos, settings):
+    g = new_group(client, place="Bourges")
+    assert g["name"] == "1987-12-24 - Noël" and g["path"] == "1987/1987-12-24 - Noël" and g["place"] == "Bourges"
+    assert g["photos"] == [] and g["exists"] is False
+    (settings.library / g["path"]).mkdir(parents=True)
+    new_group(client, date="1965", label="Mariage")
+    body = client.get("/api/atelier/plan").json()
+    assert [x["path"] for x in body["groups"]] == ["1965/1965-xx-xx - Mariage", "1987/1987-12-24 - Noël"]
+    assert body["groups"][1]["exists"] is True
+
+
+@pytest.mark.parametrize(
+    ("body", "status"),
+    [({"date": "1987"}, 422), ({"date": "87", "label": "x"}, 422), ({"date": "1987", "label": "a/b"}, 422)],
+)
+def test_create_invalid(client, photos, body, status):
+    assert client.post("/api/atelier/groups", json=body).status_code == status
+
+
+def test_same_folder_conflict(client, photos):
+    new_group(client)
+    r = client.post("/api/atelier/groups", json={"date": "1987-12-24", "label": "noël"})
+    assert r.status_code == 409 and "même dossier" in r.json()["detail"]
+
+
+def test_add_move_remove_order(client, photos):
+    g1, g2 = new_group(client), new_group(client, label="Réveillon")
+    r = client.post(f"/api/atelier/groups/{g1['id']}/photos", json={"ids": [photos["b1"], photos["a1"]]}).json()
+    assert r["photos"] == [photos["b1"], photos["a1"]] and r["lots"] == 2
+    # Affectée à un autre groupe : retirée du premier.
+    client.post(f"/api/atelier/groups/{g2['id']}/photos", json={"ids": [photos["a1"]]})
+    assert client.get(f"/api/atelier/groups/{g1['id']}").json()["group"]["photos"] == [photos["b1"]]
+    # Seules les vérifiées.
+    r = client.post(f"/api/atelier/groups/{g1['id']}/photos", json={"ids": [photos["a3"]]})
+    assert r.status_code == 409
+    # Ordre : exactement les photos du groupe.
+    client.post(f"/api/atelier/groups/{g1['id']}/photos", json={"ids": [photos["a2"]]})
+    r = client.put(f"/api/atelier/groups/{g1['id']}/order", json={"ids": [photos["a2"], photos["b1"]]})
+    assert r.json()["photos"] == [photos["a2"], photos["b1"]]
+    assert client.put(f"/api/atelier/groups/{g1['id']}/order", json={"ids": [photos["a2"]]}).status_code == 409
+    r = client.post(f"/api/atelier/groups/{g1['id']}/photos/remove", json={"ids": [photos["a2"]]}).json()
+    assert r["photos"] == [photos["b1"]]
+
+
+def test_group_detail_and_photo_rank(client, photos):
+    g = new_group(client)
+    client.post(f"/api/atelier/groups/{g['id']}/photos", json={"ids": [photos["a2"], photos["b1"]]})
+    body = client.get(f"/api/atelier/groups/{g['id']}").json()
+    a2, b1 = body["photos"]
+    assert (a2["rank"], a2["lot_name"], b1["rank"]) == (1, LOT_A, 0)
+    assert a2["group"]["id"] == g["id"]
+    checked = client.get("/api/atelier/photos?state=checked").json()["photos"]
+    assert [p["name"] for p in checked] == ["a1", "a2", "b1"]
+    assert client.get("/api/atelier/groups/inconnu").status_code == 404
+
+
+def test_edit_and_delete(client, photos, settings):
+    g = new_group(client)
+    client.post(f"/api/atelier/groups/{g['id']}/photos", json={"ids": [photos["a1"]]})
+    r = client.patch(f"/api/atelier/groups/{g['id']}", json={"date": "1987-12-xx", "place": "Tours"})
+    assert r.status_code == 200 and r.json()["name"] == "1987-12-xx - Noël" and r.json()["place"] == "Tours"
+    assert client.patch(f"/api/atelier/groups/{g['id']}", json={"label": ""}).status_code == 422
+    assert client.delete(f"/api/atelier/groups/{g['id']}").status_code == 204
+    assert Atelier(settings.atelier).read_plan().groups == []
+    assert client.delete(f"/api/atelier/groups/{g['id']}").status_code == 404
+
+
+def test_tag_whole_group(client, photos, settings):
+    g = new_group(client)
+    client.post(f"/api/atelier/groups/{g['id']}/photos", json={"ids": [photos["a1"], photos["b1"]]})
+    (settings.atelier / LOT_B / "b1.json").write_text("{")  # devenu illisible entre-temps
+    r = client.post(f"/api/atelier/groups/{g['id']}/tags", json={"name": "noël"}).json()
+    assert r["updated"] == 1 and r["failed"][0]["id"] == photos["b1"]
+    assert json.loads((settings.atelier / LOT_A / "a1.json").read_text())["tags"] == [
+        {"category": "theme", "name": "noël"}
+    ]
+
+
+def test_missing_photo_and_unreadable_plan(client, photos, settings):
+    g = new_group(client)
+    client.post(f"/api/atelier/groups/{g['id']}/photos", json={"ids": [photos["a1"], photos["a2"]]})
+    (settings.atelier / LOT_A / "a2.jpg").unlink()
+    (settings.atelier / LOT_A / "a2.json").unlink()
+    body = client.get("/api/atelier/plan").json()["groups"][0]
+    assert body["photos"] == [photos["a1"]] and body["missing"] == [f"{LOT_A}/a2"]
+    (settings.atelier / "plan.json").write_text("{")
+    assert client.get("/api/atelier/plan").json()["plan_error"]
+    assert client.post("/api/atelier/groups", json={"date": "1990", "label": "X"}).status_code == 409
+    assert (settings.atelier / "plan.json").read_text() == "{"

@@ -4,6 +4,7 @@ import { Tile } from "../library/Tile";
 import { href } from "../router";
 import { atelier, type InboxLot, type LotSummary, type OpenResult } from "./api";
 import "./atelier.css";
+import { Steps } from "./Steps";
 
 /** Atelier, écran 1 : lots arrivés dans la boîte d'arrivée (à ouvrir) et lots de l'atelier avec leur avancement. */
 export function Lots() {
@@ -49,9 +50,11 @@ export function Lots() {
 
   const toOpen = inbox?.filter((l) => l.files > 0 || l.pending.length > 0 || l.error) ?? [];
   const checked = lots?.reduce((n, l) => n + l.checked, 0) ?? 0;
-  const grouped = lots?.reduce((n, l) => n + l.grouped, 0) ?? 0;
+  const ungrouped = lots?.reduce((n, l) => n + l.ungrouped, 0) ?? 0;
 
   return (
+    <>
+    <Steps current="verify" version={lots?.length ?? 0} />
     <main className="page at-page">
       <div className="page-head">
         <div>
@@ -104,10 +107,14 @@ export function Lots() {
       {lots && lots.length > 0 && (
         <div className="at-foot">
           <strong>{checked > 1 ? `${fmt(checked)} photos vérifiées` : `${checked} photo vérifiée`}</strong>
-          {checked > grouped && `, dont ${fmt(checked - grouped)} pas encore dans un groupe`}. Le regroupement arrive avec homelab#413.
+          {ungrouped > 0 && `, dont ${fmt(ungrouped)} pas encore dans un groupe`}. Les groupes sont communs à tous les lots.
+          <a className="btn" href={href({ name: "atelier-group" })}>
+            Regrouper
+          </a>
         </div>
       )}
     </main>
+    </>
   );
 }
 

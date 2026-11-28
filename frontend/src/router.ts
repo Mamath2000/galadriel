@@ -14,7 +14,9 @@ export type Route =
   | { name: "album"; id: number }
   | { name: "import" }
   | { name: "atelier" }
-  | { name: "atelier-lot"; id: string; n?: number }; // n : rang de la photo (0, 1…), gardé à la reprise
+  | { name: "atelier-lot"; id: string; n?: number } // n : rang de la photo (0, 1…), gardé à la reprise
+  | { name: "atelier-group" } // regrouper
+  | { name: "atelier-review"; id: string }; // revoir un groupe
 
 /** Filtres de la chronologie, tels qu'écrits dans l'URL (`?filtre=lieu`). */
 export type TimelineFilter = "lieu" | "a-preciser" | "favoris";
@@ -59,6 +61,8 @@ export function parse(hash: string): Route {
       return { name: "import" };
     case "atelier": {
       if (a === "lot" && b && /^[0-9a-f]{16}$/.test(b)) return { name: "atelier-lot", id: b, n: num(new URLSearchParams(query).get("n") ?? undefined) };
+      if (a === "regrouper") return { name: "atelier-group" };
+      if (a === "groupe" && b && /^[0-9a-z]{6,32}$/.test(b)) return { name: "atelier-review", id: b };
       return { name: "atelier" };
     }
     default:
@@ -97,6 +101,10 @@ export function href(r: Route): string {
       return "#/atelier";
     case "atelier-lot":
       return `#/atelier/lot/${r.id}${r.n !== undefined ? `?n=${r.n}` : ""}`;
+    case "atelier-group":
+      return "#/atelier/regrouper";
+    case "atelier-review":
+      return `#/atelier/groupe/${r.id}`;
   }
 }
 

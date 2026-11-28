@@ -3,10 +3,17 @@ import { CATEGORIES, type TagCategory, type TagRef } from "./api";
 import { knownCategory, useKnownTags } from "./tags";
 
 /** Fenêtre « Ajouter un tag » : nom (avec les tags existants en suggestion) et catégorie. */
-export function TagPicker(p: { target: string; busy: boolean; onSubmit: (t: TagRef) => void; onClose: () => void }) {
+export function TagPicker(p: {
+  target: string;
+  busy: boolean;
+  note?: string; // sous le titre ; par défaut : écrit dans les fichiers (bibliothèque)
+  withAtelier?: boolean; // propose aussi les tags de l'atelier
+  onSubmit: (t: TagRef) => void;
+  onClose: () => void;
+}) {
   const [name, setName] = useState("");
   const [category, setCategory] = useState<TagCategory>("theme");
-  const known = useKnownTags();
+  const known = useKnownTags(p.withAtelier);
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -39,7 +46,7 @@ export function TagPicker(p: { target: string; busy: boolean; onSubmit: (t: TagR
         }}
       >
         <h2 id="tag-title">Ajouter un tag</h2>
-        <p className="dialog-sub">{p.target}. Le tag est écrit dans les fichiers (XMP).</p>
+        <p className="dialog-sub">{p.target}. {p.note ?? "Le tag est écrit dans les fichiers (XMP)."}</p>
         <label className="field">
           Tag
           <input ref={input} list="known-tags" value={name} onChange={(e) => pick(e.target.value)} maxLength={100} autoComplete="off" />

@@ -6,15 +6,17 @@ Les lots et les photos sont désignés par une empreinte (`lot_id`, `photo_id`),
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Callable
+from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from fastapi.responses import FileResponse
 from PIL import Image
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
-from ..images import DETECT_MODES, detect_corners
+from ..images import DETECT_MODES, detect_corners, is_supported
 from .files import InvalidFile, PhotoEntry, PhotoFile, PhotoState, PhotoTag, Source
-from .groups import PartialDate, Plan
+from .groups import Group, PartialDate, Plan
 from .inbox import Inbox, lot_id
 from .previews import Previews
 
@@ -41,12 +43,35 @@ class PhotoPatch(BaseModel):
 NULLABLE = {"corners", "source", "description", "date", "place"}
 
 
-def _photo_out(e: PhotoEntry, plan: Plan) -> dict:
+class GroupBody(BaseModel):
+    """Création ou modification d'un groupe ; en modification, les champs absents restent tels quels."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    date: str | None = None  # `1987-07-xx`, `1987-07` ou `1987`
+    label: str | None = None
+    place: str | None = None
+
+
+class PhotoIds(BaseModel):
+    ids: list[str] = Field(min_length=1, max_length=5000)
+
+
+def _rank(e: PhotoEntry) -> int:
+    """Rang de la photo dans son lot (ordre des noms de base), sans relire les JSON."""
+    d = e.json_path.parent
+    stems = sorted({p.stem for p in d.iterdir() if p.is_file() and not p.name.startswith(".") and is_supported(p)})
+    return stems.index(e.stem) if e.stem in stems else 0
+
+
+def _photo_out(e: PhotoEntry, plan: Plan, rank: int | None = None) -> dict:
     g = plan.group_of(e.key)
     d = e.data
     return {
         "id": e.id,
         "lot": lot_id(e.lot),
+        "lot_name": e.lot,
+        "rank": _rank(e) if rank is None else rank,  # place dans le lot : `?n=` de l'écran Vérifier
         "name": e.stem,
         "files": [p.name for p in e.images],
         "has_raw": e.raw_file is not None,
@@ -76,13 +101,31 @@ def _lot_out(name: str, photos: list[PhotoEntry], plan: Plan) -> dict:
         "discarded": states[PhotoState.DISCARDED],
         "todo": states[PhotoState.TODO],
         "grouped": sum(plan.group_of(p.key) is not None for p in photos),
+        "ungrouped": sum(p.data.state == PhotoState.CHECKED and plan.group_of(p.key) is None for p in photos),
         "next": next((i for i, p in enumerate(photos) if p.data.state == PhotoState.TODO), None),
         "errors": sum(p.error is not None for p in photos),
         "cover": [p.id for p in photos[:4]],
     }
 
 
-def create_router(inbox: Inbox, previews: Previews) -> APIRouter:
+def _group_out(g: Group, entries: dict[str, PhotoEntry], library: Path) -> dict:
+    present = [entries[k] for k in g.photos if k in entries]
+    return {
+        "id": g.id,
+        "name": g.name,
+        "path": g.path.as_posix(),
+        "date": g.date.label,
+        "label": g.label,
+        "place": g.place,
+        "photos": [e.id for e in present],  # dans l'ordre d'export
+        "missing": [k for k in g.photos if k not in entries],  # clés sans image (fichier retiré à la main)
+        "unchecked": sum(e.data.state != PhotoState.CHECKED for e in present),
+        "lots": len({e.lot for e in present}),
+        "exists": (library / g.path).is_dir(),  # dossier déjà dans la bibliothèque
+    }
+
+
+def create_router(inbox: Inbox, previews: Previews, library: Path) -> APIRouter:
     r = APIRouter(prefix="/api/atelier", tags=["atelier"])
     atelier = inbox.atelier
 
@@ -142,7 +185,7 @@ def create_router(inbox: Inbox, previews: Previews) -> APIRouter:
             if lot_id(name) == lid:
                 return {
                     "lot": _lot_out(name, photos, p),
-                    "photos": [_photo_out(e, p) for e in photos],
+                    "photos": [_photo_out(e, p, i) for i, e in enumerate(photos)],
                     "plan_error": error,
                 }
         raise HTTPException(404, "lot introuvable")
@@ -222,7 +265,188 @@ def create_router(inbox: Inbox, previews: Previews) -> APIRouter:
                 n.update((t.category.value, t.name) for t in e.data.tags)
         return [{"name": name, "category": cat, "count": c} for (cat, name), c in n.most_common()]
 
+    # --- plan : groupes communs à tous les lots ---
+    def entries() -> dict[str, PhotoEntry]:
+        return {e.key: e for _, photos in lots() for e in photos}
+
+    def read_plan_or_409() -> Plan:
+        try:
+            return atelier.read_plan()
+        except InvalidFile as e:
+            raise HTTPException(409, f"plan.json illisible, à corriger à la main : {e.reason}") from None
+
+    def change(fn: Callable[[Plan], None]) -> Plan:
+        """Modifie le plan sous verrou ; règle du plan enfreinte (dossier déjà pris…) : 409."""
+        try:
+            return atelier.update_plan(fn)
+        except InvalidFile as e:
+            raise HTTPException(409, f"plan.json illisible, à corriger à la main : {e.reason}") from None
+        except ValueError as e:
+            raise HTTPException(409, _first_error(e)) from None
+
+    def group_in(pl: Plan, gid: str) -> Group:
+        g = pl.group(gid)
+        if g is None:
+            raise HTTPException(404, "groupe introuvable")
+        return g
+
+    def build_group(body: GroupBody, base: Group | None = None) -> Group:
+        """Groupe validé (date, label, chemin) ; valeur invalide : 422."""
+        fields = body.model_dump(exclude_unset=True)
+        if base is None and not (fields.get("date") and fields.get("label")):
+            raise HTTPException(422, "date et label requis")
+        try:
+            if "date" in fields:
+                if not fields["date"]:
+                    raise ValueError("date requise (l'année au moins)")
+                fields["date"] = PartialDate.parse(fields["date"])
+            if "label" in fields and not fields["label"]:
+                raise ValueError("label requis")
+            data = {**(base.model_dump() if base else {}), **fields}
+            return Group.model_validate(data)
+        except ValueError as e:
+            raise HTTPException(422, _first_error(e)) from None
+
+    def resolve(ids: list[str], index: dict[str, PhotoEntry]) -> list[PhotoEntry]:
+        by_id = {e.id: e for e in index.values()}
+        missing = [i for i in ids if i not in by_id]
+        if missing:
+            raise HTTPException(404, f"photo introuvable : {missing[0]}")
+        return [by_id[i] for i in dict.fromkeys(ids)]
+
+    @r.get("/plan")
+    def get_plan():
+        """Groupes du plan, dans l'ordre des chemins."""
+        p, error = plan()
+        index = entries()
+        groups = sorted(p.groups, key=lambda g: g.path.as_posix().casefold())
+        return {"groups": [_group_out(g, index, library) for g in groups], "plan_error": error}
+
+    @r.get("/photos")
+    def all_photos(state: PhotoState | None = None):
+        """Photos de tous les lots (lot puis nom), éventuellement d'un seul état."""
+        p, error = plan()
+        out = [
+            _photo_out(e, p, i)
+            for _, photos in lots()
+            for i, e in enumerate(photos)
+            if state is None or (e.data.state == state and not e.error)
+        ]
+        return {"photos": out, "plan_error": error}
+
+    @r.get("/groups/{gid}")
+    def get_group(gid: str):
+        """Un groupe et ses photos dans l'ordre d'export."""
+        p = read_plan_or_409()
+        g = group_in(p, gid)
+        index = entries()
+        ranks = {e.key: i for _, photos in lots() for i, e in enumerate(photos)}
+        photos = [_photo_out(index[k], p, ranks[k]) for k in g.photos if k in index]
+        return {"group": _group_out(g, index, library), "photos": photos}
+
+    @r.post("/groups", status_code=201)
+    def create_group(body: GroupBody):
+        g = build_group(body)
+        change(lambda pl: pl.groups.append(g))
+        return _group_out(g, entries(), library)
+
+    @r.patch("/groups/{gid}")
+    def edit_group(gid: str, body: GroupBody):
+        """Date, label, lieu du groupe ; les photos qui ont les leurs les gardent."""
+        new: list[Group] = []
+
+        def fn(pl: Plan) -> None:
+            i = pl.groups.index(group_in(pl, gid))
+            pl.groups[i] = build_group(body, pl.groups[i])
+            new.append(pl.groups[i])
+
+        change(fn)
+        return _group_out(new[0], entries(), library)
+
+    @r.delete("/groups/{gid}", status_code=204)
+    def delete_group(gid: str):
+        """Supprime le groupe : ses photos repassent « sans groupe » (rien n'est supprimé sur le disque)."""
+        change(lambda pl: pl.groups.remove(group_in(pl, gid)))
+        return Response(status_code=204)
+
+    @r.post("/groups/{gid}/photos")
+    def add_photos(gid: str, req: PhotoIds):
+        """Ajoute des photos vérifiées à la fin du groupe, dans l'ordre donné ; retirées de leur autre groupe."""
+        index = entries()
+        add = resolve(req.ids, index)
+        bad = [e.stem for e in add if e.data.state != PhotoState.CHECKED or e.error]
+        if bad:
+            raise HTTPException(409, f"seules les photos vérifiées se regroupent : {', '.join(bad[:5])}")
+        keys = [e.key for e in add]
+
+        def fn(pl: Plan) -> None:
+            g = group_in(pl, gid)
+            for other in pl.groups:
+                if other is not g:
+                    other.photos[:] = [k for k in other.photos if k not in keys]
+            g.photos[:] = g.photos + [k for k in keys if k not in g.photos]  # déjà dans le groupe : garde sa place
+
+        p = change(fn)
+        return _group_out(group_in(p, gid), index, library)
+
+    @r.post("/groups/{gid}/photos/remove")
+    def remove_photos(gid: str, req: PhotoIds):
+        index = entries()
+        keys = {e.key for e in resolve(req.ids, index)}
+
+        def fn(pl: Plan) -> None:
+            g = group_in(pl, gid)
+            g.photos[:] = [k for k in g.photos if k not in keys]
+
+        p = change(fn)
+        return _group_out(group_in(p, gid), index, library)
+
+    @r.put("/groups/{gid}/order")
+    def reorder(gid: str, req: PhotoIds):
+        """Nouvel ordre : exactement les photos présentes du groupe ; les clés sans image restent à la fin."""
+        index = entries()
+        keys = [e.key for e in resolve(req.ids, index)]
+
+        def fn(pl: Plan) -> None:
+            g = group_in(pl, gid)
+            present = [k for k in g.photos if k in index]
+            if sorted(keys) != sorted(present):
+                raise HTTPException(409, "l'ordre doit reprendre exactement les photos du groupe (rechargez la page)")
+            g.photos[:] = keys + [k for k in g.photos if k not in index]
+
+        p = change(fn)
+        return _group_out(group_in(p, gid), index, library)
+
+    @r.post("/groups/{gid}/tags")
+    def tag_group(gid: str, tag: PhotoTag):
+        """Ajoute un tag à toutes les photos du groupe ; une photo en échec (JSON illisible) n'arrête pas les autres."""
+        p = read_plan_or_409()
+        g = group_in(p, gid)
+        index = entries()
+        updated, failed = 0, []
+        for k in g.photos:
+            e = index.get(k)
+            if e is None:
+                continue
+            if any(t.name.casefold() == tag.name.casefold() for t in e.data.tags):
+                continue
+            try:
+                atelier.write_photo(k, e.data.model_copy(update={"tags": [*e.data.tags, tag]}))
+                updated += 1
+            except (InvalidFile, ValueError, OSError) as err:
+                failed.append({"id": e.id, "error": getattr(err, "reason", str(err))})
+        return {"updated": updated, "failed": failed}
+
     return r
+
+
+def _first_error(e: ValueError) -> str:
+    """Message lisible d'une erreur de validation (premier message de pydantic, sans le contexte)."""
+    errors = getattr(e, "errors", None)
+    if callable(errors):
+        msg = errors()[0]["msg"]
+        return msg.removeprefix("Value error, ")
+    return str(e)
 
 
 def _remove(plan: Plan, key: str) -> None:

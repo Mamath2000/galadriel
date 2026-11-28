@@ -68,7 +68,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     app.include_router(
-        atelier_router(Inbox(settings.inbox, Atelier(settings.atelier)), Previews(settings.data / "atelier-previews"))
+        atelier_router(
+            Inbox(settings.inbox, Atelier(settings.atelier)),
+            Previews(settings.data / "atelier-previews"),
+            settings.library,
+        )
     )
 
     def _get(pid: str) -> Path:

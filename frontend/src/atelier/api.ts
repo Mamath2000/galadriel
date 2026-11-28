@@ -34,6 +34,7 @@ export interface LotSummary {
   discarded: number;
   todo: number;
   grouped: number;
+  ungrouped: number; // vérifiées sans groupe
   next: number | null; // rang de la première photo à vérifier
   errors: number;
   cover: string[];
@@ -42,6 +43,8 @@ export interface LotSummary {
 export interface AtelierPhoto {
   id: string;
   lot: string;
+  lot_name: string;
+  rank: number; // place dans le lot (`?n=` de l'écran Vérifier)
   name: string;
   files: string[];
   has_raw: boolean;
@@ -64,6 +67,26 @@ export type PhotoPatch = Partial<
   Pick<AtelierPhoto, "state" | "corners" | "rotate" | "detect_mode" | "bw" | "source" | "tags" | "description" | "date" | "place">
 >;
 
+export interface Group {
+  id: string;
+  name: string; // `1987-07-xx - Vacances`
+  path: string; // `1987/1987-07-xx - Vacances`
+  date: string; // `1987-07-xx`
+  label: string;
+  place: string | null;
+  photos: string[]; // dans l'ordre d'export
+  missing: string[]; // clés sans image
+  unchecked: number;
+  lots: number;
+  exists: boolean; // dossier déjà dans la bibliothèque
+}
+
+export interface GroupBody {
+  date?: string;
+  label?: string;
+  place?: string | null;
+}
+
 export interface AtelierTag extends TagRef {
   count: number;
 }
@@ -80,6 +103,21 @@ export const atelier = {
   detect: (id: string, mode?: DetectMode) =>
     call<{ corners: Point[] | null }>(`${base}/photos/${id}/detect${mode ? `?mode=${mode}` : ""}`, { method: "POST" }),
   tags: () => call<AtelierTag[]>(`${base}/tags`),
+  plan: () => call<{ groups: Group[]; plan_error: string | null }>(`${base}/plan`),
+  photos: (state?: PhotoState) =>
+    call<{ photos: AtelierPhoto[]; plan_error: string | null }>(`${base}/photos${state ? `?state=${state}` : ""}`),
+  group: (id: string) => call<{ group: Group; photos: AtelierPhoto[] }>(`${base}/groups/${id}`),
+  createGroup: (body: GroupBody) => call<Group>(`${base}/groups`, json("POST", body)),
+  editGroup: (id: string, body: GroupBody) => call<Group>(`${base}/groups/${id}`, json("PATCH", body)),
+  deleteGroup: async (id: string) => {
+    const r = await fetch(`${base}/groups/${id}`, { method: "DELETE" });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail ?? r.statusText);
+  },
+  addToGroup: (id: string, ids: string[]) => call<Group>(`${base}/groups/${id}/photos`, json("POST", { ids })),
+  removeFromGroup: (id: string, ids: string[]) => call<Group>(`${base}/groups/${id}/photos/remove`, json("POST", { ids })),
+  reorder: (id: string, ids: string[]) => call<Group>(`${base}/groups/${id}/order`, json("PUT", { ids })),
+  tagGroup: (id: string, tag: TagRef) =>
+    call<{ updated: number; failed: { id: string; error: string }[] }>(`${base}/groups/${id}/tags`, json("POST", tag)),
   thumb: (id: string) => `${base}/photos/${id}/thumb`,
   image: (id: string) => `${base}/photos/${id}/image`,
 };
@@ -89,3 +127,28 @@ export const STATE_LABEL: Record<PhotoState, string> = {
   checked: "Vérifiée",
   discarded: "Écartée",
 };
+
+/** Date d'un groupe à partir des champs saisis : `1987-07-xx` ; null si l'année manque ou est invalide. */
+export function groupDate(year: string, month: string, day: string): string | null {
+  if (!/^\d{4}$/.test(year.trim())) return null;
+  const two = (v: string) => (v.trim() ? v.trim().padStart(2, "0") : "xx");
+  const mm = two(month);
+  const dd = month.trim() ? two(day) : "xx";
+  if (mm !== "xx" && !/^(0[1-9]|1[0-2])$/.test(mm)) return null;
+  if (dd !== "xx" && !/^(0[1-9]|[12]\d|3[01])$/.test(dd)) return null;
+  return `${year.trim()}-${mm}-${dd}`;
+}
+
+/** Champs année / mois / jour d'une date `1987-07-xx`. */
+export function dateFields(date: string | null): [string, string, string] {
+  const [y = "", m = "xx", d = "xx"] = (date ?? "").split("-");
+  return [y, m === "xx" ? "" : m, d === "xx" ? "" : d];
+}
+
+/** Date lisible d'un groupe : « 24 déc. 1987 », « déc. 1987 », « 1987 ». */
+export function formatGroupDate(date: string): string {
+  const [y, m, d] = date.split("-");
+  if (m === "xx") return y;
+  const month = new Date(2000, Number(m) - 1, 1).toLocaleDateString("fr-FR", { month: "short" });
+  return d === "xx" ? `${month} ${y}` : `${Number(d)} ${month} ${y}`;
+}

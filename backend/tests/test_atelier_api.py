@@ -33,7 +33,7 @@ def test_lots_progress(client, lot):
     (summary,) = body["lots"]
     assert summary["id"] == lot_id(LOT) and summary["name"] == LOT
     assert (summary["total"], summary["checked"], summary["todo"], summary["errors"]) == (3, 1, 2, 1)
-    assert summary["next"] == 0 and summary["cover"] == [pid("a"), pid("b"), pid("c")]
+    assert summary["ungrouped"] == 1 and summary["next"] == 0 and summary["cover"] == [pid("a"), pid("b"), pid("c")]
 
 
 def test_lot_photos(client, lot):

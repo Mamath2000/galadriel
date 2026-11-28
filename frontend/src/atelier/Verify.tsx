@@ -301,9 +301,9 @@ export function Verify({ id, n }: { id: string; n?: number }) {
             <div className="at-report" role="status">
               <div className="at-grow">
                 <strong>Lot vérifié.</strong>
-                <span>{countsLabel.replace(" · 0 à vérifier", "")}. Le regroupement arrive avec homelab#413.</span>
+                <span>{countsLabel.replace(" · 0 à vérifier", "")}.</span>
               </div>
-              <a className="btn primary" href={href({ name: "atelier" })}>Lots</a>
+              <a className="btn primary" href={href({ name: "atelier-group" })}>Regrouper</a>
             </div>
           )}
 
@@ -340,7 +340,7 @@ export function Verify({ id, n }: { id: string; n?: number }) {
           <Description key={photo.id} value={photo.description} disabled={!editable} onChange={(description) => edit({ description })} />
 
           <div className="at-note">
-            Groupe, date et lieu : à l'étape Regrouper (homelab#413). Tout est enregistré au fil de l'eau à côté de la photo.
+            Groupe, date et lieu : à l'étape <a href={href({ name: "atelier-group" })}>Regrouper</a>. Tout est enregistré au fil de l'eau à côté de la photo.
             {photo.group && <> Groupe : <strong>{photo.group.name}</strong>.</>}
           </div>
 
