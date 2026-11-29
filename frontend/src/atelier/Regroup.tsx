@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { fmt, photos as nPhotos, type TagRef } from "../library/api";
 import { useKnownTags, type KnownTag } from "../library/tags";
 import { href } from "../router";
-import { atelier, formatGroupDate, groupDate, type AtelierPhoto, type Geo, type Group, type LotSummary } from "./api";
+import { atelier, formatGroupDate, groupDate, photoTransform, type AtelierPhoto, type Geo, type Group, type LotSummary } from "./api";
 import "./atelier.css";
 import { Steps } from "./Steps";
 import { PlaceInput, type PlaceValue } from "./PlaceInput";
@@ -263,7 +263,7 @@ export function Thumb({ photo }: { photo: AtelierPhoto }) {
       alt=""
       loading="lazy"
       draggable={false}
-      style={{ filter: photo.bw ? "grayscale(1)" : undefined, transform: photo.rotate ? `rotate(${photo.rotate}deg)` : undefined }}
+      style={{ filter: photo.bw ? "grayscale(1)" : undefined, transform: photoTransform(photo) }}
     />
   );
 }

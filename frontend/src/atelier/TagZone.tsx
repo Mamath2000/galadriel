@@ -45,7 +45,8 @@ export function TagZone(p: {
   };
   const toggle = (t: TagRef) => {
     if (p.disabled || fromGroup(t.name)) return;
-    p.onChange(has(t.name) ? p.value.filter((x) => !same(x.name, t.name)) : [...p.value, t]);
+    // Nom et catégorie seulement : un tag connu porte aussi son nombre de photos, que le serveur refuse.
+    p.onChange(has(t.name) ? p.value.filter((x) => !same(x.name, t.name)) : [...p.value, { name: t.name, category: t.category }]);
   };
   const add = () => {
     if (!valid || p.disabled) return;

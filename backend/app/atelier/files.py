@@ -68,6 +68,7 @@ class PhotoFile(BaseModel):
     corners: list[tuple[float, float]] | None = None
     crop_ratio: CropRatio | None = None
     rotate: int = 0  # appliquée après le recadrage
+    flip: bool = False  # miroir horizontal, appliqué après la rotation (miroir vertical = miroir + 180°)
     detect_mode: str = "auto"
     bw: bool = False
     source: Source | None = None  # None = automatique : JPEG s'il y en a un, sinon RAW

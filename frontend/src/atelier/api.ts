@@ -70,6 +70,7 @@ export interface AtelierPhoto {
   corners: Point[] | null; // repère de l'original, HG HD BD BG ; null = image entière
   crop_ratio: CropRatio | null; // null = coins libres
   rotate: number; // horaire, appliquée après le recadrage
+  flip: boolean; // miroir horizontal, appliqué après la rotation (miroir vertical = miroir + 180°)
   detect_mode: DetectMode;
   bw: boolean;
   source: "jpeg" | "raw" | null;
@@ -83,7 +84,7 @@ export interface AtelierPhoto {
 }
 
 export type PhotoPatch = Partial<
-  Pick<AtelierPhoto, "state" | "corners" | "crop_ratio" | "rotate" | "detect_mode" | "bw" | "source" | "tags" | "description" | "date" | "place" | "geo">
+  Pick<AtelierPhoto, "state" | "corners" | "crop_ratio" | "rotate" | "flip" | "detect_mode" | "bw" | "source" | "tags" | "description" | "date" | "place" | "geo">
 >;
 
 export interface Group {
@@ -119,6 +120,7 @@ export interface ExportFile {
   source: "jpeg" | "raw";
   cropped: boolean;
   rotate: number;
+  flip: boolean;
   bw: boolean;
 }
 
@@ -248,4 +250,11 @@ export function formatGroupDate(date: string): string {
   if (m === "xx") return y;
   const month = new Date(2000, Number(m) - 1, 1).toLocaleDateString("fr-FR", { month: "short" });
   return d === "xx" ? `${month} ${y}` : `${Number(d)} ${month} ${y}`;
+}
+
+/** Transformation CSS d'une image affichée telle qu'elle sera rendue : rotation, puis miroir (appliqués de droite à
+ * gauche par CSS : `scaleX(-1) rotate(…)` = tourner puis retourner). */
+export function photoTransform(p: { rotate: number; flip?: boolean }): string | undefined {
+  const t = [p.flip ? "scaleX(-1)" : "", p.rotate ? `rotate(${p.rotate}deg)` : ""].filter(Boolean).join(" ");
+  return t || undefined;
 }

@@ -5,7 +5,7 @@ import { href } from "../router";
 import { atelier, STATE_LABEL, type AtelierPhoto, type CropRatio, type DetectMode, type PhotoPatch, type Point } from "./api";
 import "./atelier.css";
 import { CropTool } from "./CropTool";
-import { fixedFrame, frameAt, framePortrait, hasRatio, INSET, viewRect, type Rect } from "./crop";
+import { fixedFrame, frameAt, framePortrait, fromView, hasRatio, INSET, orderCorners, straighten, tilt, toView, viewRect, type Rect } from "./crop";
 import { LotHead, TileImage, useLot } from "./Mosaic";
 import { useSaver } from "./saver";
 import { Steps } from "./Steps";
@@ -32,8 +32,9 @@ interface Carry {
   ratio: CropRatio | null;
   mode: DetectMode;
   bw: boolean;
-  zone: Rect | null; // cadre précédent, repère affiché
-  portrait: boolean | null;
+  // Cadre de la photo précédente, repère affiché : coins (null = image entière) ; absent = pas encore de photo réglée.
+  // `image` : sens de l'image affichée, pour transposer le cadre quand la photo suivante est dans l'autre sens.
+  frame?: { view: Point[] | null; zone: Rect; portrait: boolean; image: boolean };
 }
 
 function savedRatio(): CropRatio | null {
@@ -53,14 +54,14 @@ function saveRatio(r: CropRatio | null) {
 }
 
 /** Atelier, étape 3 : photo par photo, dans l'ordre du lot (étape Trier) — cadre, couleurs, description, tags.
- * « Valider, suivante » rend la photo vérifiée : seules les vérifiées se regroupent. Les réglages (forme et place du
- * cadre, support, noir et blanc) passent à la photo suivante quand elle n'a jamais été recadrée. */
+ * « Valider, suivante » rend la photo vérifiée : seules les vérifiées se regroupent. Une photo jamais recadrée reprend
+ * tels quels les réglages de la précédente : cadre (place, taille, forme), support, noir et blanc. */
 export function Verify({ id, n }: { id: string; n?: number }) {
   const { lot, list, error, setError, put } = useLot(id);
   const [idx, setIdx] = useState<number | null>(null); // rang dans le lot
   const [natural, setNatural] = useState<{ id: string; size: [number, number] } | null>(null);
   const detected = useRef(new Map<string, Point[] | null>()); // bords détectés (cette session)
-  const carry = useRef<Carry>({ ratio: savedRatio(), mode: "auto", bw: false, zone: null, portrait: null });
+  const carry = useRef<Carry>({ ratio: savedRatio(), mode: "auto", bw: false });
   const tagInput = useRef<HTMLInputElement>(null);
   const known = useKnownTags(true);
   const saver = useSaver(useCallback((p: AtelierPhoto, still: PhotoPatch | undefined) => put(p.id, { ...p, ...still }), [put]));
@@ -96,9 +97,13 @@ export function Verify({ id, n }: { id: string; n?: number }) {
     c.ratio = photo.crop_ratio;
     c.mode = photo.detect_mode;
     c.bw = photo.bw;
-    if (photo.crop_ratio && photo.corners && size) {
-      c.zone = viewRect(photo.corners, photo.rotate);
-      c.portrait = framePortrait(photo.corners, photo.rotate, size);
+    if (size) {
+      c.frame = {
+        view: photo.corners ? photo.corners.map((pt) => toView(pt, photo.rotate)) : null,
+        zone: viewRect(photo.corners, photo.rotate),
+        portrait: framePortrait(photo.corners, photo.rotate, size),
+        image: framePortrait(null, photo.rotate, size),
+      };
     }
   }, [photo, size]);
 
@@ -114,8 +119,8 @@ export function Verify({ id, n }: { id: string; n?: number }) {
   );
   const step = (d: -1 | 1) => go(keptIdx[pos + d]);
 
-  // Photo jamais recadrée (image chargée) : réglages repris de la précédente, bords détectés, cadre placé dedans avec
-  // une marge ; rien de détecté : cadre à la place du précédent.
+  // Photo jamais recadrée (image chargée) : réglages et cadre repris tels quels de la photo précédente (même place,
+  // même taille, même forme) ; première photo réglée : bords détectés, cadre placé dedans avec une marge.
   useEffect(() => {
     if (!photo || !size || photo.error || photo.state === "discarded" || photo.corners || detected.current.has(photo.id)) return;
     detected.current.set(photo.id, null);
@@ -129,15 +134,24 @@ export function Verify({ id, n }: { id: string; n?: number }) {
       put(photo.id, patch);
       saver.queue(photo.id, patch);
     };
+    // Photo dans l'autre sens (portrait après paysage…) : cadre transposé, ses marges suivent (gauche → haut).
+    const prev = c.frame && (framePortrait(null, photo.rotate, size) === c.frame.image ? c.frame : transpose(c.frame));
+    if (prev) {
+      // Cadre fixe repris à l'identique (inclinaison comprise) s'il garde sa proportion sur cette photo.
+      const same = prev.view && orderCorners(prev.view.map((pt) => fromView(pt, photo.rotate)));
+      if (same && ratio && hasRatio(same, photo.rotate, ratio, size)) base.corners = same;
+      else if (prev.view && ratio) base.corners = frameAt(prev.zone, photo.rotate, ratio, size, prev.portrait);
+      else if (prev.view) base.corners = orderCorners(prev.view.map((pt) => fromView(pt, photo.rotate)));
+      if (Object.keys(base).length) apply(base);
+      return;
+    }
     if (Object.keys(base).length) apply(base);
     atelier
       .detect(photo.id, base.detect_mode ?? photo.detect_mode)
       .then(({ corners }) => {
         detected.current.set(photo.id, corners);
         if (!ratio) return corners && apply({ corners });
-        if (corners) apply({ corners: fixedFrame(corners, photo.rotate, ratio, size, undefined, INSET) });
-        else if (c.zone && c.portrait !== null) apply({ corners: frameAt(c.zone, photo.rotate, ratio, size, c.portrait) });
-        else apply({ corners: fixedFrame(null, photo.rotate, ratio, size, undefined, INSET) });
+        apply({ corners: fixedFrame(corners, photo.rotate, ratio, size, undefined, corners ? INSET : 0) });
       })
       .catch(() => {});
   }, [photo, size, put, saver]);
@@ -258,6 +272,7 @@ export function Verify({ id, n }: { id: string; n?: number }) {
               <CropTool
                 src={atelier.image(photo.id)}
                 rotate={photo.rotate}
+                flip={photo.flip}
                 bw={photo.bw}
                 corners={photo.corners}
                 locked={!!photo.crop_ratio}
@@ -313,11 +328,19 @@ export function Verify({ id, n }: { id: string; n?: number }) {
                   </label>
                 ))}
               </div>
+              {size && photo.corners && Math.abs(tilt(photo.corners, photo.rotate, size)) >= 0.05 && (
+                <div className="at-row">
+                  <span className="at-meta">Inclinaison : {tilt(photo.corners, photo.rotate, size).toFixed(1).replace(".", ",")}°</span>
+                  <button className="btn small" disabled={!editable} onClick={() => edit({ corners: straighten(photo.corners!, photo.rotate, size) })}>
+                    Redresser
+                  </button>
+                </div>
+              )}
               <span className="at-meta">
                 {photo.crop_ratio
-                  ? "Glisser le cadre pour le déplacer ; un coin ou la molette pour l'agrandir ou le réduire."
+                  ? "Glisser le cadre pour le déplacer ; un coin ou la molette pour l'agrandir ou le réduire ; Maj + molette pour le faire tourner."
                   : photo.corners
-                    ? "Déplacez les coins sur les bords de la photo (ou au clavier)."
+                    ? "Déplacez les coins sur les bords de la photo (ou au clavier) ; Maj + molette pour faire tourner le cadre."
                     : "Image entière : déplacez un coin pour recadrer."}
               </span>
               <div className="at-row">
@@ -335,12 +358,24 @@ export function Verify({ id, n }: { id: string; n?: number }) {
             </div>
 
             <div className="at-block">
-              <span className="at-label">Couleurs</span>
+              <span className="at-label">Image</span>
               <div className="at-row">
                 <button className={`btn at-bw${photo.bw ? " on" : ""}`} role="switch" aria-checked={photo.bw} disabled={!editable} onClick={() => edit({ bw: !photo.bw })}>
                   Noir et blanc
                 </button>
+                <button className="btn" disabled={!editable} title="Miroir horizontal (gauche ↔ droite)" onClick={() => edit({ flip: !photo.flip })}>
+                  ⇆
+                </button>
+                <button
+                  className="btn"
+                  disabled={!editable}
+                  title="Miroir vertical (haut ↔ bas)"
+                  onClick={() => edit({ flip: !photo.flip, rotate: (photo.rotate + 180) % 360 })}
+                >
+                  ⇅
+                </button>
               </div>
+              {photo.flip && <span className="at-meta">Photo retournée (miroir).</span>}
             </div>
 
             <Description key={photo.id} value={photo.description} disabled={!editable} onChange={(description) => edit({ description })} />
@@ -402,4 +437,16 @@ function Description(p: { value: string | null; disabled: boolean; onChange: (v:
       />
     </label>
   );
+}
+
+/** Cadre transposé (u, v) → (v, u) dans le repère affiché, coins remis dans l'ordre HG HD BD BG. */
+function transpose(f: NonNullable<Carry["frame"]>): NonNullable<Carry["frame"]> {
+  const t = ([u, v]: Point): Point => [v, u];
+  const view = f.view ? [f.view[0], f.view[3], f.view[2], f.view[1]].map(t) : null;
+  return {
+    view,
+    zone: { left: f.zone.top, right: f.zone.bottom, top: f.zone.left, bottom: f.zone.right },
+    portrait: !f.portrait,
+    image: !f.image,
+  };
 }

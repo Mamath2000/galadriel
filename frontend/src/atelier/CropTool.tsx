@@ -1,20 +1,24 @@
 import { useEffect, useRef, useState } from "react";
 import type { Point } from "./api";
-import { bounds, clamp, FULL, fromView, isFull, rectToCorners, toView, viewSize, type Rect } from "./crop";
+import { clamp, FULL, frameView, fromView, insideImage, isFull, orderCorners, rotateView, toFrame, toView, viewSize, type Frame } from "./crop";
 
 const LABELS = ["Coin haut gauche", "Coin haut droit", "Coin bas droit", "Coin bas gauche"];
 const MIN = 0.03; // plus petit cadre, en part de l'image affichée
+const TILT = (0.5 * Math.PI) / 180 / 100; // Maj + molette : 0,5° par cran (~100 px)
 
 /** Image de l'original tournée à l'affichage, avec son cadre de recadrage.
  *
  * - libre : 4 coins déplaçables indépendamment (souris, doigt, flèches) ;
- * - `locked` : rectangle droit de proportion fixe (celle du cadre reçu) ; glisser l'intérieur le déplace, un coin le
- *   redimensionne depuis le coin opposé, la molette l'agrandit ou le réduit autour de son centre, sans déformation.
+ * - `locked` : rectangle de proportion fixe (celle du cadre reçu), éventuellement incliné ; glisser l'intérieur le
+ *   déplace, un coin le redimensionne depuis le coin opposé, la molette l'agrandit ou le réduit autour de son centre ;
+ * - Maj + molette : fait tourner le cadre autour de son centre (redresse la photo à l'export), réduit au besoin pour
+ *   rester dans l'image.
  *
  * Les coins restent dans le repère de l'original : tourner l'image ne les change pas. */
 export function CropTool(p: {
   src: string;
   rotate: number;
+  flip?: boolean; // miroir horizontal : effet d'affichage sur toute la zone (les coins restent ceux de l'original)
   bw: boolean;
   corners: Point[] | null;
   locked?: boolean;
@@ -23,7 +27,7 @@ export function CropTool(p: {
 }) {
   const stage = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLDivElement>(null);
-  const drag = useRef<{ from: Point; rect: Rect } | null>(null);
+  const drag = useRef<{ from: Point; frame: Frame | null } | null>(null);
   const [room, setRoom] = useState<[number, number]>([0, 0]);
   const [loaded, setLoaded] = useState<{ src: string; size: [number, number] } | null>(null);
   const natural = loaded?.src === p.src ? loaded.size : null; // taille de l'image affichée, pas de la précédente
@@ -38,68 +42,89 @@ export function CropTool(p: {
 
   // Taille affichée : l'image tournée tient dans la place disponible.
   const [nw, nh] = natural ?? [4, 3];
-  const [dw, dh] = viewSize([nw, nh], p.rotate);
+  const size = viewSize([nw, nh], p.rotate); // pixels de l'image affichée (taille d'origine)
+  const [dw, dh] = size;
   const scale = Math.min(room[0] / dw, room[1] / dh) || 0;
   const [bw, bh] = [dw * scale, dh * scale];
   const [iw, ih] = [nw * scale, nh * scale];
 
   const corners = p.corners ?? FULL;
   const view = corners.map((c) => toView(c, p.rotate));
-  const rect = bounds(view);
+  const frame = p.locked ? toFrame(view, size) : null;
   const pts = view.map(([u, v]) => `${u * 100},${v * 100}`).join(" ");
-  // Poignées : coins de l'original affichés (libre), ou coins HG HD BD BG du rectangle affiché (cadre fixe).
-  const handles: Point[] = p.locked
-    ? [[rect.left, rect.top], [rect.right, rect.top], [rect.right, rect.bottom], [rect.left, rect.bottom]]
-    : view;
+  // Poignées : coins de l'original affichés (libre), ou coins HG HD BD BG du cadre fixe.
+  const handles: Point[] = frame ? frameView(frame, size) : view;
   const editable = !!p.onChange;
 
-  const emit = (cs: Point[] | null) => p.onChange?.(cs && isFull(cs) ? null : cs);
+  /** Coins affichés → coins de l'original, dans l'ordre HG HD BD BG ; image entière = null. */
+  const emitView = (v: Point[]) => {
+    const cs = orderCorners(v.map((pt) => fromView([clamp(pt[0]), clamp(pt[1])], p.rotate)));
+    p.onChange?.(isFull(cs) ? null : cs);
+  };
   const setPoint = (i: number, [u, v]: Point) => emit(corners.map((c, k) => (k === i ? fromView([clamp(u), clamp(v)], p.rotate) : c)));
-  const setRect = (r: Rect) => emit(rectToCorners(r, p.rotate));
+  const emit = (cs: Point[]) => p.onChange?.(isFull(cs) ? null : cs);
+
+  /** Va de `from` vers `to` aussi loin que possible sans sortir de l'image (le cadre glisse le long d'un bord). */
+  const reach = (from: Frame, to: Frame): Frame => {
+    const mix = (t: number): Frame => ({
+      cx: from.cx + (to.cx - from.cx) * t,
+      cy: from.cy + (to.cy - from.cy) * t,
+      w: from.w + (to.w - from.w) * t,
+      h: from.h + (to.h - from.h) * t,
+      a: to.a,
+    });
+    if (insideImage(frameView(to, size))) return to;
+    let [lo, hi] = [0, 1];
+    for (let n = 0; n < 18; n++) {
+      const t = (lo + hi) / 2;
+      if (insideImage(frameView(mix(t), size))) lo = t;
+      else hi = t;
+    }
+    return mix(lo);
+  };
+  const setFrame = (f: Frame) => emitView(frameView(f, size));
+
+  /** Cadre fixe déplacé de (dx, dy) en part de l'image : d'abord en largeur, puis en hauteur (glisse le long des bords). */
+  const moveFrame = (from: Frame, dx: number, dy: number) => {
+    const x = reach(from, { ...from, cx: from.cx + dx * dw });
+    setFrame(reach(x, { ...x, cy: x.cy + dy * dh }));
+  };
 
   /** Cadre fixe redimensionné : le coin `i` va vers `pt`, le coin opposé ne bouge pas, la proportion est gardée. */
-  const resize = (i: number, [u, v]: Point) => {
-    const aspect = ((rect.right - rect.left) * dw) / ((rect.bottom - rect.top) * dh || 1);
+  const resize = (f: Frame, i: number, [u, v]: Point) => {
+    const corner = frameView(f, size).map(([x, y]) => [x * dw, y * dh]);
+    const [ax, ay] = corner[(i + 2) % 4];
+    const [c, s2] = [Math.cos(f.a), Math.sin(f.a)];
     const su = i === 1 || i === 2 ? 1 : -1;
     const sv = i >= 2 ? 1 : -1;
-    const au = su > 0 ? rect.left : rect.right;
-    const av = sv > 0 ? rect.top : rect.bottom;
-    const maxW = Math.min((su > 0 ? 1 - au : au) * dw, (sv > 0 ? 1 - av : av) * dh * aspect);
-    const want = Math.max(Math.max(0, (u - au) * su) * dw, Math.max(0, (v - av) * sv) * dh * aspect);
-    const w = clamp(want, Math.min(MIN * dw, maxW), maxW);
-    const [wu, hv] = [w / dw, w / aspect / dh];
-    setRect({
-      left: su > 0 ? au : au - wu,
-      right: su > 0 ? au + wu : au,
-      top: sv > 0 ? av : av - hv,
-      bottom: sv > 0 ? av + hv : av,
-    });
-  };
-  const moveRect = (from: Rect, du: number, dv: number) => {
-    const w = from.right - from.left;
-    const h = from.bottom - from.top;
-    const left = clamp(from.left + du, 0, 1 - w);
-    const top = clamp(from.top + dv, 0, 1 - h);
-    setRect({ left, top, right: left + w, bottom: top + h });
+    const [px, py] = [u * dw - ax, v * dh - ay];
+    const du = Math.max(0, (px * c + py * s2) * su);
+    const dv = Math.max(0, (-px * s2 + py * c) * sv);
+    const ratio = f.w / (f.h || 1);
+    const w = Math.max(du, dv * ratio, MIN * Math.min(dw, dh));
+    const h = w / ratio;
+    const to: Frame = { cx: ax + (c * su * w - s2 * sv * h) / 2, cy: ay + (s2 * su * w + c * sv * h) / 2, w, h, a: f.a };
+    setFrame(reach(f, to));
   };
 
-  /** Molette sur un cadre fixe : l'agrandir ou le réduire autour de son centre, sans sortir de l'image. */
-  const zoom = (e: WheelEvent) => {
-    if (!p.locked || !p.onChange) return;
-    e.preventDefault();
-    const w = rect.right - rect.left;
-    const h = rect.bottom - rect.top;
-    // Pas fin : 1,5 % par cran de molette (~100 px), proportionnel au défilement d'un pavé tactile.
-    const px = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
-    const k = Math.min(Math.exp(-clamp(px, -300, 300) * 0.00015), 1 / w, 1 / h);
-    const [nw2, nh2] = [w * k, h * k];
-    if (Math.min(nw2, nh2) < MIN) return;
-    const left = clamp((rect.left + rect.right) / 2 - nw2 / 2, 0, 1 - nw2);
-    const top = clamp((rect.top + rect.bottom) / 2 - nh2 / 2, 0, 1 - nh2);
-    setRect({ left, top, right: left + nw2, bottom: top + nh2 });
+  /** Molette : agrandir / réduire le cadre fixe ; avec Maj : faire tourner le cadre (fixe ou libre). */
+  const wheel = (e: WheelEvent) => {
+    if (!p.onChange || !natural) return;
+    const raw = e.deltaY || e.deltaX; // Maj + molette : certains navigateurs passent en défilement horizontal
+    const px = clamp(e.deltaMode === 1 ? raw * 33 : e.deltaMode === 2 ? raw * 400 : raw, -300, 300);
+    if (e.shiftKey) {
+      e.preventDefault();
+      emitView(rotateView(view, (p.flip ? -px : px) * TILT, size)); // même sens à l'écran, retournée ou non
+    } else if (frame) {
+      e.preventDefault();
+      // Pas fin : 1,5 % par cran de molette (~100 px), proportionnel au défilement d'un pavé tactile.
+      const k = Math.exp(-px * 0.00015);
+      if (Math.min(frame.w * k / dw, frame.h * k / dh) < MIN) return;
+      setFrame(reach(frame, { ...frame, w: frame.w * k, h: frame.h * k }));
+    }
   };
-  const onWheel = useRef(zoom);
-  onWheel.current = zoom;
+  const onWheel = useRef(wheel);
+  onWheel.current = wheel;
   useEffect(() => {
     const el = box.current;
     if (!el) return;
@@ -110,27 +135,29 @@ export function CropTool(p: {
 
   const at = (e: React.PointerEvent): Point => {
     const r = box.current!.getBoundingClientRect();
-    return [clamp((e.clientX - r.left) / r.width), clamp((e.clientY - r.top) / r.height)];
+    const u = clamp((e.clientX - r.left) / r.width);
+    return [p.flip ? 1 - u : u, clamp((e.clientY - r.top) / r.height)]; // zone retournée : gauche et droite inversées
   };
   const grab = (e: React.PointerEvent<HTMLElement>) => {
     e.currentTarget.setPointerCapture(e.pointerId);
     e.preventDefault();
-    drag.current = { from: at(e), rect };
+    drag.current = { from: at(e), frame };
   };
   const handleMove = (i: number) => (e: React.PointerEvent<HTMLElement>) => {
     if (!e.currentTarget.hasPointerCapture(e.pointerId) || !box.current) return;
-    if (p.locked) resize(i, at(e));
+    if (frame) resize(frame, i, at(e));
     else setPoint(i, at(e));
   };
   const bodyMove = (e: React.PointerEvent<HTMLElement>) => {
     const d = drag.current;
-    if (!e.currentTarget.hasPointerCapture(e.pointerId) || !box.current || !d) return;
+    if (!e.currentTarget.hasPointerCapture(e.pointerId) || !box.current || !d?.frame) return;
     const [u, v] = at(e);
-    moveRect(d.rect, u - d.from[0], v - d.from[1]);
+    moveFrame(d.frame, u - d.from[0], v - d.from[1]);
   };
   const arrow = (e: React.KeyboardEvent): Point | null => {
     const step = e.shiftKey ? 0.02 : 0.004;
-    const d: Record<string, Point> = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+    const x = p.flip ? -step : step; // zone retournée : la flèche droite va vers la droite de l'écran
+    const d: Record<string, Point> = { ArrowLeft: [-x, 0], ArrowRight: [x, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
     const delta = d[e.key];
     if (!delta) return null;
     e.preventDefault();
@@ -141,13 +168,17 @@ export function CropTool(p: {
     const d = arrow(e);
     if (!d) return;
     const [u, v] = handles[i];
-    if (p.locked) resize(i, [u + d[0], v + d[1]]);
+    if (frame) resize(frame, i, [u + d[0], v + d[1]]);
     else setPoint(i, [u + d[0], v + d[1]]);
   };
 
   return (
     <div className="at-stage" ref={stage}>
-      <div className="at-crop" ref={box} style={{ width: bw, height: bh, visibility: natural ? "visible" : "hidden" }}>
+      <div
+        className="at-crop"
+        ref={box}
+        style={{ width: bw, height: bh, visibility: natural ? "visible" : "hidden", transform: p.flip ? "scaleX(-1)" : undefined }}
+      >
         <img
           key={p.src}
           src={p.src}
@@ -173,18 +204,24 @@ export function CropTool(p: {
               {p.corners && <path d={`M0,0H100V100H0Z M${pts.split(" ").join(" L")}Z`} fillRule="evenodd" className="mask" />}
               <polygon points={pts} />
             </svg>
-            {p.locked && (
+            {frame && (
               <div
                 className="at-frame"
                 role="button"
                 tabIndex={0}
                 aria-label="Cadre : glisser ou flèches pour le déplacer"
-                style={{ left: `${rect.left * 100}%`, top: `${rect.top * 100}%`, width: `${(rect.right - rect.left) * 100}%`, height: `${(rect.bottom - rect.top) * 100}%` }}
+                style={{
+                  left: `${(frame!.cx / dw) * 100}%`,
+                  top: `${(frame!.cy / dh) * 100}%`,
+                  width: `${(frame!.w / dw) * 100}%`,
+                  height: `${(frame!.h / dh) * 100}%`,
+                  transform: `translate(-50%, -50%) rotate(${frame!.a}rad)`,
+                }}
                 onPointerDown={grab}
                 onPointerMove={bodyMove}
                 onKeyDown={(e) => {
                   const d = arrow(e);
-                  if (d) moveRect(rect, d[0], d[1]);
+                  if (d && frame) moveFrame(frame, d[0], d[1]);
                 }}
               />
             )}

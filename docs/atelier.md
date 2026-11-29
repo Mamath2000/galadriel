@@ -108,7 +108,8 @@ laisse le lot en l'état, on le reprend plus tard.
   (il est gardé dans `plan.json`).
 - **✕** sur une photo, ou la glisser dans **Mises de côté** : l'écarter ; **↩** ou la glisser dans la mosaïque : la
   reprendre. Les photos mises de côté ne sont pas exportées ; elles partent à l'archive à l'exécution du plan.
-- **⤢** : agrandir (← → pour naviguer, R / Maj+R pour tourner, X pour mettre de côté, Échap pour fermer).
+- **⤢** : agrandir (← → pour naviguer, R / Maj+R pour tourner, X pour mettre de côté, Échap pour fermer), avec
+  aussi **⇆** / **⇅** pour retourner la photo (miroir horizontal / vertical).
 - Taille des vignettes réglable (gardée dans le navigateur) ; chaque changement est enregistré aussitôt.
 
 | Raccourci (photo sélectionnée) | Action |
@@ -124,14 +125,19 @@ de côté). **Valider, suivante** rend la photo **vérifiée** : seules les vér
 - **Cadre** : à proportion fixe par défaut, **3:2** (puis 4:3, 1:1, 16:9), ou **Libre** (4 coins déplaçables à la
   souris, au doigt ou au clavier ; flèches, Maj : pas plus grand). Cadre fixe : glisser pour le déplacer, un coin pour
   le redimensionner depuis le coin opposé, **molette** pour l'agrandir ou le réduire autour de son centre, sans
-  déformation. La proportion suit le sens de la photo (3:2 devient 2:3 en portrait) ; **Pivoter le cadre** passe en
+  déformation. **Maj + molette** fait tourner le cadre (fixe ou libre) autour de son centre, 0,5° par cran, pour
+  redresser une photo prise de travers : il rétrécit au besoin pour rester dans l'image, et l'export le remet droit.
+  L'inclinaison est affichée, avec **Redresser** pour revenir à 0°. La proportion suit le sens de la photo (3:2 devient 2:3 en portrait) ; **Pivoter le cadre** passe en
   portrait ou en paysage. Le dernier choix est gardé dans le navigateur.
-- **D'une photo à la suivante**, les réglages restent en place : forme du cadre, support, noir et blanc. Une photo
-  jamais recadrée est **analysée** à son ouverture : le cadre fixe se place dans les bords détectés, avec une marge de
-  4 % pour ne pas mordre sur le fond ou la bordure du tirage ; rien de net trouvé : il reprend la place du cadre de la
-  photo précédente. **Détecter** relance la détection selon le support (Auto, Tirage, Diapo), **Image entière** annule
-  le recadrage. Les coins restent dans le repère de l'original : tourner l'image ne les change pas.
-- **Couleurs** : noir et blanc (appliqué à l'affichage, rendu à l'exécution du plan).
+- **D'une photo à la suivante**, tout reste en place : une photo jamais recadrée reprend **tel quel** le cadre de la
+  photo précédente (même place, même taille, même forme, libre ou fixe), le support et le noir et blanc ; si elle est
+  dans l'autre sens (portrait après paysage), le cadre est transposé : ses marges suivent, 3:2 devient 2:3. Seule la
+  première photo réglée est **analysée** : le cadre fixe se place dans les bords détectés, avec une marge de 4 % pour ne
+  pas mordre sur le fond ou la bordure du tirage. **Détecter** relance la détection à la demande selon le support
+  (Auto, Tirage, Diapo), **Image entière** annule le recadrage. Les coins restent dans le repère de l'original :
+  tourner l'image ne les change pas.
+- **Image** : noir et blanc, **⇆** miroir horizontal (gauche ↔ droite), **⇅** miroir vertical (haut ↔ bas), pour un
+  négatif ou une diapositive scannés à l'envers. Appliqués à l'affichage, rendus à l'exécution du plan.
 - **Description**, puis **tags** : une seule zone, avec la saisie d'un nouveau tag (et sa catégorie) puis tous les tags
   connus rangés par catégorie (Thème, Personne, Lieu) ; un clic ajoute ou retire un tag ; chaque catégorie se replie
   (elle ne montre alors que les tags appliqués). Les tags du groupe sont affichés grisés. **Mêmes tags que la
@@ -193,6 +199,7 @@ fichier existant ; la numérotation continue après le plus grand rang du dossie
   "corners": [[0.08, 0.11], [0.93, 0.09], [0.94, 0.9], [0.07, 0.92]],
   "crop_ratio": null,
   "rotate": 90,
+  "flip": false,
   "detect_mode": "paper",
   "bw": true,
   "source": null,
@@ -211,6 +218,7 @@ fichier existant ; la numérotation continue après le plus grand rang du dossie
 | `corners` | Coins normalisés (0..1) dans le repère de l'original, HG HD BD BG ; `null` = image entière |
 | `crop_ratio` | `null` = coins libres ; proportion verrouillée parmi `1:1`, `4:3`, `3:2`, `16:9` |
 | `rotate` | 0, 90, 180 ou 270, appliquée après le recadrage |
+| `flip` | Miroir horizontal, appliqué après la rotation ; le miroir vertical est enregistré comme miroir + 180° |
 | `detect_mode` | Détection des bords : `auto`, `paper` (tirage), `slide` (diapositive) |
 | `bw` | Rendu en noir et blanc |
 | `source` | `jpeg`, `raw`, ou `null` = automatique (le JPEG s'il y en a un, sinon le RAW) |

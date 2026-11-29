@@ -78,14 +78,15 @@ export function isPortrait(rect: Rect, [dw, dh]: [number, number]): boolean {
   return (rect.bottom - rect.top) * dh > (rect.right - rect.left) * dw;
 }
 
-/** Les coins forment-ils un rectangle droit de la proportion `ratio` (à 1 % près) ? */
+/** Les coins forment-ils un rectangle (droit ou incliné) de la proportion `ratio` (à 1 % près) ? */
 export function matchesRatio(corners: Point[] | null, r: number, ratio: number, size: [number, number]): boolean {
   if (!corners) return false;
-  const view = corners.map((c) => toView(c, r));
-  const b = bounds(view);
-  const straight = view.every(([u, v]) => (Math.abs(u - b.left) < 1e-4 || Math.abs(u - b.right) < 1e-4) && (Math.abs(v - b.top) < 1e-4 || Math.abs(v - b.bottom) < 1e-4));
-  const aspect = ((b.right - b.left) * size[0]) / ((b.bottom - b.top) * size[1]);
-  return straight && Math.abs(aspect / ratio - 1) < 0.01;
+  const view = orderCorners(corners.map((c) => toView(c, r)));
+  const [tl, tr, br, bl] = view.map(([u, v]) => [u * size[0], v * size[1]]);
+  const dot = (a: number[], b: number[], c: number[]) => (b[0] - a[0]) * (c[0] - a[0]) + (b[1] - a[1]) * (c[1] - a[1]);
+  const len = (a: number[], b: number[]) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const right = Math.abs(dot(tl, tr, bl)) < 1e-3 * len(tl, tr) * len(tl, bl) && Math.abs(dot(br, bl, tr)) < 1e-3 * len(br, bl) * len(br, tr);
+  return right && Math.abs(len(tl, tr) / len(tl, bl) / ratio - 1) < 0.01;
 }
 
 /** Marge laissée à l'intérieur des bords détectés (part de la zone, de chaque côté) : le cadre ne mord pas sur le
@@ -116,13 +117,104 @@ export function frameAt(zone: Rect, r: number, ratio: CropRatio, natural: [numbe
   return rectToCorners(fitRect(zone, ratioValue(ratio, portrait), viewSize(natural, r)), r);
 }
 
-/** Sens d'un cadre (en pixels affichés). */
+/** Sens d'un cadre (en pixels affichés), droit ou incliné. */
 export function framePortrait(corners: Point[] | null, r: number, natural: [number, number]): boolean {
-  return isPortrait(bounds((corners ?? FULL).map((c) => toView(c, r))), viewSize(natural, r));
+  if (!corners) return isPortrait(bounds(FULL), viewSize(natural, r));
+  const f = toFrame(corners.map((c) => toView(c, r)), viewSize(natural, r));
+  return f.h > f.w;
 }
 
 /** Le cadre est-il de la proportion `ratio`, dans un sens ou dans l'autre ? */
 export function hasRatio(corners: Point[] | null, r: number, ratio: CropRatio, natural: [number, number]): boolean {
   const size = viewSize(natural, r);
   return matchesRatio(corners, r, ratioValue(ratio, false), size) || matchesRatio(corners, r, ratioValue(ratio, true), size);
+}
+
+/** Coins remis dans l'ordre HG, HD, BD, BG (sens horaire à l'écran, en partant du coin le plus en haut à gauche). */
+export function orderCorners(points: Point[]): Point[] {
+  const cx = points.reduce((s, [x]) => s + x, 0) / points.length;
+  const cy = points.reduce((s, [, y]) => s + y, 0) / points.length;
+  const sorted = [...points].sort((a, b) => Math.atan2(a[1] - cy, a[0] - cx) - Math.atan2(b[1] - cy, b[0] - cx));
+  const start = sorted.reduce((best, p, i) => (p[0] + p[1] < sorted[best][0] + sorted[best][1] ? i : best), 0);
+  return [...sorted.slice(start), ...sorted.slice(0, start)];
+}
+
+/* --- cadre incliné (Maj + molette) : calculs en pixels de l'image affichée --- */
+
+type Px = [number, number];
+
+const toPx = (pts: Point[], [dw, dh]: [number, number]): Px[] => pts.map(([u, v]) => [u * dw, v * dh]);
+const fromPx = (pts: Px[], [dw, dh]: [number, number]): Point[] => pts.map(([x, y]) => [x / dw, y / dh]);
+const center = (pts: Px[]): Px => [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length];
+
+/** Rectangle du cadre fixe, éventuellement incliné : centre, largeur, hauteur (pixels affichés), angle (radians). */
+export interface Frame {
+  cx: number;
+  cy: number;
+  w: number;
+  h: number;
+  a: number;
+}
+
+/** Cadre à partir de ses coins affichés (0..1). */
+export function toFrame(view: Point[], size: [number, number]): Frame {
+  const [tl, tr, br, bl] = toPx(orderCorners(view), size);
+  const [cx, cy] = center([tl, tr, br, bl]);
+  const len = (a: Px, b: Px) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+  return {
+    cx,
+    cy,
+    w: (len(tl, tr) + len(bl, br)) / 2,
+    h: (len(tl, bl) + len(tr, br)) / 2,
+    a: Math.atan2(tr[1] - tl[1], tr[0] - tl[0]),
+  };
+}
+
+/** Coins affichés (0..1) d'un cadre, dans l'ordre HG HD BD BG du cadre. */
+export function frameView(f: Frame, size: [number, number]): Point[] {
+  const [c, s] = [Math.cos(f.a), Math.sin(f.a)];
+  const at = (x: number, y: number): Px => [f.cx + x * c - y * s, f.cy + x * s + y * c];
+  const [w, h] = [f.w / 2, f.h / 2];
+  return fromPx([at(-w, -h), at(w, -h), at(w, h), at(-w, h)], size);
+}
+
+export const insideImage = (view: Point[]) => view.every(([u, v]) => u >= -1e-6 && u <= 1 + 1e-6 && v >= -1e-6 && v <= 1 + 1e-6);
+
+/** Plus grand facteur (≤ 1) qui garde les points, réduits autour de leur centre, dans l'image. */
+function fitScale(pts: Px[], [dw, dh]: [number, number]): number {
+  const [cx, cy] = center(pts);
+  let k = 1;
+  for (const [x, y] of pts) {
+    const [ox, oy] = [x - cx, y - cy];
+    if (ox > 0) k = Math.min(k, (dw - cx) / ox);
+    if (ox < 0) k = Math.min(k, cx / -ox);
+    if (oy > 0) k = Math.min(k, (dh - cy) / oy);
+    if (oy < 0) k = Math.min(k, cy / -oy);
+  }
+  return Math.max(0, k);
+}
+
+/** Points affichés tournés de `angle` (radians) autour de leur centre, réduits au besoin pour rester dans l'image. */
+export function rotateView(view: Point[], angle: number, size: [number, number]): Point[] {
+  const pts = toPx(view, size);
+  const [cx, cy] = center(pts);
+  const [c, s] = [Math.cos(angle), Math.sin(angle)];
+  const turned: Px[] = pts.map(([x, y]) => [cx + (x - cx) * c - (y - cy) * s, cy + (x - cx) * s + (y - cy) * c]);
+  const k = fitScale(turned, size);
+  return fromPx(turned.map(([x, y]) => [cx + (x - cx) * k, cy + (y - cy) * k]), size);
+}
+
+/** Inclinaison d'un cadre en degrés (bord du haut), entre -45 et 45. */
+export function tilt(corners: Point[] | null, r: number, natural: [number, number]): number {
+  if (!corners) return 0;
+  const f = toFrame(corners.map((c) => toView(c, r)), viewSize(natural, r));
+  return (f.a * 180) / Math.PI;
+}
+
+/** Cadre remis droit (inclinaison annulée autour de son centre), réduit au besoin pour rester dans l'image. */
+export function straighten(corners: Point[], r: number, natural: [number, number]): Point[] {
+  const size = viewSize(natural, r);
+  const view = corners.map((c) => toView(c, r));
+  const a = toFrame(view, size).a;
+  return orderCorners(rotateView(view, -a, size).map(([u, v]) => fromView([clamp(u), clamp(v)], r)));
 }

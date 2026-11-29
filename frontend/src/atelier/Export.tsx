@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { fmt, photos } from "../library/api";
 import { href } from "../router";
-import { atelier, formatGroupDate, type ExportFile, type ExportGroup, type ExportPreview, type Group, type RunStatus } from "./api";
+import { atelier, formatGroupDate, photoTransform, type ExportFile, type ExportGroup, type ExportPreview, type Group, type RunStatus } from "./api";
 import "./atelier.css";
 import { Steps } from "./Steps";
 
@@ -157,7 +157,7 @@ function GroupCard({ group: g, ready }: { group: ExportGroup; ready: boolean }) 
                 src={atelier.thumb(f.id)}
                 alt=""
                 loading="lazy"
-                style={{ transform: f.rotate ? `rotate(${f.rotate}deg)` : undefined, filter: f.bw ? "grayscale(1)" : undefined }}
+                style={{ transform: photoTransform(f), filter: f.bw ? "grayscale(1)" : undefined }}
               />
               <span className="at-num">{f.file.split(" - ").pop()?.replace(/\.jpg$/, "")}</span>
               {(f.own_date || f.own_place) && <span className="at-own">{f.own_date ? f.date : f.place}</span>}

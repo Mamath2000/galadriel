@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { href } from "../router";
-import { atelier, STATE_LABEL, type AtelierPhoto, type LotSummary } from "./api";
+import { atelier, photoTransform, STATE_LABEL, type AtelierPhoto, type LotSummary } from "./api";
 
 const LOT_KEY = "galadriel.atelier.lot";
 
@@ -101,7 +101,7 @@ export function TileImage({ photo }: { photo: AtelierPhoto }) {
       loading="lazy"
       draggable={false}
       className={photo.rotate % 180 ? "turned" : undefined}
-      style={{ transform: photo.rotate ? `rotate(${photo.rotate}deg)` : undefined, filter: photo.bw ? "grayscale(1)" : undefined }}
+      style={{ transform: photoTransform(photo), filter: photo.bw ? "grayscale(1)" : undefined }}
     />
   );
 }
@@ -143,7 +143,7 @@ export function Lightbox(p: {
           src={atelier.image(photo.id)}
           alt=""
           className={photo.rotate % 180 ? "turned" : undefined}
-          style={{ transform: photo.rotate ? `rotate(${photo.rotate}deg)` : undefined, filter: photo.bw ? "grayscale(1)" : undefined }}
+          style={{ transform: photoTransform(photo), filter: photo.bw ? "grayscale(1)" : undefined }}
           onClick={(e) => e.stopPropagation()}
         />
         <button className="at-nav prev" aria-label="Photo précédente" disabled={p.index === 0} onClick={(e) => { e.stopPropagation(); p.onIndex(p.index - 1); }}>‹</button>

@@ -29,9 +29,17 @@ export function Sort({ id }: { id: string }) {
 
   const turn = (p: AtelierPhoto, by: number) => {
     if (p.error) return;
-    const rotate = (p.rotate + by) % 360;
+    // Photo retournée (miroir) : tourner à gauche à l'écran = tourner à droite avant le miroir.
+    const rotate = (p.rotate + (p.flip ? 360 - by : by)) % 360;
     put(p.id, { rotate });
     saver.queue(p.id, { rotate });
+  };
+  /** Miroir horizontal ; vertical = miroir + demi-tour. */
+  const mirror = (p: AtelierPhoto, vertical: boolean) => {
+    if (p.error) return;
+    const patch = { flip: !p.flip, rotate: vertical ? (p.rotate + 180) % 360 : p.rotate };
+    put(p.id, patch);
+    saver.queue(p.id, patch);
   };
   const setAside = (p: AtelierPhoto, out: boolean) => {
     if (p.error) return;
@@ -222,6 +230,8 @@ export function Sort({ id }: { id: string }) {
             <>
               <button className="btn" onClick={() => turn(p, LEFT)}>↺ Gauche</button>
               <button className="btn" onClick={() => turn(p, RIGHT)}>↻ Droite</button>
+              <button className="btn" onClick={() => mirror(p, false)} title="Miroir horizontal">⇆ Inverser</button>
+              <button className="btn" onClick={() => mirror(p, true)} title="Miroir vertical">⇅ Inverser</button>
               <button className="btn" onClick={() => setAside(p, true)}>✕ Mettre de côté</button>
             </>
           )}

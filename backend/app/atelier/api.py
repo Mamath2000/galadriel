@@ -18,6 +18,7 @@ from sqlalchemy import select
 
 from .. import geo
 from ..db.models import Photo
+from ..errors import first_error
 from ..geo.recent import RecentPlaces
 from ..images import DETECT_MODES, RAW_EXTS, detect_corners, is_supported
 from ..metadata import exiftool_available
@@ -39,6 +40,7 @@ class PhotoPatch(BaseModel):
     corners: list[tuple[float, float]] | None = None  # None = image entière
     crop_ratio: CropRatio | None = None
     rotate: int | None = None
+    flip: bool | None = None
     detect_mode: str | None = None
     bw: bool | None = None
     source: Source | None = None  # None = automatique
@@ -107,6 +109,7 @@ def _photo_out(e: PhotoEntry, plan: Plan, rank: int | None = None) -> dict:
         "corners": d.corners,
         "crop_ratio": d.crop_ratio,
         "rotate": d.rotate,
+        "flip": d.flip,
         "detect_mode": d.detect_mode,
         "bw": d.bw,
         "source": d.source.value if d.source else None,
@@ -194,6 +197,7 @@ def _prepared_out(p: Prepared) -> dict:
                 "source": "raw" if it.entry.source_file.suffix.lower() in RAW_EXTS else "jpeg",
                 "cropped": it.entry.data.corners is not None,
                 "rotate": it.entry.data.rotate,
+                "flip": it.entry.data.flip,
                 "bw": it.entry.data.bw,
             }
             for i, it in enumerate(p.items)
@@ -641,13 +645,7 @@ def create_router(
     return r
 
 
-def _first_error(e: ValueError) -> str:
-    """Message lisible d'une erreur de validation (premier message de pydantic, sans le contexte)."""
-    errors = getattr(e, "errors", None)
-    if callable(errors):
-        msg = errors()[0]["msg"]
-        return msg.removeprefix("Value error, ")
-    return str(e)
+_first_error = first_error  # nom historique dans ce module
 
 
 def _remove(plan: Plan, key: str) -> None:

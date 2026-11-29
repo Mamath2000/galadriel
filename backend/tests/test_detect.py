@@ -52,3 +52,26 @@ def test_upright_rectangle_is_a_plain_crop(tmp_path):
     img = Image.new("RGB", (200, 100), (10, 20, 30))
     out = warp_quad(img, [(0.1, 0.2), (0.9, 0.2), (0.9, 0.8), (0.1, 0.8)])
     assert out.size == (160, 60) and out.getpixel((5, 5)) == (10, 20, 30)
+
+
+def test_warp_tilted_frame_straightens():
+    """Cadre incliné (Maj + molette) : redressé à l'export, à la taille du cadre."""
+    import math
+
+    from app.images import warp_quad
+
+    img = Image.new("RGB", (1200, 900), (0, 0, 0))
+    cx, cy, w, h, a = 600, 450, 600, 400, math.radians(5)
+    c, s = math.cos(a), math.sin(a)
+    pts = [
+        (cx + x * c - y * s, cy + x * s + y * c)
+        for x, y in ((-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2))
+    ]
+    from PIL import ImageDraw
+
+    ImageDraw.Draw(img).polygon(pts, fill=(200, 200, 200))
+    out = warp_quad(img, [(x / 1200, y / 900) for x, y in pts])
+    assert abs(out.width - w) <= 2 and abs(out.height - h) <= 2
+    # Redressé : les bords du résultat sont dans le rectangle clair (pas de noir dans les coins).
+    for x, y in ((5, 5), (out.width - 6, 5), (5, out.height - 6), (out.width - 6, out.height - 6)):
+        assert sum(out.getpixel((x, y))) > 400

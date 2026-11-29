@@ -167,3 +167,11 @@ def test_group_tags_and_place(client, photos):
         p["group"]["tags"] == [{"category": "place", "name": "Berry"}] and p["tags"] == []
     )  # rien d'écrit dans la photo
     assert client.patch(f"/api/atelier/groups/{g['id']}", json={"tags": [{"name": ""}]}).status_code == 422
+
+
+def test_invalid_group_message_is_readable(client, photos):
+    r = client.post(
+        "/api/atelier/groups",
+        json={"date": "1972", "label": "A", "tags": [{"name": "Ninette", "category": "person", "count": 3}]},
+    )
+    assert r.status_code == 422 and r.json()["detail"] == "tags.0.count : champ inconnu"

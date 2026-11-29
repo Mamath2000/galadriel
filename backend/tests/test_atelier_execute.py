@@ -238,3 +238,20 @@ def test_refusals(client, settings):
 def test_status_before_any_run(settings):
     client = TestClient(create_app(settings))
     assert client.get("/api/atelier/execute").json() == {"running": False, "status": None}
+
+
+def test_render_flip(settings):
+    """Miroir horizontal appliqué après la rotation : un coin rouge en haut à gauche passe en haut à droite."""
+    from app.atelier import Atelier
+
+    lot = settings.atelier / LOT
+    lot.mkdir(parents=True)
+    img = Image.new("RGB", (40, 20), (0, 0, 0))
+    img.putpixel((0, 0), (255, 0, 0))
+    img.save(lot / "f.png")
+    (lot / "f.json").write_text(json.dumps({"version": 1, "flip": True}))
+    out = execute.render(Atelier(settings.atelier).photo(f"{LOT}/f"))
+    assert out.getpixel((39, 0)) == (255, 0, 0) and out.getpixel((0, 0)) == (0, 0, 0)
+    (lot / "f.json").write_text(json.dumps({"version": 1, "flip": True, "rotate": 180}))  # miroir vertical
+    out = execute.render(Atelier(settings.atelier).photo(f"{LOT}/f"))
+    assert out.getpixel((0, 19)) == (255, 0, 0)

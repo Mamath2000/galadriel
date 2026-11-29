@@ -27,7 +27,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
-from PIL import Image
+from PIL import Image, ImageOps
 from sqlalchemy import select
 
 from ..db import Database
@@ -158,7 +158,7 @@ def discarded_to_archive(atelier: Atelier) -> dict[str, list[PhotoEntry]]:
 
 
 def render(entry: PhotoEntry) -> Image.Image:
-    """Image finale : source (JPEG, ou RAW développé), recadrage, rotation, noir et blanc."""
+    """Image finale : source (JPEG, ou RAW développé), recadrage, rotation, miroir, noir et blanc."""
     img, source = load_image_ex(entry.source_file)
     if source == "preview":
         raise ExportError("RAW non développable (seul son aperçu intégré est lisible)")
@@ -166,6 +166,8 @@ def render(entry: PhotoEntry) -> Image.Image:
     if d.corners:
         img = warp_quad(img, d.corners)
     img = rotate_image(img, d.rotate)
+    if d.flip:
+        img = ImageOps.mirror(img)
     if d.bw:
         img = img.convert("L")  # luminance, comme le filtre `grayscale` de l'aperçu
     return img
