@@ -14,7 +14,7 @@ les chemins sous `/data`.
 | Variable | Défaut | Image Docker | Rôle |
 |---|---|---|---|
 | `GALADRIEL_INBOX` | `./data/inbox` | `/data/inbox` | Boîte d'arrivée (scans bruts : DNG, JPG, HEIC…), alimentée par Syncthing |
-| `GALADRIEL_DATA` | `./data/state` | `/data/state` | État de l'application : base SQLite, miniatures (`thumbs/`), aperçus, sauvegardes JSON |
+| `GALADRIEL_DATA` | `./data/state` | `/data/state` | État de l'application : base SQLite, miniatures (`thumbs/`), aperçus, sauvegardes JSON, lieux récents (`places.json`), fichiers GeoNames (`geonames/`) |
 | `GALADRIEL_LIBRARY` | `./data/library` | `/data/library` | Bibliothèque de photos et destination des JPEG exportés, indexée par la base |
 | `GALADRIEL_ATELIER` | `./data/atelier` | `/data/atelier` | [Atelier d'import](atelier.md) : lots en cours, JSON à côté de chaque photo, `plan.json` des groupes |
 | `GALADRIEL_ARCHIVE` | `./data/archive` | `/data/archive` | Originaux, RAW et JSON des photos exportées ou écartées, jamais modifiés |

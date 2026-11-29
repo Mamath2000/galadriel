@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { fmt, photos as nPhotos, type TagRef } from "../library/api";
 import { useKnownTags, type KnownTag } from "../library/tags";
 import { href } from "../router";
-import { atelier, formatGroupDate, groupDate, type AtelierPhoto, type Group, type LotSummary } from "./api";
+import { atelier, formatGroupDate, groupDate, type AtelierPhoto, type Geo, type Group, type LotSummary } from "./api";
 import "./atelier.css";
 import { Steps } from "./Steps";
+import { PlaceInput, type PlaceValue } from "./PlaceInput";
 import { TagZone } from "./TagZone";
 
 /** Atelier, étape 4 : photos vérifiées à gauche (sélection), groupes à droite (création, affectation). Les lots qui
@@ -208,6 +209,7 @@ export function Regroup() {
                     {g.lots > 1 && ` · ${g.lots} lots`}
                     {` · ${formatGroupDate(g.date)}`}
                     {g.place && ` · ${g.place}`}
+                    {g.geo && <span className="at-gps" title={g.geo.label ?? ""}> GPS</span>}
                   </span>
                 </div>
                 <button className="icon-btn small" aria-label={`Supprimer le groupe ${g.name}`} title="Supprimer le groupe" disabled={busy} onClick={() => remove(g)}>
@@ -304,11 +306,11 @@ function NewGroup(p: {
   busy: boolean;
   count: number;
   known: KnownTag[];
-  onCreate: (body: { date: string; label: string; place: string | null; tags: TagRef[] }) => Promise<boolean>;
+  onCreate: (body: { date: string; label: string; place: string | null; geo: Geo | null; tags: TagRef[] }) => Promise<boolean>;
 }) {
   const [date, setDate] = useState<[string, string, string]>(["", "", ""]);
   const [label, setLabel] = useState("");
-  const [place, setPlace] = useState("");
+  const [place, setPlace] = useState<PlaceValue>({ place: "", geo: null });
   const [tags, setTags] = useState<TagRef[]>([]);
   const iso = groupDate(...date);
   const name = label.trim().replace(/\s+/g, " ");
@@ -316,9 +318,10 @@ function NewGroup(p: {
 
   const submit = async () => {
     if (!valid || p.busy) return;
-    if (await p.onCreate({ date: iso!, label: name, place: place.trim() || null, tags })) {
+    const pl = place.place.trim() || null;
+    if (await p.onCreate({ date: iso!, label: name, place: pl, geo: pl ? place.geo : null, tags })) {
       setLabel("");
-      setPlace("");
+      setPlace({ place: "", geo: null });
       setTags([]);
       setDate([date[0], "", ""]); // l'année sert souvent au groupe suivant
     }
@@ -340,10 +343,10 @@ function NewGroup(p: {
           <input className="at-input" value={label} maxLength={80} onChange={(e) => setLabel(e.target.value)} />
         </label>
       </div>
-      <label className="at-field">
+      <div className="at-field">
         Lieu (facultatif, pour toutes les photos du groupe)
-        <input className="at-input" value={place} maxLength={200} onChange={(e) => setPlace(e.target.value)} />
-      </label>
+        <PlaceInput value={place} onChange={setPlace} disabled={p.busy} />
+      </div>
       <div className="at-field">
         Tags (facultatif, pour toutes les photos du groupe)
         <TagZone id="new" value={tags} onChange={setTags} known={p.known} disabled={p.busy} />
@@ -364,23 +367,24 @@ function GroupEdit(p: {
   group: Group;
   known: KnownTag[];
   busy: boolean;
-  onSave: (body: { place: string | null; tags: TagRef[] }) => void;
+  onSave: (body: { place: string | null; geo: Geo | null; tags: TagRef[] }) => void;
   onCancel: () => void;
 }) {
-  const [place, setPlace] = useState(p.group.place ?? "");
+  const [place, setPlace] = useState<PlaceValue>({ place: p.group.place ?? "", geo: p.group.geo });
   const [tags, setTags] = useState<TagRef[]>(p.group.tags);
   return (
     <form
       className="at-own-form"
       onSubmit={(e) => {
         e.preventDefault();
-        p.onSave({ place: place.trim() || null, tags });
+        const pl = place.place.trim() || null;
+        p.onSave({ place: pl, geo: pl ? place.geo : null, tags });
       }}
     >
-      <label className="at-field">
+      <div className="at-field">
         Lieu, pour toutes les photos du groupe
-        <input className="at-input" value={place} maxLength={200} autoFocus onChange={(e) => setPlace(e.target.value)} />
-      </label>
+        <PlaceInput value={place} onChange={setPlace} disabled={p.busy} autoFocus />
+      </div>
       <div className="at-field">
         Tags, pour toutes les photos du groupe
         <TagZone id={`edit-${p.group.id}`} value={tags} onChange={setTags} known={p.known} disabled={p.busy} />

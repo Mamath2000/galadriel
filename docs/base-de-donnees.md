@@ -91,17 +91,15 @@ Dans le conteneur : `python -m app.db export|import|rebuild` (même effet).
 Les migrations sont appliquées au démarrage de l'API (`make db-upgrade` pour le faire à la main) ;
 `make db-check` vérifie que les modèles et les fichiers de migration concordent.
 
-:::note Avant la première publication
-Tant que l'application n'est pas publiée, il n'y a **qu'une migration initiale**, régénérée quand le schéma change
-plutôt que complétée par des migrations successives :
+:::note Une migration par changement de schéma
+Chaque changement des modèles ajoute une migration, appliquée au démarrage : une base existante se met à jour sans
+être recréée, albums et favoris compris.
 
 ```bash
-rm backend/app/db/migrations/versions/2*.py
-make db-revision MSG="schema initial"
-make db-export    # avant de changer les modèles, pour garder albums et favoris
-make db-reset     # recrée la base locale
-make scan         # réindexe la bibliothèque
+make db-revision MSG="lieux GeoNames"   # génère la migration depuis les modèles (à relire)
+make db-check                           # modèles et migrations concordent
 ```
 
-Une base créée avant la régénération refuse de démarrer avec un message qui renvoie vers ces commandes.
+Jusqu'au 2026-11-29, la migration initiale était régénérée à chaque changement ; depuis les lieux GeoNames
+(homelab#414), les migrations se suivent.
 :::

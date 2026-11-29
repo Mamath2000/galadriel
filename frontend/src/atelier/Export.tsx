@@ -142,6 +142,7 @@ function GroupCard({ group: g, ready }: { group: ExportGroup; ready: boolean }) 
           <span className="at-meta">
             {formatGroupDate(g.date)}
             {g.place && ` · ${g.place}`}
+            {g.geo && " (GPS)"}
             {tags.length > 0 && ` · tags : ${tags.join(", ")}`}
           </span>
         </div>
@@ -185,7 +186,7 @@ function details(f: ExportFile, groupTags: string[]): string {
   return [
     f.file,
     `Date : ${f.date}${f.own_date ? " (propre à la photo)" : ""}`,
-    `Lieu : ${f.place ?? "—"}${f.own_place ? " (propre à la photo)" : ""}`,
+    `Lieu : ${f.place ?? "—"}${f.own_place ? " (propre à la photo)" : ""}${f.geo ? ` · GPS ${f.geo.lat.toFixed(4)}, ${f.geo.lon.toFixed(4)}` : ""}`,
     own.length ? `Autres tags : ${own.join(", ")}` : null,
     f.description ? `Description : ${f.description}` : null,
     [f.source === "raw" ? "RAW développé" : "JPEG", f.cropped && "recadrée", f.rotate && `tournée de ${f.rotate}°`, f.bw && "noir et blanc"].filter(Boolean).join(", "),

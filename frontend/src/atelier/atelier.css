@@ -279,3 +279,24 @@ p.at-warn { margin: 0; }
 .tag.small { padding: 2px 8px; font-size: 11px; }
 .at-self-start { align-self: flex-start; }
 .at-grouptags { padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line); background: var(--card); }
+
+/* --- lieu avec suggestions (GeoNames, lieux récents) --- */
+.at-place { position: relative; min-width: 0; }
+.at-place-input { position: relative; display: flex; }
+.at-place-input .at-input { flex: 1; min-width: 0; width: 100%; padding-right: 48px; }
+.at-place-pin {
+  position: absolute; right: 8px; top: 50%; transform: translateY(-50%); padding: 1px 6px; border-radius: 6px;
+  background: var(--accent-bg); color: var(--accent); font-size: 10px; font-weight: 700; letter-spacing: .04em;
+}
+.at-place-list {
+  position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px); margin: 0; padding: 4px; list-style: none;
+  max-height: 280px; overflow-y: auto; border-radius: 10px; border: 1px solid var(--line-3); background: var(--card);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
+}
+.at-place-list button {
+  width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 6px 10px;
+  border: 0; border-radius: 7px; background: none; color: var(--text); text-align: left; cursor: pointer; font-size: 13px;
+}
+.at-place-list button:hover, .at-place-list button.on { background: var(--active); }
+.at-place-note { padding: 6px 10px; }
+.at-gps { color: var(--accent); font-size: 10px; font-weight: 700; }

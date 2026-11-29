@@ -22,10 +22,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from ..images import DETECT_MODES, RAW_EXTS, is_supported
-from .groups import Group, PartialDate, PhotoTag, Plan, check_photo_key
+from .groups import Geo, Group, PartialDate, PhotoTag, Plan, check_photo_key
 
 PHOTO_VERSION = 1
 PLAN_FILE = "plan.json"
@@ -76,6 +76,7 @@ class PhotoFile(BaseModel):
     description: str | None = None
     date: PartialDate | None = None
     place: str | None = Field(None, max_length=200)
+    geo: Geo | None = None  # coordonnées du lieu propre à la photo ; jamais sans lieu
 
     @field_validator("version")
     @classmethod
@@ -117,9 +118,21 @@ class PhotoFile(BaseModel):
     def _blank_is_none(cls, v: str | None) -> str | None:
         return v.strip() or None if v else None
 
+    @model_validator(mode="after")
+    def _check_geo(self) -> PhotoFile:
+        if self.geo and not self.place:
+            raise ValueError("coordonnées sans lieu")
+        return self
+
     def effective(self, group: Group | None) -> tuple[PartialDate | None, str | None]:
         """Date et lieu de la photo : les siens s'ils sont renseignés, sinon ceux du groupe."""
         return (self.date or (group.date if group else None), self.place or (group.place if group else None))
+
+    def effective_geo(self, group: Group | None) -> Geo | None:
+        """Coordonnées du lieu retenu : celles du lieu propre à la photo, sinon celles du lieu du groupe."""
+        if self.place:
+            return self.geo
+        return group.geo if group else None
 
     def without_group_values(self, group: Group | None) -> PhotoFile:
         """Copie sans la date ni le lieu qui reprennent ceux du groupe (à appliquer avant écriture)."""
@@ -128,7 +141,8 @@ class PhotoFile(BaseModel):
         return self.model_copy(
             update={
                 "date": None if self.date == group.date else self.date,
-                "place": None if self.place == group.place else self.place,
+                "place": None if self.place == group.place and self.geo == group.geo else self.place,
+                "geo": None if self.place == group.place and self.geo == group.geo else self.geo,
             }
         )
 

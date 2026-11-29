@@ -58,7 +58,13 @@ def main(argv: list[str] | None = None) -> int:
                 def scan(d: Database) -> dict:
                     return Scanner(d, settings.library, settings.thumbs).scan().as_dict()
 
-                print(json.dumps(backup.rebuild(db, backups, scan=scan), ensure_ascii=False))
+                result = backup.rebuild(db, backups, scan=scan)
+                # Lieux GeoNames : données de référence, réimportées depuis le cache (même choix de pays).
+                from ..geo import geonames
+
+                geo = geonames.reload_last(db, settings.data / "geonames")
+                result["geonames"] = geo.as_dict() if geo else None
+                print(json.dumps(result, ensure_ascii=False))
     finally:
         db.dispose()
     return 0

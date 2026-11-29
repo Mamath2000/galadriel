@@ -1,6 +1,6 @@
 # Makefile pour Galadriel — `make` ou `make help` liste les commandes
 .PHONY: help install dev start stop logs demo lint fmt test build check clean docker-build version \
-        db-upgrade db-check db-revision db-reset db-export db-import db-rebuild scan bench
+        db-upgrade db-check db-revision db-reset db-export db-import db-rebuild scan bench geonames-import
 .DEFAULT_GOAL := help
 
 VERSION := $(shell cat VERSION 2>/dev/null || echo 0.1.0)
@@ -70,13 +70,20 @@ demo: ## Dépose 3 scans fictifs dans la boîte d'arrivée (data/inbox) pour voi
 scan: ## Indexe la bibliothèque (incrémental, reprenable) et prépare les miniatures ; make scan [THUMBS=0]
 	@$(RUN_ENV) cd backend && $(PY) -m app.library scan $(if $(filter 0,$(THUMBS)),--no-thumbs)
 
+# Lieux GeoNames (hors ligne) : pays complets (lieux habités) + villes du monde (> 500 habitants). Fichiers gardés en
+# cache dans data/state/geonames ; REFRESH=1 les retélécharge (mise à jour). Données GeoNames, licence CC BY 4.0.
+COUNTRIES ?= FR
+CITIES    ?= cities500
+geonames-import: ## Importe les lieux GeoNames dans l'index (coordonnées GPS des lieux) : make geonames-import [COUNTRIES=FR,BE] [REFRESH=1]
+	@$(RUN_ENV) cd backend && $(PY) -m app.geo import --countries "$(COUNTRIES)" --cities "$(CITIES)" $(if $(filter 1,$(REFRESH)),--refresh)
+
 PHOTOS ?= 50000
 bench: ## Temps de réponse de l'API sur une bibliothèque fictive (index seul) : make bench [PHOTOS=50000]
 	@cd backend && $(PY) ../tools/bench_library.py --photos $(PHOTOS)
 
 # --- Base de données (index de la bibliothèque) ------------------------------
-# Tant que l'application n'est pas publiée : une seule migration initiale, régénérée quand le schéma change
-# (supprimer backend/app/db/migrations/versions/*.py, make db-revision MSG="schema initial", make db-reset).
+# Chaque changement de schéma ajoute une migration (make db-revision MSG="..."), appliquée au démarrage de l'API :
+# une base existante se met à jour sans être recréée (règle depuis le 2026-11-29, homelab#414).
 
 db-upgrade: ## Applique les migrations (aussi fait au démarrage de l'API)
 	@$(RUN_ENV) cd backend && $(PY) -m app.db upgrade

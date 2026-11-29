@@ -5,6 +5,22 @@ export type PhotoState = "todo" | "checked" | "discarded";
 export type DetectMode = "auto" | "paper" | "slide";
 export type CropRatio = "1:1" | "4:3" | "3:2" | "16:9";
 
+/** Coordonnées d'un lieu (GeoNames ou lieu déjà utilisé) : écrites en GPS à l'export. */
+export interface Geo {
+  lat: number;
+  lon: number;
+  id?: number | null; // geonameid
+  label?: string | null; // « Neuville-de-Poitou — Vienne »
+}
+
+/** Lieu proposé : `used` = choisi récemment ou déjà utilisé (atelier, bibliothèque). */
+export interface PlaceChoice {
+  place: string;
+  label: string;
+  geo: Geo;
+  used: boolean;
+}
+
 export interface InboxLot {
   id: string;
   name: string | null; // null : fichiers posés à la racine de la boîte d'arrivée
@@ -61,12 +77,13 @@ export interface AtelierPhoto {
   description: string | null;
   date: string | null;
   place: string | null;
-  group: { id: string; name: string; date: string; place: string | null; tags: TagRef[] } | null;
+  geo: Geo | null; // coordonnées du lieu propre à la photo
+  group: { id: string; name: string; date: string; place: string | null; geo: Geo | null; tags: TagRef[] } | null;
   error: string | null; // JSON illisible
 }
 
 export type PhotoPatch = Partial<
-  Pick<AtelierPhoto, "state" | "corners" | "crop_ratio" | "rotate" | "detect_mode" | "bw" | "source" | "tags" | "description" | "date" | "place">
+  Pick<AtelierPhoto, "state" | "corners" | "crop_ratio" | "rotate" | "detect_mode" | "bw" | "source" | "tags" | "description" | "date" | "place" | "geo">
 >;
 
 export interface Group {
@@ -76,6 +93,7 @@ export interface Group {
   date: string; // `1987-07-xx`
   label: string;
   place: string | null;
+  geo: Geo | null; // coordonnées du lieu : GPS des photos à l'export
   tags: TagRef[]; // appliqués à toutes les photos du groupe à l'export
   photos: string[]; // dans l'ordre d'export
   missing: string[]; // clés sans image
@@ -93,6 +111,7 @@ export interface ExportFile {
   file: string; // `1987-07-xx - Vacances - 001.jpg`
   date: string; // `1987-07-xx`
   place: string | null;
+  geo: Geo | null;
   own_date: boolean;
   own_place: boolean;
   tags: TagRef[];
@@ -109,6 +128,7 @@ export interface ExportGroup {
   path: string;
   date: string;
   place: string | null;
+  geo: Geo | null;
   tags: TagRef[];
   exists: boolean;
   first: number;
@@ -152,6 +172,7 @@ export interface GroupBody {
   date?: string;
   label?: string;
   place?: string | null;
+  geo?: Geo | null;
   tags?: TagRef[];
 }
 
@@ -192,6 +213,8 @@ export const atelier = {
     call<ExportPreview>(`${base}/execute/preview${groups?.length ? `?${groups.map((g) => `group=${encodeURIComponent(g)}`).join("&")}` : ""}`),
   execute: (groups: string[] | null) => call<RunStatus>(`${base}/execute`, json("POST", { groups })),
   runStatus: () => call<RunStatus>(`${base}/execute`),
+  places: (q: string, limit = 8) =>
+    call<{ available: boolean; places: PlaceChoice[] }>(`${base}/places?${new URLSearchParams({ q, limit: String(limit) })}`),
   thumb: (id: string) => `${base}/photos/${id}/thumb`,
   image: (id: string) => `${base}/photos/${id}/image`,
 };

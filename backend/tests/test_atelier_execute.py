@@ -68,7 +68,13 @@ def test_export_group(client, settings):
     )
     c = put(settings, LOT, "c")  # à vérifier : reste dans l'atelier et dans le groupe
     put(settings, LOT, "d")  # hors groupe
-    g = group(client, [b, a], place="Bretagne", tags=[{"category": "theme", "name": "vacances"}, {"name": "Plage"}])
+    g = group(
+        client,
+        [b, a],
+        place="Bretagne",
+        geo={"lat": 47.48, "lon": -3.12, "id": 2979683},
+        tags=[{"category": "theme", "name": "vacances"}, {"name": "Plage"}],
+    )
     plan = json.loads((settings.atelier / "plan.json").read_text())
     plan["groups"][0]["photos"].append(f"{LOT}/c")  # repassée à vérifier après le regroupement
     (settings.atelier / "plan.json").write_text(json.dumps(plan))
@@ -97,8 +103,13 @@ def test_export_group(client, settings):
     assert m["XMP:Location"] == "Quiberon"
     # Tags du groupe puis de la photo, sans doublon (« Plage » du groupe l'emporte sur « plage »).
     assert set(m["XMP:Subject"]) == {"vacances", "Plage", "Paul"} and "Personnes|Paul" in m["XMP:HierarchicalSubject"]
+    assert "Composite:GPSLatitude" not in m  # lieu propre à la photo, sans coordonnées : pas de GPS
     m = meta(second)
     assert str(m["XMP:DateCreated"]) in ("1987:07", "1987-07") and m["XMP:Location"] == "Bretagne"
+    gps = subprocess.run(
+        ["exiftool", "-n", "-s3", "-GPSLatitude", "-GPSLongitude", str(second)], capture_output=True, text=True
+    ).stdout.split()
+    assert [round(float(v), 4) for v in gps] == [47.48, -3.12]  # coordonnées du lieu du groupe
     assert m["XMP:Description"] == "Sur la jetée"
     with Image.open(second) as img:  # recadrée, pivotée (portrait), noir et blanc
         assert img.mode == "L" and img.height > img.width and img.height < 1200
@@ -111,6 +122,7 @@ def test_export_group(client, settings):
         assert rows[1].date_precision == DatePrecision.MONTH and rows[0].place == "Quiberon"
         assert {t.name for t in rows[0].tags} == {"vacances", "Plage", "Paul"}
         assert {t.name for t in rows[1].tags} == {"vacances", "Plage"}
+        assert (round(rows[1].lat, 4), round(rows[1].lon, 4)) == (47.48, -3.12) and rows[0].lat is None
     assert (settings.thumbs / rows[0].uid[:2] / f"{rows[0].uid}-320.webp").is_file()
 
     # Archive : originaux et JSON ; l'atelier garde la photo à vérifier et celle hors groupe.

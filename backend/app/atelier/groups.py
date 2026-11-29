@@ -89,6 +89,17 @@ class PhotoTag(BaseModel):
     name: str = Field(min_length=1, max_length=255)
 
 
+class Geo(BaseModel):
+    """Coordonnées d'un lieu (degrés décimaux), choisies dans GeoNames ou reprises d'un lieu déjà utilisé."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    id: int | None = None  # geonameid
+    label: str | None = Field(None, max_length=300)  # « Neuville-de-Poitou — Vienne, Nouvelle-Aquitaine »
+
+
 def merge_tags(*lists: list[PhotoTag]) -> list[PhotoTag]:
     """Tags mis bout à bout, sans doublon de nom (sans tenir compte de la casse) : le premier l'emporte."""
     seen: set[str] = set()
@@ -114,6 +125,7 @@ class Group(BaseModel):
     date: PartialDate
     label: str = Field(min_length=1, max_length=80)
     place: str | None = Field(None, max_length=200)
+    geo: Geo | None = None  # coordonnées du lieu (GPS à l'export) ; jamais sans lieu
     tags: list[PhotoTag] = []  # appliqués à toutes les photos du groupe à l'export
     photos: list[str] = []
 
@@ -144,6 +156,12 @@ class Group(BaseModel):
         if len(set(v)) != len(v):
             raise ValueError("photo en double dans le groupe")
         return v
+
+    @model_validator(mode="after")
+    def _check_geo(self) -> Group:
+        if self.geo and not self.place:
+            raise ValueError("coordonnées sans lieu")
+        return self
 
     @model_validator(mode="after")
     def _check_path(self) -> Group:

@@ -159,6 +159,15 @@ les photos qu'on ne retouche pas). **Revoir un groupe** (`#/atelier/groupe/<id>`
 groupe, ordre de ses photos ; à droite, **Cette photo seulement** : une autre date ou un autre lieu, des tags en plus.
 **Retoucher** y rouvre la photo à l'étape 3.
 
+**Lieu et coordonnées GPS** : le champ Lieu propose, dès qu'on clique dedans, les **lieux récents** (choisis avec des
+coordonnées, gardés dans `GALADRIEL_DATA/places.json`), puis à la frappe les lieux déjà utilisés (groupes de l'atelier,
+bibliothèque) et les lieux **GeoNames** hors ligne (« Neuville-de-Poitou — Vienne », « London — England, United
+Kingdom »). Choisir une suggestion donne les coordonnées, marquées **GPS** dans le champ, écrites dans le fichier à
+l'export (`GPSLatitude` / `GPSLongitude`, relues comme le reste) et dans l'index. Un texte libre (« Chez Mamie ») reste
+possible : un lieu sans coordonnées, sans GPS. Modifier le texte après un choix retire les coordonnées. Le GPS du
+téléphone n'est jamais repris pour un scan : c'est le lieu du scan. Les lieux GeoNames s'importent avec
+`make geonames-import` (voir [Lieux GeoNames](#lieux-geonames)).
+
 Une photo regroupée reste modifiable : **Trier** et **Retoucher** sont accessibles depuis chaque lot de Regrouper et
 depuis la barre des étapes, qui mène au dernier lot traité. Sens, cadre et tags changés après coup sont pris en compte à
 l'export ; une photo mise de côté quitte son groupe. L'ordre des photos d'un groupe reste le sien (Revoir un groupe) :
@@ -227,6 +236,7 @@ fichier existant ; la numérotation continue après le plus grand rang du dossie
       "date": {"year": 1987, "month": 7, "day": null},
       "label": "Vacances",
       "place": "Carnac",
+      "geo": {"lat": 47.58, "lon": -3.08, "id": 3028960, "label": "Carnac — Morbihan"},
       "tags": [{"category": "person", "name": "Paul"}, {"category": "theme", "name": "vacances"}],
       "photos": ["2026-11-28 14:05/20261128_140512", "2026-11-28 14:05/20261128_140530"]
     }
@@ -237,8 +247,8 @@ fichier existant ; la numérotation continue après le plus grand rang du dossie
 }
 ```
 
-Les groupes sont **communs à tous les lots**, et leurs photos sont **dans l'ordre d'export**. Le lieu et les `tags`
-d'un groupe valent pour toutes ses photos : à l'export, une photo reçoit les tags du groupe puis les siens (sans
+Les groupes sont **communs à tous les lots**, et leurs photos sont **dans l'ordre d'export**. Le lieu (et ses
+coordonnées `geo`, facultatives, jamais sans lieu) et les `tags` d'un groupe valent pour toutes ses photos : à l'export, une photo reçoit les tags du groupe puis les siens (sans
 doublon de nom), et son propre lieu s'il en a un. Règles vérifiées à chaque
 lecture et écriture : une photo appartient à un groupe au plus, deux groupes ne visent pas le même dossier (sans
 tenir compte de la casse), identifiants uniques.
@@ -266,3 +276,30 @@ Un groupe devient un dossier de la bibliothèque, calculé à partir de sa date 
 
 `GALADRIEL_ATELIER` (atelier) et `GALADRIEL_ARCHIVE` (originaux, RAW et JSON après export, jamais modifiés) : voir
 [Configuration](configuration.md).
+
+## Lieux GeoNames
+
+Les coordonnées des lieux viennent de [GeoNames](https://www.geonames.org/) (licence CC BY 4.0), importé **hors ligne**
+dans l'index : rien ne sort du homelab à la saisie, seuls les fichiers publics de GeoNames sont téléchargés à l'import.
+
+```bash
+make geonames-import                     # France (lieux habités) + villes du monde de plus de 500 habitants
+make geonames-import COUNTRIES=FR,BE     # autres pays complets
+make geonames-import REFRESH=1           # retélécharge les fichiers (mise à jour)
+```
+
+| Fichier | Contenu gardé |
+|---|---|
+| `<PAYS>.zip` (`FR.zip`, 7 Mo) | Lieux habités (classe P : villes, villages, hameaux) |
+| `cities500.zip` (13 Mo) | Villes du monde de plus de 500 habitants (ou chefs-lieux), pour les voyages |
+| `admin2Codes.txt`, `admin1CodesASCII.txt`, `countryInfo.txt` | Département, région, pays : pour distinguer les homonymes |
+
+Les fichiers restent en cache dans `GALADRIEL_DATA/geonames/` ; l'import remplace les tables `geoplace` et `geoname`
+(environ 300 000 lieux, une dizaine de secondes). `make db-rebuild` les réimporte depuis ce cache, avec les mêmes pays. Recherche par le début d'un nom, sans accents ni casse ; les variantes
+de nom (« Londres ») ne sont gardées que pour les villes de plus de 100 000 habitants. Ordre : nom exact, grandes villes,
+France, puis les plus peuplés. Vérification en ligne de commande : `cd backend && .venv/bin/python -m app.geo search Neuville`.
+
+| Route | Rôle |
+|---|---|
+| `GET /api/atelier/places?q=&limit=` | Lieux récents, lieux déjà utilisés, puis GeoNames (`q` vide : les récents) ; `available` faux tant que GeoNames n'est pas importé |
+

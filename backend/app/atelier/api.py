@@ -14,12 +14,16 @@ from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import FileResponse
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 
+from .. import geo
+from ..db.models import Photo
+from ..geo.recent import RecentPlaces
 from ..images import DETECT_MODES, RAW_EXTS, detect_corners, is_supported
 from ..metadata import exiftool_available
 from .execute import Busy, PlanRun, Prepared, next_rank
 from .files import CropRatio, InvalidFile, PhotoEntry, PhotoFile, PhotoState, PhotoTag, Source
-from .groups import Group, PartialDate, Plan
+from .groups import Geo, Group, PartialDate, Plan
 from .inbox import Inbox, lot_id
 from .previews import Previews
 
@@ -42,9 +46,10 @@ class PhotoPatch(BaseModel):
     description: str | None = None
     date: str | None = None  # `1987-07-xx` ou `1987-07` ; None = celle du groupe
     place: str | None = None  # None = celui du groupe
+    geo: Geo | None = None  # coordonnées du lieu ; un lieu envoyé sans elles n'en a pas
 
 
-NULLABLE = {"corners", "crop_ratio", "source", "description", "date", "place"}
+NULLABLE = {"corners", "crop_ratio", "source", "description", "date", "place", "geo"}
 
 
 class GroupBody(BaseModel):
@@ -55,6 +60,7 @@ class GroupBody(BaseModel):
     date: str | None = None  # `1987-07-xx`, `1987-07` ou `1987`
     label: str | None = None
     place: str | None = None
+    geo: Geo | None = None  # coordonnées du lieu ; un lieu modifié sans elles n'en a plus
     tags: list[PhotoTag] | None = None  # appliqués à toutes les photos du groupe
 
 
@@ -75,6 +81,10 @@ def _rank(e: PhotoEntry, plan: Plan) -> int:
         e.lot, list({p.stem for p in d.iterdir() if p.is_file() and not p.name.startswith(".") and is_supported(p)})
     )
     return stems.index(e.stem) if e.stem in stems else 0
+
+
+def _geo(g: Geo | None) -> dict | None:
+    return g.model_dump(mode="json") if g else None
 
 
 def _tags(tags: list[PhotoTag]) -> list[dict]:
@@ -104,7 +114,15 @@ def _photo_out(e: PhotoEntry, plan: Plan, rank: int | None = None) -> dict:
         "description": d.description,
         "date": d.date.label if d.date else None,
         "place": d.place,
-        "group": {"id": g.id, "name": g.name, "date": g.date.label, "place": g.place, "tags": _tags(g.tags)}
+        "geo": _geo(d.geo),
+        "group": {
+            "id": g.id,
+            "name": g.name,
+            "date": g.date.label,
+            "place": g.place,
+            "geo": _geo(g.geo),
+            "tags": _tags(g.tags),
+        }
         if g
         else None,
         "error": e.error,
@@ -137,6 +155,7 @@ def _group_out(g: Group, entries: dict[str, PhotoEntry], library: Path) -> dict:
         "date": g.date.label,
         "label": g.label,
         "place": g.place,
+        "geo": _geo(g.geo),
         "tags": _tags(g.tags),
         "photos": [e.id for e in present],  # dans l'ordre d'export
         "missing": [k for k in g.photos if k not in entries],  # clés sans image (fichier retiré à la main)
@@ -155,6 +174,7 @@ def _prepared_out(p: Prepared) -> dict:
         "path": g.path.as_posix(),
         "date": g.date.label,
         "place": g.place,
+        "geo": _geo(g.geo),
         "tags": _tags(g.tags),
         "exists": p.exists,
         "first": p.first,
@@ -166,6 +186,7 @@ def _prepared_out(p: Prepared) -> dict:
                 "file": p.file_name(i),
                 "date": it.date.label,
                 "place": it.place,
+                "geo": _geo(it.geo),
                 "own_date": it.entry.data.date is not None,
                 "own_place": it.entry.data.place is not None,
                 "tags": _tags(it.tags),
@@ -181,7 +202,10 @@ def _prepared_out(p: Prepared) -> dict:
     }
 
 
-def create_router(inbox: Inbox, previews: Previews, library: Path, runner: PlanRun) -> APIRouter:
+def create_router(
+    inbox: Inbox, previews: Previews, library: Path, runner: PlanRun, recent: RecentPlaces | None = None
+) -> APIRouter:
+    recent = recent or RecentPlaces(runner.archive.parent / "places.json")
     r = APIRouter(prefix="/api/atelier", tags=["atelier"])
     atelier = inbox.atelier
 
@@ -308,6 +332,8 @@ def create_router(inbox: Inbox, previews: Previews, library: Path, runner: PlanR
         try:
             if update.get("date"):
                 update["date"] = PartialDate.parse(update["date"])
+            if "place" in update and "geo" not in update:
+                update["geo"] = None  # lieu changé sans coordonnées : les anciennes ne valent plus
             p, error = plan()
             if error and ({"date", "place"} & update.keys() or update.get("state") == PhotoState.DISCARDED):
                 raise HTTPException(409, f"plan.json illisible, à corriger à la main : {error}")
@@ -320,6 +346,8 @@ def create_router(inbox: Inbox, previews: Previews, library: Path, runner: PlanR
             raise HTTPException(422, str(err)) from None
         if group and data.state == PhotoState.DISCARDED:
             atelier.update_plan(lambda pl: _remove(pl, e.key))
+        if update.get("geo"):
+            remember(data.place, data.geo)
         return _photo_out(e, plan()[0])
 
     @r.get("/photos/{uid}/thumb")
@@ -400,6 +428,8 @@ def create_router(inbox: Inbox, previews: Previews, library: Path, runner: PlanR
                 fields["date"] = PartialDate.parse(fields["date"])
             if "label" in fields and not fields["label"]:
                 raise ValueError("label requis")
+            if base and "place" in fields and "geo" not in fields and fields["place"] != base.place:
+                fields["geo"] = None  # lieu changé sans coordonnées : les anciennes ne valent plus
             data = {**(base.model_dump() if base else {}), **fields}
             return Group.model_validate(data)
         except ValueError as e:
@@ -446,6 +476,7 @@ def create_router(inbox: Inbox, previews: Previews, library: Path, runner: PlanR
     def create_group(body: GroupBody):
         g = build_group(body)
         change(lambda pl: pl.groups.append(g))
+        remember(g.place, g.geo)
         return _group_out(g, entries(), library)
 
     @r.patch("/groups/{gid}")
@@ -459,6 +490,8 @@ def create_router(inbox: Inbox, previews: Previews, library: Path, runner: PlanR
             new.append(pl.groups[i])
 
         change(fn)
+        if body.geo:
+            remember(new[0].place, new[0].geo)
         return _group_out(new[0], entries(), library)
 
     @r.delete("/groups/{gid}", status_code=204)
@@ -514,6 +547,54 @@ def create_router(inbox: Inbox, previews: Previews, library: Path, runner: PlanR
 
         p = change(fn)
         return _group_out(group_in(p, gid), index, library)
+
+    # --- lieux : déjà utilisés, puis GeoNames (homelab#414) ---
+    def remember(place: str | None, g: Geo | None) -> None:
+        try:
+            recent.add(place, g)
+        except OSError:
+            pass  # la liste des lieux récents n'est qu'une aide à la saisie
+
+    @r.get("/places")
+    def places(q: str = "", limit: int = Query(8, ge=1, le=30)):
+        """Lieux proposés pour `q` : les lieux récents (choisis avec des coordonnées), ceux déjà utilisés (groupes de
+        l'atelier, bibliothèque), puis les lieux GeoNames ; `q` vide : les lieux récents seulement. `available` : faux
+        tant que GeoNames n'est pas importé (`make geonames-import`)."""
+        key = geo.normalize(q)
+        used: dict[tuple[str, float, float], dict] = {}
+
+        def keep(pl: str, g: Geo) -> None:
+            k = (pl, round(g.lat, 4), round(g.lon, 4))
+            used.setdefault(k, {"place": pl, "label": g.label or pl, "geo": _geo(g), "used": True})
+
+        for pl, g in recent.list(q, limit):
+            keep(pl, g)
+        if key:
+            seen: list[tuple[str, Geo]] = [(g.place, g.geo) for g in plan()[0].groups if g.place and g.geo]
+            with runner.db.session() as s:
+                rows = s.execute(
+                    select(Photo.place, Photo.lat, Photo.lon)
+                    .where(Photo.place.is_not(None), Photo.lat.is_not(None))
+                    .distinct()
+                    .limit(5000)
+                ).all()
+            seen += [(pl, Geo(lat=lat, lon=lon)) for pl, lat, lon in rows]
+            for pl, g in seen:
+                if f" {geo.normalize(pl)}".find(f" {key}") >= 0:
+                    keep(pl, g)
+        mine = list(used.values())[: limit if not key else max(3, limit // 2)]
+        taken = {(round(m["geo"]["lat"], 4), round(m["geo"]["lon"], 4)) for m in mine}
+        found = [
+            {
+                "place": p.name,
+                "label": p.label,
+                "geo": {"lat": p.lat, "lon": p.lon, "id": p.id, "label": p.label},
+                "used": False,
+            }
+            for p in (geo.search(runner.db, q, limit) if key else [])
+            if (round(p.lat, 4), round(p.lon, 4)) not in taken
+        ]
+        return {"available": geo.available(runner.db), "places": [*mine, *found][:limit]}
 
     # --- exécution du plan ---
     @r.get("/execute/preview")

@@ -33,6 +33,7 @@ L'API écoute sur le port 8000 et l'interface sur le 5173 (voir [Configuration](
 | `make db-revision MSG="…"` / `make db-reset` | Génère une migration / recrée la base locale |
 | `make db-export` / `make db-import IN=…` / `make db-rebuild` | Voir [Base de données](base-de-donnees.md#sauvegarde-et-reconstruction) |
 | `make scan [THUMBS=0]` | Indexe la bibliothèque, voir [Bibliothèque et scan](bibliotheque.md) |
+| `make geonames-import [COUNTRIES=FR] [REFRESH=1]` | Importe les lieux GeoNames (coordonnées GPS des lieux), voir [Lieux GeoNames](atelier.md#lieux-geonames) |
 | `make bench [PHOTOS=50000]` | Temps de réponse de l'API sur une bibliothèque fictive, voir [Temps de réponse](bibliotheque.md#temps-de-réponse) |
 
 ## Structure

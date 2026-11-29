@@ -55,3 +55,5 @@ dernier recours l'aperçu JPEG intégré est utilisé et l'interface le signale.
 
 [PolyForm Noncommercial 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0/) : le code peut être lu,
 exécuté, modifié et forké librement, **sauf pour un usage commercial**.
+
+Les coordonnées des lieux viennent de [GeoNames](https://www.geonames.org/) (CC BY 4.0), importé hors ligne.

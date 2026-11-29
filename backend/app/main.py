@@ -15,6 +15,7 @@ from .atelier.inbox import Inbox
 from .atelier.previews import Previews
 from .config import Settings
 from .db import Database
+from .geo.recent import RecentPlaces
 from .library import Scanner
 from .library.api import create_router as library_router
 from .library.job import ScanJob
@@ -38,7 +39,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     previews = Previews(settings.data / "atelier-previews")
     runner = PlanRun(atelier, db, settings.library, settings.archive, settings.thumbs, previews)
     app.state.plan_run = runner
-    app.include_router(atelier_router(Inbox(settings.inbox, atelier), previews, settings.library, runner))
+    recent = RecentPlaces(settings.data / "places.json")  # lieux choisis, proposés en premier ensuite
+    app.include_router(atelier_router(Inbox(settings.inbox, atelier), previews, settings.library, runner, recent))
 
     @app.get("/api/health")
     def health():

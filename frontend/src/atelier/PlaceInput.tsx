@@ -1,0 +1,113 @@
+import { useEffect, useRef, useState } from "react";
+import { atelier, type Geo, type PlaceChoice } from "./api";
+
+export interface PlaceValue {
+  place: string;
+  geo: Geo | null;
+}
+
+/** Champ Lieu avec suggestions : lieux récents (dès le clic, avant de taper), lieux déjà utilisés, puis GeoNames.
+ * Choisir une suggestion donne les coordonnées (GPS à l'export) ; modifier le texte ensuite les retire. Le texte libre
+ * reste possible (« Chez Mamie » : un lieu sans coordonnées). */
+export function PlaceInput(p: {
+  value: PlaceValue;
+  onChange: (v: PlaceValue) => void;
+  onEnter?: () => void;
+  disabled?: boolean;
+  autoFocus?: boolean;
+  label?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [items, setItems] = useState<PlaceChoice[]>([]);
+  const [available, setAvailable] = useState(true);
+  const [active, setActive] = useState(-1);
+  const seq = useRef(0);
+  const box = useRef<HTMLDivElement>(null);
+
+  // Suggestions de la saisie en cours (200 ms après la dernière frappe ; seule la dernière réponse compte).
+  useEffect(() => {
+    if (!open) return;
+    const n = ++seq.current;
+    const t = window.setTimeout(() => {
+      atelier
+        .places(p.value.place, 8)
+        .then((r) => {
+          if (n !== seq.current) return;
+          setItems(r.places);
+          setAvailable(r.available);
+          setActive(-1);
+        })
+        .catch(() => {});
+    }, 200);
+    return () => window.clearTimeout(t);
+  }, [open, p.value.place]);
+
+  const choose = (c: PlaceChoice) => {
+    p.onChange({ place: c.place, geo: c.geo });
+    setOpen(false);
+  };
+
+  return (
+    <div
+      className="at-place"
+      ref={box}
+      onBlur={(e) => {
+        if (!box.current?.contains(e.relatedTarget as Node)) setOpen(false);
+      }}
+    >
+      <div className="at-place-input">
+        <input
+          className="at-input"
+          aria-label={p.label ?? "Lieu"}
+          role="combobox"
+          aria-expanded={open && items.length > 0}
+          aria-autocomplete="list"
+          value={p.value.place}
+          maxLength={200}
+          autoComplete="off"
+          autoFocus={p.autoFocus}
+          disabled={p.disabled}
+          placeholder="Commune, lieu-dit, ville…"
+          onFocus={() => setOpen(true)}
+          onChange={(e) => {
+            p.onChange({ place: e.target.value, geo: null });
+            setOpen(true);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "ArrowDown" && items.length) {
+              e.preventDefault();
+              setOpen(true);
+              setActive((a) => (a + 1) % items.length);
+            } else if (e.key === "ArrowUp" && items.length) {
+              e.preventDefault();
+              setActive((a) => (a <= 0 ? items.length - 1 : a - 1));
+            } else if (e.key === "Enter") {
+              if (open && active >= 0 && items[active]) {
+                e.preventDefault();
+                choose(items[active]);
+              } else p.onEnter?.();
+            } else if (e.key === "Escape") setOpen(false);
+          }}
+        />
+        {p.value.geo && (
+          <span className="at-place-pin" title={`${p.value.geo.label ?? ""} (${p.value.geo.lat.toFixed(4)}, ${p.value.geo.lon.toFixed(4)})`}>
+            GPS
+          </span>
+        )}
+      </div>
+      {open && (items.length > 0 || !available) && (
+        <ul className="at-place-list" role="listbox">
+          {items.map((c, i) => (
+            <li key={`${c.place}-${c.geo.lat}-${c.geo.lon}`} role="option" aria-selected={i === active}>
+              <button type="button" className={i === active ? "on" : ""} onMouseDown={(e) => e.preventDefault()} onClick={() => choose(c)}>
+                <span>{c.used ? c.place : c.label}</span>
+                {c.used && <span className="at-meta">{c.label !== c.place ? c.label : "récent"}</span>}
+              </button>
+            </li>
+          ))}
+          {!available && <li className="at-meta at-place-note">Lieux GeoNames non importés : <code>make geonames-import</code>.</li>}
+        </ul>
+      )}
+    </div>
+  );
+}

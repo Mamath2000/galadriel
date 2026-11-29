@@ -2,10 +2,11 @@ import { useCallback, useEffect, useState } from "react";
 import type { TagRef } from "../library/api";
 import { useKnownTags } from "../library/tags";
 import { href } from "../router";
-import { atelier, dateFields, formatGroupDate, groupDate, STATE_LABEL, type AtelierPhoto, type Group } from "./api";
+import { atelier, dateFields, formatGroupDate, groupDate, STATE_LABEL, type AtelierPhoto, type Geo, type Group } from "./api";
 import "./atelier.css";
 import { DateFields, Thumb } from "./Regroup";
 import { Steps } from "./Steps";
+import { PlaceInput, type PlaceValue } from "./PlaceInput";
 import { TagZone } from "./TagZone";
 
 /** Numéro du fichier de la photo `i` : la numérotation part de `first` (elle continue dans un dossier existant). */
@@ -118,7 +119,7 @@ export function GroupReview({ id }: { id: string }) {
             <a className="btn small primary" href={href({ name: "atelier-export", group: id })}>Exporter ce groupe</a>
           </div>
 
-          <GroupForm key={`${group.id}-${group.date}-${group.label}-${group.place}`} group={group} busy={busy} onSave={(body) => run(async () => {
+          <GroupForm key={`${group.id}-${group.date}-${group.label}-${group.place}-${group.geo?.lat}`} group={group} busy={busy} onSave={(body) => run(async () => {
             setGroup(await atelier.editGroup(id, body));
             await reload();
           })} />
@@ -248,16 +249,17 @@ export function GroupReview({ id }: { id: string }) {
   );
 }
 
-function GroupForm(p: { group: Group; busy: boolean; onSave: (body: { date?: string; label?: string; place?: string | null }) => Promise<boolean> }) {
+function GroupForm(p: { group: Group; busy: boolean; onSave: (body: { date?: string; label?: string; place?: string | null; geo?: Geo | null }) => Promise<boolean> }) {
   const [date, setDate] = useState(dateFields(p.group.date));
   const [label, setLabel] = useState(p.group.label);
-  const [place, setPlace] = useState(p.group.place ?? "");
+  const [place, setPlace] = useState<PlaceValue>({ place: p.group.place ?? "", geo: p.group.geo });
   const iso = groupDate(...date);
   const name = label.trim().replace(/\s+/g, " ");
-  const changed = iso !== p.group.date || name !== p.group.label || (place.trim() || null) !== p.group.place;
+  const pl = place.place.trim() || null;
+  const changed = iso !== p.group.date || name !== p.group.label || pl !== p.group.place || (place.geo?.lat ?? null) !== (p.group.geo?.lat ?? null);
   const valid = !!iso && !!name && !/[/\\]/.test(name);
   const save = () => {
-    if (changed && valid && !p.busy) p.onSave({ date: iso!, label: name, place: place.trim() || null });
+    if (changed && valid && !p.busy) p.onSave({ date: iso!, label: name, place: pl, geo: pl ? place.geo : null });
   };
   const enter = (e: React.KeyboardEvent) => e.key === "Enter" && save();
   return (
@@ -267,10 +269,10 @@ function GroupForm(p: { group: Group; busy: boolean; onSave: (body: { date?: str
         Label
         <input className="at-input strong" value={label} maxLength={80} onChange={(e) => setLabel(e.target.value)} onKeyDown={enter} />
       </label>
-      <label className="at-field at-grow">
-        Lieu
-        <input className="at-input" value={place} maxLength={200} onChange={(e) => setPlace(e.target.value)} onKeyDown={enter} />
-      </label>
+      <div className="at-field at-grow">
+        Lieu, pour toutes les photos
+        <PlaceInput value={place} onChange={setPlace} onEnter={save} disabled={p.busy} />
+      </div>
       <button className="btn primary" disabled={!changed || !valid || p.busy} onClick={save}>Enregistrer</button>
       {!valid && <span className="error">Année (4 chiffres) et label obligatoires, sans « / ».</span>}
     </div>
@@ -282,7 +284,9 @@ function PhotoDate(p: { photo: AtelierPhoto; group: Group; busy: boolean; onSave
   const own = !!(p.photo.date || p.photo.place);
   const [open, setOpen] = useState(own);
   const [date, setDate] = useState(dateFields(p.photo.date ?? p.group.date));
-  const [place, setPlace] = useState(p.photo.place ?? p.group.place ?? "");
+  const [place, setPlace] = useState<PlaceValue>(
+    p.photo.place ? { place: p.photo.place, geo: p.photo.geo } : { place: p.group.place ?? "", geo: p.group.geo },
+  );
   const iso = groupDate(...date);
   return (
     <div className="at-block">
@@ -299,21 +303,24 @@ function PhotoDate(p: { photo: AtelierPhoto; group: Group; busy: boolean; onSave
         <div className="at-own-form">
           <div className="at-row">
             <DateFields value={date} onChange={setDate} />
-            <label className="at-field at-grow">
+            <div className="at-field at-grow">
               Lieu
-              <input className="at-input" value={place} maxLength={200} onChange={(e) => setPlace(e.target.value)} />
-            </label>
+              <PlaceInput value={place} onChange={setPlace} disabled={p.busy} />
+            </div>
           </div>
           {!iso && <span className="error">Année (4 chiffres) obligatoire.</span>}
           <div className="at-row">
-            <button className="btn small primary" disabled={!iso || p.busy} onClick={() => p.onSave({ date: iso, place: place.trim() || null })}>
+            <button className="btn small primary" disabled={!iso || p.busy} onClick={() => {
+                const pl = place.place.trim() || null;
+                p.onSave({ date: iso, place: pl, geo: pl ? place.geo : null });
+              }}>
               Enregistrer
             </button>
             <button
               className="btn small"
               disabled={p.busy}
               onClick={() => {
-                if (own) p.onSave({ date: null, place: null });
+                if (own) p.onSave({ date: null, place: null, geo: null });
                 else setOpen(false);
               }}
             >

@@ -76,6 +76,19 @@ def check_date(value: str | None) -> str | None:
     raise WriteError("date invalide : AAAA, AAAA-MM, AAAA-MM-JJ ou AAAA-MM-JJ HH:MM")
 
 
+def check_gps(value: object) -> object:
+    """Coordonnées (latitude, longitude) en degrés décimaux ; `UNSET` et `None` passent tels quels."""
+    if value is UNSET or value is None:
+        return value
+    try:
+        lat, lon = (float(v) for v in value)  # type: ignore[union-attr]
+    except (TypeError, ValueError):
+        raise WriteError("coordonnées GPS invalides") from None
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise WriteError("coordonnées GPS hors limites")
+    return (lat, lon)
+
+
 def hierarchical(category: TagCategory, name: str) -> str:
     root = ROOTS.get(category)
     return f"{root}|{name}" if root else name
@@ -90,6 +103,7 @@ class Change:
     date: str | None | object = UNSET
     place: str | None | object = UNSET
     description: str | None | object = UNSET
+    gps: tuple[float, float] | None | object = UNSET  # (latitude, longitude) ; écrit dans le fichier seulement
 
     def normalized(self) -> Change:
         add = sorted({(c, check_name(n)) for c, n in self.add})
@@ -102,10 +116,15 @@ class Change:
             description=(
                 self.description if self.description is UNSET else check_text(self.description, "description", 2000)  # type: ignore[arg-type]
             ),
+            gps=check_gps(self.gps),
         )
 
     def empty(self) -> bool:
-        return not self.add and not self.remove and all(v is UNSET for v in (self.date, self.place, self.description))
+        return (
+            not self.add
+            and not self.remove
+            and all(v is UNSET for v in (self.date, self.place, self.description, self.gps))
+        )
 
     def args(self, in_file: bool) -> list[str]:
         """Options exiftool. `in_file` : écriture dans l'image (EXIF / IPTC possibles), sinon XMP annexe."""
@@ -136,6 +155,19 @@ class Change:
                     f"-EXIF:ImageDescription={self.description or ''}",
                     f"-IPTC:Caption-Abstract={self.description or ''}",
                 ]
+        if self.gps is not UNSET:
+            if not in_file:
+                raise WriteError("coordonnées GPS : écriture dans le fichier seulement")
+            if self.gps:
+                lat, lon = self.gps  # type: ignore[misc]
+                a += [
+                    f"-GPSLatitude={abs(lat)}",
+                    f"-GPSLatitudeRef={'N' if lat >= 0 else 'S'}",
+                    f"-GPSLongitude={abs(lon)}",
+                    f"-GPSLongitudeRef={'E' if lon >= 0 else 'W'}",
+                ]
+            else:
+                a.append("-GPS:all=")
         if in_file and (self.add or self.remove or self.description is not UNSET):
             a.append("-codedcharacterset=utf8")
         return a
@@ -154,6 +186,18 @@ class Change:
             return "lieu non écrit"
         if self.description is not UNSET and (str(meta.get("XMP:Description") or "") or None) != self.description:
             return "description non écrite"
+        if self.gps is not UNSET:
+            lat, lon = meta.get("Composite:GPSLatitude"), meta.get("Composite:GPSLongitude")
+            if self.gps is None:
+                if lat is not None:
+                    return "coordonnées GPS non effacées"
+            else:
+                try:
+                    ok = abs(float(lat) - self.gps[0]) < 1e-5 and abs(float(lon) - self.gps[1]) < 1e-5  # type: ignore[index, arg-type]
+                except (TypeError, ValueError):
+                    ok = False
+                if not ok:
+                    return "coordonnées GPS non écrites"
         return None
 
 
