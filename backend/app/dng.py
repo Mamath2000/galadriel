@@ -49,7 +49,8 @@ def is_linear_dng(path: Path) -> bool:
         return False
 
 
-def develop_linear_dng(path: Path) -> Image.Image:
+def develop_linear_dng(path: Path, wb: str = "camera") -> Image.Image:
+    """`wb` : `camera` (balance des blancs de la prise de vue), `daylight` (aucune) ou `auto` (moyenne grise)."""
     import tifffile
 
     try:
@@ -73,7 +74,7 @@ def develop_linear_dng(path: Path) -> Image.Image:
     white_v = float(np.max(np.asarray(white, dtype=np.float64)))
     lin = np.clip((raw - black_v) / max(white_v - black_v, 1.0), 0, None)
 
-    n = _fractions(neutral)[:3] if neutral is not None else np.ones(3)
+    n = _fractions(neutral)[:3] if neutral is not None and wb == "camera" else np.ones(3)
     n = n / n[1]
     if matrix is not None:
         xyz_to_cam = _fractions(matrix)[:9].reshape(3, 3)
@@ -83,6 +84,9 @@ def develop_linear_dng(path: Path) -> Image.Image:
         cam_to_srgb = np.eye(3)
     lin = (lin / n) @ cam_to_srgb.T.astype(np.float32)
     lin = np.clip(lin, 0, None)
+    if wb == "auto":  # moyenne grise : les trois canaux ont la même moyenne
+        means = lin.reshape(-1, 3).mean(axis=0)
+        lin = lin * (means[1] / np.maximum(means, 1e-9)).astype(np.float32)
 
     # Exposition : les prises de vue sont souvent loin du niveau blanc ; le 99,5e centile devient presque blanc.
     ref = float(np.percentile(lin.max(axis=2), 99.5))

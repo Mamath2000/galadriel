@@ -254,3 +254,18 @@ def test_render_flip(settings):
     (lot / "f.json").write_text(json.dumps({"version": 1, "flip": True, "rotate": 180}))  # miroir vertical
     out = execute.render(Atelier(settings.atelier).photo(f"{LOT}/f"))
     assert out.getpixel((0, 19)) == (255, 0, 0)
+
+
+def test_export_develops_the_raw_with_its_settings(settings):
+    from conftest import make_linear_dng
+
+    from app.atelier import Atelier
+
+    d = settings.atelier / LOT
+    d.mkdir(parents=True, exist_ok=True)
+    make_linear_dng(d / "r.dng")
+    (d / "r.json").write_text(json.dumps({"version": 1, "state": "checked", "raw": {"exposure": 1.5}}))
+    plain, _ = execute.load_image_ex(d / "r.dng")
+    (entry,) = Atelier(settings.atelier).photos(LOT)
+    lit = execute.render(entry)
+    assert lit.convert("L").resize((1, 1)).getpixel((0, 0)) > plain.convert("L").resize((1, 1)).getpixel((0, 0))

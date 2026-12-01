@@ -75,7 +75,7 @@ jamais par un chemin fourni par le client.
 | `GET /api/atelier/lots/{id}` | Le lot et ses photos dans l'ordre des noms : fichiers, réglages du JSON, groupe, `error` |
 | `PATCH /api/atelier/photos/{id}` | Modifie les champs envoyés du JSON (les autres restent tels quels) : `422` valeur invalide, `409` JSON ou `plan.json` illisible (jamais écrasés) |
 | `GET /api/atelier/photos/{id}/thumb` | Vignette WebP 320 px (aperçu intégré pour un RAW seul) |
-| `GET /api/atelier/photos/{id}/image` | Aperçu JPEG 2000 px **dans le repère de l'original** (orientation EXIF appliquée, sans rotation) ; `X-Galadriel-Source` : `image`, `raw`, `raw-jxl` ou `preview` (RAW non développé) |
+| `GET /api/atelier/photos/{id}/image` | Aperçu JPEG 2000 px **dans le repère de l'original** (orientation EXIF appliquée, sans rotation) ; `X-Galadriel-Source` : `image`, `raw`, `raw-jxl` ou `preview` (RAW non développé). `?wb=&exposure=` : réglages RAW à essayer à la place de ceux du JSON |
 | `POST /api/atelier/photos/{id}/detect?mode=` | Bords détectés, coins dans le repère de l'original ; `null` si rien de convaincant |
 | `GET /api/atelier/tags` | Tags utilisés dans l'atelier, avec leur nombre de photos |
 | `PUT /api/atelier/lots/{id}/order` | Ordre des photos du lot (`ids` : exactement toutes ses photos) ; `409` liste incomplète |
@@ -190,6 +190,25 @@ L'exécution produit les JPEG dans `GALADRIEL_LIBRARY/<YYYY>/<YYYY-MM-DD - Label
 avertissements. Une photo en échec reste dans l'atelier avec son original. Les exports ne remplacent jamais un
 fichier existant ; la numérotation continue après le plus grand rang du dossier.
 
+## Développer un RAW
+
+Quand la photo a un RAW et que c'est lui qui sert (RAW seul, ou **RAW** choisi à côté d'un JPEG de même nom), l'écran
+Retoucher propose, sous **Fichier et développement** :
+
+| Réglage | Valeurs | Effet |
+|---|---|---|
+| `wb` : balance des blancs | `camera` (d'origine : celle de la prise de vue), `auto` (moyenne grise), `daylight` (lumière du jour, sans correction) | couleur dominante |
+| `exposure` : exposition | -3 à +3 EV, par pas de 0,25 | +1 EV double la lumière ; appliquée en lumière linéaire, les hautes lumières écrêtent |
+
+Les réglages sont gardés dans le JSON de la photo (`raw`, les valeurs d'origine ne sont pas écrites), l'aperçu les suit
+au fil du curseur (ils passent dans l'adresse de l'aperçu, sans attendre l'enregistrement) et **l'export développe le
+RAW avec eux** : seul le JPEG rendu va à la bibliothèque, le RAW part intact à l'archive. Sans effet sur un JPEG ; sans
+effet non plus quand seul l'aperçu intégré du RAW est lisible. Les aperçus développés avec d'autres réglages sont des
+fichiers de cache distincts.
+
+**Aperçu rapide** : pendant qu'on retouche une photo, les deux suivantes de la liste se chargent en arrière-plan, pour
+enchaîner sans attendre le développement d'un RAW (une à deux secondes).
+
 ## JSON d'une photo
 
 ```json
@@ -222,7 +241,7 @@ fichier existant ; la numérotation continue après le plus grand rang du dossie
 | `detect_mode` | Détection des bords : `auto`, `paper` (tirage), `slide` (diapositive) |
 | `bw` | Rendu en noir et blanc |
 | `source` | `jpeg`, `raw`, ou `null` = automatique (le JPEG s'il y en a un, sinon le RAW) |
-| `raw` | Réglages du développement RAW |
+| `raw` | Développement du RAW (voir [Développer un RAW](#développer-un-raw)) : `wb`, `exposure` ; vide = réglages d'origine |
 | `tags` | Catégorie `person`, `place` ou `theme`, et nom |
 | `description` | Texte libre |
 | `date`, `place` | **Seulement s'ils diffèrent de ceux du groupe** ; sinon `null`, la photo reprend ceux du groupe |

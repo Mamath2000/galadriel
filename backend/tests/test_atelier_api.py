@@ -142,3 +142,48 @@ def test_plan_unreadable(client, lot, settings):
     assert client.patch(f"/api/atelier/photos/{pid('a')}", json={"bw": True}).status_code == 200
     assert client.patch(f"/api/atelier/photos/{pid('a')}", json={"state": "discarded"}).status_code == 409
     assert (settings.atelier / "plan.json").read_text() == "{"
+
+
+# --- développement RAW (homelab#388) ----------------------------------------------------------------------------------
+
+
+def test_patch_raw_settings_are_validated_and_defaults_dropped(client, lot):
+    url = f"/api/atelier/photos/{pid('a')}"
+    r = client.patch(url, json={"raw": {"wb": "auto", "exposure": 0.5}})
+    assert r.status_code == 200 and r.json()["raw"] == {"wb": "auto", "exposure": 0.5}
+    r = client.patch(url, json={"raw": {"wb": "camera", "exposure": 0}})
+    assert r.json()["raw"] == {}  # les valeurs par défaut ne sont pas gardées
+    for bad in ({"wb": "tungstène"}, {"exposure": 4}, {"exposure": "x"}, {"exposure": True}, {"contraste": 1}):
+        assert client.patch(url, json={"raw": bad}).status_code == 422, bad
+
+
+def test_preview_follows_the_raw_settings(client, lot):
+    url = f"/api/atelier/photos/{pid('a')}"
+    # a.dng a un JPEG de même nom : le JPEG est la source ; on force le RAW
+    client.patch(url, json={"source": "raw"})
+    plain = client.get(f"{url}/image")
+    assert plain.headers["X-Galadriel-Source"] == "raw-jxl"
+    client.patch(url, json={"raw": {"exposure": 1.5}})
+    bright = client.get(f"{url}/image")
+    from io import BytesIO
+
+    from PIL import Image
+
+    def lum(resp):
+        return Image.open(BytesIO(resp.content)).convert("L").resize((1, 1)).getpixel((0, 0))
+
+    assert lum(bright) > lum(plain)
+    # revenir aux réglages d'origine retrouve l'aperçu d'origine, sans le recalculer
+    client.patch(url, json={"raw": {}})
+    assert client.get(f"{url}/image").content == plain.content
+
+
+def test_preview_can_try_settings_before_they_are_saved(client, lot):
+    url = f"/api/atelier/photos/{pid('a')}"
+    client.patch(url, json={"source": "raw"})
+    plain = client.get(f"{url}/image")
+    tried = client.get(f"{url}/image", params={"exposure": 1.5, "wb": "auto"})
+    assert tried.status_code == 200 and tried.content != plain.content
+    assert client.get(f"{url}/image").content == plain.content
+    assert client.get(f"{url}/image", params={"exposure": 9}).status_code == 422
+    assert client.get(f"{url}/image", params={"wb": "xx"}).status_code == 422

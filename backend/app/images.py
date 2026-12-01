@@ -16,27 +16,51 @@ def is_supported(path: Path) -> bool:
     return path.suffix.lower() in IMAGE_EXTS
 
 
-def load_image_ex(path: Path) -> tuple[Image.Image, str]:
+RAW_WB = ("camera", "auto", "daylight")
+RAW_EV_MAX = 3.0
+
+
+def apply_exposure(img: Image.Image, ev: float) -> Image.Image:
+    """Exposition en vues (EV) appliquée en lumière linéaire : +1 EV double la lumière, les hautes lumières écrêtent."""
+    if not ev:
+        return img
+    x = np.arange(256, dtype=np.float64) / 255
+    lin = np.where(x <= 0.04045, x / 12.92, ((x + 0.055) / 1.055) ** 2.4) * 2.0**ev
+    lin = np.clip(lin, 0, 1)
+    enc = np.where(lin <= 0.0031308, lin * 12.92, 1.055 * np.power(lin, 1 / 2.4) - 0.055)
+    lut = np.clip(enc * 255 + 0.5, 0, 255).astype(np.uint8)
+    return Image.fromarray(lut[np.asarray(img.convert("RGB"))])
+
+
+def load_image_ex(path: Path, raw: dict | None = None) -> tuple[Image.Image, str]:
     """Charge une image en RGB, orientation appliquée, et dit d'où elle vient.
 
     Source : `image` (JPEG, PNG…), `raw` (LibRaw), `raw-jxl` (DNG linéaire JPEG XL, ex. Galaxy S25)
-    ou `preview` (aperçu JPEG intégré, faute de pouvoir développer le RAW).
+    ou `preview` (aperçu JPEG intégré, faute de pouvoir développer le RAW : réglages sans effet).
+
+    `raw` : réglages du développement d'un RAW (homelab#388), sans effet sur une image ordinaire :
+    `wb` (`camera` : balance des blancs de la prise de vue, `auto`, `daylight`) et `exposure` (EV, -3 à +3).
     """
+    settings = raw or {}
+    wb = settings.get("wb", "camera")
+    ev = float(settings.get("exposure", 0) or 0)
     if path.suffix.lower() not in RAW_EXTS:
         with Image.open(path) as img:
             return ImageOps.exif_transpose(img).convert("RGB"), "image"
     try:
         import rawpy
 
-        with rawpy.imread(str(path)) as raw:
-            rgb = raw.postprocess(use_camera_wb=True, no_auto_bright=False, output_bps=8)
-        return Image.fromarray(rgb), "raw"
+        with rawpy.imread(str(path)) as rp:
+            rgb = rp.postprocess(
+                use_camera_wb=wb == "camera", use_auto_wb=wb == "auto", no_auto_bright=False, output_bps=8
+            )
+        return apply_exposure(Image.fromarray(rgb), ev), "raw"
     except Exception as raw_error:  # noqa: BLE001 - LibRaw refuse certains DNG (JPEG XL)
         from . import dng
 
         if dng.is_linear_dng(path):
             try:
-                return dng.develop_linear_dng(path), "raw-jxl"
+                return apply_exposure(dng.develop_linear_dng(path, wb), ev), "raw-jxl"
             except dng.DngUnsupported:
                 pass
         preview = dng.embedded_preview(path)

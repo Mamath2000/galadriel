@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { TagRef } from "../library/api";
 import { useKnownTags } from "../library/tags";
 import { href } from "../router";
-import { atelier, STATE_LABEL, type AtelierPhoto, type CropRatio, type DetectMode, type PhotoPatch, type Point } from "./api";
+import { atelier, STATE_LABEL, type AtelierPhoto, type CropRatio, type DetectMode, type PhotoPatch, type Point, type RawWb } from "./api";
 import "./atelier.css";
 import { CropTool } from "./CropTool";
 import { fixedFrame, frameAt, framePortrait, fromView, hasRatio, INSET, orderCorners, straighten, tilt, toView, viewRect, type Rect } from "./crop";
@@ -23,6 +23,12 @@ const FRAMES: { value: CropRatio | null; label: string; title: string }[] = [
   { value: "16:9", label: "16:9", title: "Panoramique" },
   { value: null, label: "Libre", title: "4 coins libres" },
 ];
+const WBS: { value: RawWb; label: string; title: string }[] = [
+  { value: "camera", label: "Appareil", title: "Balance des blancs de la prise de vue" },
+  { value: "auto", label: "Auto", title: "Moyenne grise : les couleurs se compensent" },
+  { value: "daylight", label: "Jour", title: "Lumière du jour, sans correction" },
+];
+const fmtEv = (ev: number) => (ev === 0 ? "0 EV" : `${ev > 0 ? "+" : "−"}${Math.abs(ev).toString().replace(".", ",")} EV`);
 const DEFAULT_RATIO: CropRatio = "3:2";
 const FRAME_KEY = "galadriel.atelier.frame";
 const STRIP = 6; // vignettes de part et d'autre de la photo courante
@@ -118,6 +124,16 @@ export function Verify({ id, n }: { id: string; n?: number }) {
     [list, saver, id, remember],
   );
   const step = (d: -1 | 1) => go(keptIdx[pos + d]);
+
+  // Aperçu rapide : les deux photos suivantes se chargent pendant qu'on retouche celle-ci (un RAW se développe en 1 à 2 s).
+  const ahead = [list?.[keptIdx[pos + 1]], list?.[keptIdx[pos + 2]]].filter((p): p is AtelierPhoto => !!p && !p.error);
+  const aheadKey = ahead.map((p) => atelier.image(p.id, p.raw)).join(" ");
+  useEffect(() => {
+    const imgs = aheadKey ? aheadKey.split(" ").map((src) => Object.assign(new Image(), { src })) : [];
+    return () => {
+      for (const i of imgs) i.src = ""; // photo quittée avant la fin : on n'attend plus
+    };
+  }, [aheadKey]);
 
   // Photo jamais recadrée (image chargée) : réglages et cadre repris tels quels de la photo précédente (même place,
   // même taille, même forme) ; première photo réglée : bords détectés, cadre placé dedans avec une marge.
@@ -255,6 +271,7 @@ export function Verify({ id, n }: { id: string; n?: number }) {
       </>
     );
 
+  const source = photo.source ?? (photo.has_jpeg ? "jpeg" : "raw"); // fichier effectivement utilisé
   const kept = keptIdx.map((i) => list[i]);
   const allDone = kept.every((p) => p.state === "checked");
   const strip = kept.slice(Math.max(0, pos - STRIP), pos + STRIP + 1);
@@ -270,7 +287,7 @@ export function Verify({ id, n }: { id: string; n?: number }) {
           <section className="at-vmain" aria-label="Recadrage">
             <div className="at-vimage">
               <CropTool
-                src={atelier.image(photo.id)}
+                src={atelier.image(photo.id, photo.raw)}
                 rotate={photo.rotate}
                 flip={photo.flip}
                 bw={photo.bw}
@@ -377,6 +394,54 @@ export function Verify({ id, n }: { id: string; n?: number }) {
               </div>
               {photo.flip && <span className="at-meta">Photo retournée (miroir).</span>}
             </div>
+
+            {photo.has_raw && (
+              <div className="at-block">
+                <span className="at-label">Fichier et développement</span>
+                {photo.has_jpeg && (
+                  <div className="seg" role="radiogroup" aria-label="Fichier utilisé">
+                    {(["jpeg", "raw"] as const).map((v) => (
+                      <label key={v} className={source === v ? "on" : ""} title={v === "jpeg" ? "Le JPEG de l'appareil" : "Le RAW, développé ici"}>
+                        <input type="radio" name="source" checked={source === v} disabled={!editable} onChange={() => edit({ source: v })} />
+                        {v === "jpeg" ? "JPEG" : "RAW"}
+                      </label>
+                    ))}
+                  </div>
+                )}
+                {source === "raw" ? (
+                  <>
+                    <div className="seg" role="radiogroup" aria-label="Balance des blancs">
+                      {WBS.map((w) => (
+                        <label key={w.value} className={(photo.raw.wb ?? "camera") === w.value ? "on" : ""} title={w.title}>
+                          <input type="radio" name="wb" checked={(photo.raw.wb ?? "camera") === w.value} disabled={!editable} onChange={() => edit({ raw: { ...photo.raw, wb: w.value === "camera" ? undefined : w.value } })} />
+                          {w.label}
+                        </label>
+                      ))}
+                    </div>
+                    <label className="at-slider">
+                      <span>Exposition <output>{fmtEv(photo.raw.exposure ?? 0)}</output></span>
+                      <input
+                        type="range"
+                        min={-3}
+                        max={3}
+                        step={0.25}
+                        value={photo.raw.exposure ?? 0}
+                        disabled={!editable}
+                        aria-label="Exposition (EV)"
+                        onChange={(e) => edit({ raw: { ...photo.raw, exposure: Number(e.target.value) || undefined } })}
+                      />
+                    </label>
+                    {(photo.raw.wb || photo.raw.exposure) && (
+                      <button className="btn small" disabled={!editable} onClick={() => edit({ raw: {} })}>
+                        Réglages d'origine
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <span className="at-meta">Le RAW ({photo.files.find((f) => /\.(dng|cr2|cr3|nef|arw|orf|rw2)$/i.test(f))}) reste dans l'archive.</span>
+                )}
+              </div>
+            )}
 
             <Description key={photo.id} value={photo.description} disabled={!editable} onChange={(description) => edit({ description })} />
 

@@ -23,7 +23,7 @@ from ..geo.recent import RecentPlaces
 from ..images import DETECT_MODES, RAW_EXTS, detect_corners, is_supported
 from ..metadata import exiftool_available
 from .execute import Busy, PlanRun, Prepared, next_rank
-from .files import CropRatio, InvalidFile, PhotoEntry, PhotoFile, PhotoState, PhotoTag, Source
+from .files import CropRatio, InvalidFile, PhotoEntry, PhotoFile, PhotoState, PhotoTag, Source, normalize_raw
 from .groups import Geo, Group, PartialDate, Plan
 from .inbox import Inbox, lot_id
 from .previews import Previews
@@ -44,6 +44,7 @@ class PhotoPatch(BaseModel):
     detect_mode: str | None = None
     bw: bool | None = None
     source: Source | None = None  # None = automatique
+    raw: dict[str, float | int | bool | str] | None = None  # développement RAW : `wb`, `exposure` (EV)
     tags: list[PhotoTag] | None = None
     description: str | None = None
     date: str | None = None  # `1987-07-xx` ou `1987-07` ; None = celle du groupe
@@ -113,6 +114,7 @@ def _photo_out(e: PhotoEntry, plan: Plan, rank: int | None = None) -> dict:
         "detect_mode": d.detect_mode,
         "bw": d.bw,
         "source": d.source.value if d.source else None,
+        "raw": d.raw,
         "tags": _tags(d.tags),
         "description": d.description,
         "date": d.date.label if d.date else None,
@@ -363,11 +365,19 @@ def create_router(
             raise HTTPException(422, f"image illisible : {err}") from None
 
     @r.get("/photos/{uid}/image")
-    def image(uid: str):
-        """Aperçu dans le repère de l'original (sans rotation) ; `X-Galadriel-Source` `preview` : RAW non développé."""
+    def image(uid: str, wb: str | None = None, exposure: float | None = None):
+        """Aperçu dans le repère de l'original (sans rotation) ; `X-Galadriel-Source` `preview` : RAW non développé.
+        `wb` et `exposure` : réglages RAW à essayer, à la place de ceux du JSON (l'aperçu suit le curseur sans attendre
+        l'enregistrement)."""
         e = find(uid)
+        raw = e.data.raw
+        if wb is not None or exposure is not None:
+            try:
+                raw = normalize_raw({k: v for k, v in (("wb", wb), ("exposure", exposure)) if v is not None})
+            except ValueError as err:
+                raise HTTPException(422, str(err)) from None
         try:
-            path, source = previews.image(e.id, e.source_file)
+            path, source = previews.image(e.id, e.source_file, raw)
         except (OSError, RuntimeError) as err:
             raise HTTPException(422, f"image illisible : {err}") from None
         return FileResponse(path, media_type="image/jpeg", headers={**NO_CACHE, "X-Galadriel-Source": source})
@@ -380,7 +390,7 @@ def create_router(
         if mode not in DETECT_MODES:
             raise HTTPException(422, f"mode de détection inconnu : {mode}")
         try:
-            path, _ = previews.image(e.id, e.source_file)
+            path, _ = previews.image(e.id, e.source_file, e.data.raw)
         except (OSError, RuntimeError) as err:
             raise HTTPException(422, f"image illisible : {err}") from None
         with Image.open(path) as img:

@@ -57,6 +57,13 @@ export interface LotSummary {
   cover: string[];
 }
 
+export type RawWb = "camera" | "auto" | "daylight";
+/** Développement d'un RAW (homelab#388) : balance des blancs et exposition en EV (-3 à +3). Absent = valeur d'origine. */
+export interface RawSettings {
+  wb?: RawWb;
+  exposure?: number;
+}
+
 export interface AtelierPhoto {
   id: string;
   lot: string;
@@ -74,6 +81,7 @@ export interface AtelierPhoto {
   detect_mode: DetectMode;
   bw: boolean;
   source: "jpeg" | "raw" | null;
+  raw: RawSettings; // développement du RAW ; vide = réglages d'origine
   tags: TagRef[];
   description: string | null;
   date: string | null;
@@ -84,7 +92,7 @@ export interface AtelierPhoto {
 }
 
 export type PhotoPatch = Partial<
-  Pick<AtelierPhoto, "state" | "corners" | "crop_ratio" | "rotate" | "flip" | "detect_mode" | "bw" | "source" | "tags" | "description" | "date" | "place" | "geo">
+  Pick<AtelierPhoto, "state" | "corners" | "crop_ratio" | "rotate" | "flip" | "detect_mode" | "bw" | "source" | "raw" | "tags" | "description" | "date" | "place" | "geo">
 >;
 
 export interface Group {
@@ -218,7 +226,9 @@ export const atelier = {
   places: (q: string, limit = 8) =>
     call<{ available: boolean; places: PlaceChoice[] }>(`${base}/places?${new URLSearchParams({ q, limit: String(limit) })}`),
   thumb: (id: string) => `${base}/photos/${id}/thumb`,
-  image: (id: string) => `${base}/photos/${id}/image`,
+  /** Aperçu ; avec des réglages RAW, ils sont passés dans l'adresse : l'aperçu les suit sans attendre l'enregistrement. */
+  image: (id: string, raw?: RawSettings) =>
+    `${base}/photos/${id}/image` + (raw && (raw.wb || raw.exposure) ? `?wb=${raw.wb ?? "camera"}&exposure=${raw.exposure ?? 0}` : ""),
 };
 
 export const STATE_LABEL: Record<PhotoState, string> = {

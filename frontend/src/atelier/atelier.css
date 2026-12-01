@@ -300,3 +300,9 @@ p.at-warn { margin: 0; }
 .at-place-list button:hover, .at-place-list button.on { background: var(--active); }
 .at-place-note { padding: 6px 10px; }
 .at-gps { color: var(--accent); font-size: 10px; font-weight: 700; }
+
+/* Développement RAW (homelab#388) */
+.at-slider { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text-2); }
+.at-slider > span { display: flex; justify-content: space-between; }
+.at-slider output { color: var(--text); font-variant-numeric: tabular-nums; }
+.at-slider input[type="range"] { width: 100%; accent-color: var(--accent); }

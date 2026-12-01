@@ -24,7 +24,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from ..images import DETECT_MODES, RAW_EXTS, is_supported
+from ..images import DETECT_MODES, RAW_EV_MAX, RAW_EXTS, RAW_WB, is_supported
 from .groups import Geo, Group, PartialDate, PhotoTag, Plan, check_photo_key
 
 PHOTO_VERSION = 1
@@ -55,6 +55,26 @@ class PhotoState(enum.StrEnum):
 class Source(enum.StrEnum):
     JPEG = "jpeg"
     RAW = "raw"
+
+
+def normalize_raw(v: dict) -> dict:
+    """Réglages du développement RAW : `wb` et `exposure` seulement ; les valeurs par défaut ne sont pas gardées."""
+    unknown = set(v) - {"wb", "exposure"}
+    if unknown:
+        raise ValueError(f"réglage RAW inconnu : {', '.join(sorted(unknown))}")
+    out: dict = {}
+    if "wb" in v:
+        if v["wb"] not in RAW_WB:
+            raise ValueError(f"balance des blancs : {', '.join(RAW_WB)}")
+        if v["wb"] != "camera":
+            out["wb"] = v["wb"]
+    if "exposure" in v:
+        ev = v["exposure"]
+        if isinstance(ev, bool) or not isinstance(ev, (int, float)) or abs(ev) > RAW_EV_MAX:
+            raise ValueError(f"exposition : un nombre de -{RAW_EV_MAX:g} à +{RAW_EV_MAX:g} EV")
+        if round(float(ev), 2):
+            out["exposure"] = round(float(ev), 2)
+    return out
 
 
 class PhotoFile(BaseModel):
@@ -108,6 +128,11 @@ class PhotoFile(BaseModel):
         if v not in DETECT_MODES:
             raise ValueError(f"mode de détection inconnu : {v}")
         return v
+
+    @field_validator("raw")
+    @classmethod
+    def _check_raw(cls, v: dict) -> dict:
+        return normalize_raw(v)
 
     @field_validator("tags")
     @classmethod

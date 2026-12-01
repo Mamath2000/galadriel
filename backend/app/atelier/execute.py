@@ -159,7 +159,7 @@ def discarded_to_archive(atelier: Atelier) -> dict[str, list[PhotoEntry]]:
 
 def render(entry: PhotoEntry) -> Image.Image:
     """Image finale : source (JPEG, ou RAW développé), recadrage, rotation, miroir, noir et blanc."""
-    img, source = load_image_ex(entry.source_file)
+    img, source = load_image_ex(entry.source_file, entry.data.raw)
     if source == "preview":
         raise ExportError("RAW non développable (seul son aperçu intégré est lisible)")
     d = entry.data

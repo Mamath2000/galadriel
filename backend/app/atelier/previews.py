@@ -6,6 +6,8 @@ L'aperçu est dans le repère de l'original (orientation EXIF appliquée, sans r
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -25,7 +27,7 @@ def _fresh(out: Path, src: Path) -> bool:
         return False
 
 
-def _open(src: Path, target: int, fast_raw: bool) -> tuple[Image.Image, str]:
+def _open(src: Path, target: int, fast_raw: bool, raw: dict | None = None) -> tuple[Image.Image, str]:
     if src.suffix.lower() in RAW_EXTS:
         if fast_raw:  # vignette : l'aperçu intégré suffit, développer un RAW prend une à deux secondes
             from ..dng import embedded_preview
@@ -33,7 +35,7 @@ def _open(src: Path, target: int, fast_raw: bool) -> tuple[Image.Image, str]:
             img = embedded_preview(src)
             if img is not None:
                 return img, "preview"
-        return load_image_ex(src)
+        return load_image_ex(src, raw)
     with Image.open(src) as img:
         img.draft("RGB", (target, target))  # JPEG : décodage directement à échelle réduite
         return ImageOps.exif_transpose(img).convert("RGB"), "image"
@@ -56,8 +58,12 @@ class Previews:
     def __init__(self, root: Path):
         self.root = root
 
-    def _path(self, uid: str, src: Path, size: int, ext: str) -> Path:
-        return self.root / uid[:2] / f"{uid}-{src.suffix.lower().lstrip('.')}-{size}.{ext}"
+    def _path(self, uid: str, src: Path, size: int, ext: str, raw: dict | None = None) -> Path:
+        # Un RAW développé avec d'autres réglages est un autre aperçu : le nom les porte.
+        tag = ""
+        if raw and src.suffix.lower() in RAW_EXTS:
+            tag = "-" + hashlib.sha1(json.dumps(raw, sort_keys=True).encode()).hexdigest()[:8]
+        return self.root / uid[:2] / f"{uid}-{src.suffix.lower().lstrip('.')}{tag}-{size}.{ext}"
 
     def thumb(self, uid: str, src: Path) -> Path:
         """Vignette WebP de la grille et de la frise."""
@@ -68,12 +74,13 @@ class Previews:
             _save(img, out, "WEBP", quality=75, method=4)
         return out
 
-    def image(self, uid: str, src: Path) -> tuple[Path, str]:
-        """Aperçu JPEG de l'écran Vérifier et source de l'image (`image`, `raw`, `raw-jxl`, `preview`)."""
-        out = self._path(uid, src, PREVIEW, "jpg")
+    def image(self, uid: str, src: Path, raw: dict | None = None) -> tuple[Path, str]:
+        """Aperçu JPEG de l'écran Vérifier et source de l'image (`image`, `raw`, `raw-jxl`, `preview`) ; `raw` :
+        réglages du développement d'un RAW."""
+        out = self._path(uid, src, PREVIEW, "jpg", raw)
         meta = out.with_suffix(".src")
         if not (_fresh(out, src) and meta.is_file()):
-            img, source = _open(src, PREVIEW, fast_raw=False)
+            img, source = _open(src, PREVIEW, fast_raw=False, raw=raw)
             img.thumbnail((PREVIEW, PREVIEW), Image.Resampling.LANCZOS)
             _save(img, out, "JPEG", quality=88)
             meta.write_text(source)
