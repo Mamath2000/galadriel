@@ -92,15 +92,15 @@ export function Lots() {
                   {opening === l.id ? "Ouverture…" : "Ouvrir"}
                 </button>
               </div>
-              <div className="at-kinds" role="radiogroup" aria-label={`Nature du lot ${l.name ?? "racine"}`}>
+              <div className="at-natures" role="radiogroup" aria-label={`Nature du lot ${l.name ?? "racine"}`}>
                 {(Object.keys(KIND_LABEL) as LotKind[]).map((k) => {
                   const on = (kinds[l.id] ?? "scans") === k;
                   return (
-                    <label key={k} className={`at-kind${on ? " on" : ""}`}>
+                    <label key={k} className={`at-nature${on ? " on" : ""}`}>
                       <input type="radio" name={`kind-${l.id}`} checked={on} onChange={() => setKinds({ ...kinds, [l.id]: k })} />
-                      <span className="at-kind-body">
-                        <span className="at-kind-name">{KIND_LABEL[k]}</span>
-                        <span className="at-kind-sub">{KIND_CARD[k].sub}</span>
+                      <span className="at-nature-body">
+                        <span className="at-nature-name">{KIND_LABEL[k]}</span>
+                        <span className="at-nature-sub">{KIND_CARD[k].sub}</span>
                         <ul>
                           {KIND_CARD[k].points.map((pt) => (
                             <li key={pt}>{pt}</li>

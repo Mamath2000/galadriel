@@ -122,6 +122,14 @@ laisse le lot en l'état, on le reprend plus tard.
 **3. Retoucher** (`#/atelier/retoucher/<id>?n=<rang>`) : photo par photo, dans l'ordre du lot (sans les photos mises
 de côté). **Valider, suivante** rend la photo **vérifiée** : seules les vérifiées se regroupent et s'exportent.
 
+**Disposition** (la même que l'éditeur de photo de la bibliothèque, [maquette 13](interface.md#visionneuse)) : à gauche une
+barre d'outils (quarts de tour, demi-tour, miroirs, cadre, détection des bords, support, noir et blanc), l'image, les
+raccourcis et la bande de vignettes ; à droite un panneau par sections (date à sa précision, lieu et coordonnées,
+description, tags, fichier et développement du RAW), avec **Mettre de côté** et **Valider** toujours visibles en bas.
+
+- **Date, lieu et position** : ceux du groupe tant qu'on n'en donne pas d'autres ; **Enregistrer pour cette photo** leur
+  donne les siens (date à l'année, au mois ou au jour ; latitude et longitude, reprises du lieu choisi dans GeoNames ou
+  saisies), **Reprendre ceux du groupe** les efface.
 - **Cadre** : à proportion fixe par défaut, **3:2** (puis 4:3, 1:1, 16:9), ou **Libre** (4 coins déplaçables à la
   souris, au doigt ou au clavier ; flèches, Maj : pas plus grand). Cadre fixe : glisser pour le déplacer, un coin pour
   le redimensionner depuis le coin opposé, **molette** pour l'agrandir ou le réduire autour de son centre, sans
@@ -136,8 +144,9 @@ de côté). **Valider, suivante** rend la photo **vérifiée** : seules les vér
   pas mordre sur le fond ou la bordure du tirage. **Détecter** relance la détection à la demande selon le support
   (Auto, Tirage, Diapo), **Image entière** annule le recadrage. Les coins restent dans le repère de l'original :
   tourner l'image ne les change pas.
-- **Image** : noir et blanc, **⇆** miroir horizontal (gauche ↔ droite), **⇅** miroir vertical (haut ↔ bas), pour un
-  négatif ou une diapositive scannés à l'envers. Appliqués à l'affichage, rendus à l'exécution du plan.
+- **Image** : noir et blanc, **quarts de tour** et demi-tour, miroir horizontal (gauche ↔ droite) et vertical
+  (haut ↔ bas), pour un négatif ou une diapositive scannés à l'envers. Appliqués à l'affichage, rendus à l'exécution
+  du plan.
 - **Description**, puis **tags** : une seule zone, avec la saisie d'un nouveau tag (et sa catégorie) puis tous les tags
   connus rangés par catégorie (Thème, Personne, Lieu) ; un clic ajoute ou retire un tag ; chaque catégorie se replie
   (elle ne montre alors que les tags appliqués). Les tags du groupe sont affichés grisés. **Mêmes tags que la

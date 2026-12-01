@@ -92,7 +92,7 @@ kbd { font-family: ui-monospace, Menlo, monospace; font-size: 11px; padding: 1px
 .at-thumb .badge.ok { background: var(--accent); color: var(--accent-ink); }
 .at-thumb .badge.out { background: rgba(10, 11, 13, .75); color: var(--text); }
 .at-vside {
-  width: 368px; flex: none; padding: 18px 22px; display: flex; flex-direction: column; gap: 18px; overflow-y: auto;
+  width: 380px; flex: none; padding: 18px 22px; display: flex; flex-direction: column; gap: 18px; overflow-y: auto;
   border-left: 1px solid var(--line); background: var(--surface);
 }
 .at-block { display: flex; flex-direction: column; gap: 8px; }
@@ -316,17 +316,26 @@ p.at-warn { margin: 0; }
 /* Choix de la nature d'un lot à l'ouverture : deux cartes (maquette 12). */
 .at-inbox.col { flex-direction: column; align-items: stretch; gap: 14px; padding: 16px 18px; }
 .at-inbox-head { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
-.at-kinds { display: flex; gap: 12px; flex-wrap: wrap; }
-.at-kind {
+.at-natures { display: flex; gap: 12px; flex-wrap: wrap; }
+.at-nature {
   flex: 1 1 360px; display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px; border-radius: 12px;
   border: 1px solid var(--line-3); background: var(--surface); cursor: pointer;
 }
-.at-kind.on { border: 2px solid var(--accent); padding: 13px 15px; background: #1b1810; }
-.at-kind input { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--accent); flex: none; }
-.at-kind-body { display: flex; flex-direction: column; gap: 6px; }
-.at-kind-name { font-size: 15px; font-weight: 600; }
-.at-kind.on .at-kind-name { color: var(--accent); }
-.at-kind-sub { font-size: 13px; color: var(--muted); line-height: 1.5; }
-.at-kind.on .at-kind-sub { color: var(--text-2); }
-.at-kind ul { margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--text-2); line-height: 1.6; }
-.at-kind:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.at-nature.on { border: 2px solid var(--accent); padding: 13px 15px; background: #1b1810; }
+.at-nature input { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--accent); flex: none; }
+.at-nature-body { display: flex; flex-direction: column; gap: 6px; }
+.at-nature-name { font-size: 15px; font-weight: 600; }
+.at-nature.on .at-nature-name { color: var(--accent); }
+.at-nature-sub { font-size: 13px; color: var(--muted); line-height: 1.5; }
+.at-nature.on .at-nature-sub { color: var(--text-2); }
+.at-nature ul { margin: 0; padding: 0; list-style: none; font-size: 12px; color: var(--text-2); line-height: 1.6; }
+.at-nature:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Écran Retoucher, disposition de la maquette 13 : outils au-dessus de l'image, panneau de droite à titres de section. */
+.at-vside h2 { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.at-vside .pe-block { gap: 10px; }
+.at-toolbar { margin: 12px 20px 0; }
+.pe-lbl { font-size: 12px; color: var(--muted); margin-right: 2px; }
+.at-keys-hint { flex-basis: 100%; text-align: center; }
+.at-vside .pe-actions { margin-top: 0; position: sticky; bottom: -18px; margin-bottom: -18px; padding-bottom: 18px; background: var(--surface); }
+.at-vside .pe-buttons .btn { height: 46px; }

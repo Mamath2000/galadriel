@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { TagRef } from "../library/api";
+import "../library/editor.css";
+import { mirrorH, mirrorV, turn, type Orient, type Turn } from "../library/orient";
 import { useKnownTags } from "../library/tags";
 import { href } from "../router";
 import { atelier, STATE_LABEL, type AtelierPhoto, type CropRatio, type DetectMode, type PhotoPatch, type Point, type RawWb } from "./api";
@@ -7,6 +9,7 @@ import "./atelier.css";
 import { CropTool } from "./CropTool";
 import { fixedFrame, frameAt, framePortrait, fromView, hasRatio, INSET, orderCorners, straighten, tilt, toView, viewRect, type Rect } from "./crop";
 import { LotHead, TileImage, useLot } from "./Mosaic";
+import { PhotoMeta } from "./PhotoMeta";
 import { useSaver } from "./saver";
 import { Steps } from "./Steps";
 import { TagZone } from "./TagZone";
@@ -279,6 +282,12 @@ export function Verify({ id, n }: { id: string; n?: number }) {
   const strip = kept.slice(Math.max(0, pos - STRIP), pos + STRIP + 1);
   const prevNew = prev?.tags.filter((t) => !photo.tags.some((x) => x.name.toLowerCase() === t.name.toLowerCase())) ?? [];
 
+  // Rotation et miroirs : même logique que l'éditeur de la bibliothèque (le miroir est appliqué après la rotation).
+  const orient: Orient = { r: ((photo.rotate % 360) + 360) % 360 as Turn, f: photo.flip };
+  const reorient = (o: Orient) => edit({ rotate: o.r, flip: o.f });
+  const ico = { width: 20, height: 20, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 2, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true } as const;
+  const tiltDeg = size && photo.corners ? tilt(photo.corners, photo.rotate, size) : 0;
+
   return (
     <>
       <Steps current="edit" lotId={id} version={kept.filter((p) => p.state === "checked").length} />
@@ -287,6 +296,53 @@ export function Verify({ id, n }: { id: string; n?: number }) {
 
         <div className="at-vbody">
           <section className="at-vmain" aria-label="Recadrage">
+            <div className="pe-toolbar at-toolbar" role="toolbar" aria-label="Outils d'image">
+              <button className="pe-tool" aria-label="Quart de tour à gauche" disabled={!editable} onClick={() => reorient(turn(orient, -90))}>
+                <svg {...ico}><path d="M4 4v6h6" /><path d="M4.5 10A8 8 0 1112 20" /></svg>
+              </button>
+              <button className="pe-tool" aria-label="Quart de tour à droite" disabled={!editable} onClick={() => reorient(turn(orient, 90))}>
+                <svg {...ico}><path d="M20 4v6h-6" /><path d="M19.5 10A8 8 0 1012 20" /></svg>
+              </button>
+              <button className="pe-tool txt" aria-label="Demi-tour" disabled={!editable} onClick={() => reorient(turn(orient, 180))}>180°</button>
+              <span className="pe-sep" />
+              <button className="pe-tool" aria-label="Miroir horizontal (gauche ↔ droite)" disabled={!editable} onClick={() => reorient(mirrorH(orient))}>
+                <svg {...ico}><path d="M12 3v18" strokeDasharray="2 3" /><path d="M8 7L3 17h5zM16 7l5 10h-5z" /></svg>
+              </button>
+              <button className="pe-tool" aria-label="Miroir vertical (haut ↔ bas)" disabled={!editable} onClick={() => reorient(mirrorV(orient))}>
+                <svg {...ico}><path d="M3 12h18" strokeDasharray="2 3" /><path d="M7 8L17 3v5zM7 16l10 5v-5z" /></svg>
+              </button>
+              <span className="pe-sep" />
+              <span className="pe-lbl">Cadre</span>
+              <div className="pe-chips" role="radiogroup" aria-label="Forme du cadre">
+                {FRAMES.map((f) => {
+                  const on = (photo.crop_ratio ?? null) === f.value;
+                  return (
+                    <label key={f.label} className={`pe-chip${on ? " on" : ""}`} title={f.title}>
+                      <input type="radio" name="frame" checked={on} disabled={!editable} onChange={() => chooseFrame(f.value)} />
+                      {f.label}
+                    </label>
+                  );
+                })}
+              </div>
+              {photo.crop_ratio && (
+                <button className="pe-chip" disabled={!editable || !size} onClick={turnFrame} title="Passer le cadre en portrait ou en paysage">⟲ Pivoter</button>
+              )}
+              <button className="pe-chip" disabled={!editable} onClick={() => detect()} title="Détecter les bords de la photo">Détecter les bords</button>
+              <button className="pe-chip" disabled={!editable || !photo.corners} onClick={() => edit({ corners: null })}>Image entière</button>
+              <span className="pe-sep" />
+              <div className="pe-chips" role="radiogroup" aria-label="Support, pour la détection des bords">
+                {MODES.map((m) => (
+                  <label key={m.value} className={`pe-chip${photo.detect_mode === m.value ? " on" : ""}`}>
+                    <input type="radio" name="mode" checked={photo.detect_mode === m.value} disabled={!editable} onChange={() => detect(m.value)} />
+                    {m.label}
+                  </label>
+                ))}
+              </div>
+              <button className={`pe-chip${photo.bw ? " on" : ""}`} role="switch" aria-checked={photo.bw} disabled={!editable} onClick={() => edit({ bw: !photo.bw })}>
+                Noir et blanc
+              </button>
+            </div>
+
             <div className="at-vimage">
               <CropTool
                 src={atelier.image(photo.id, photo.raw)}
@@ -301,7 +357,22 @@ export function Verify({ id, n }: { id: string; n?: number }) {
               <button className="at-nav prev" aria-label="Photo précédente" onClick={() => step(-1)} disabled={pos === 0}>‹</button>
               <button className="at-nav next" aria-label="Photo suivante sans la valider" onClick={() => step(1)} disabled={pos === kept.length - 1}>›</button>
             </div>
-            <div className="at-keys" aria-label="Raccourcis clavier">
+            <div className="at-keys" aria-label="Aide du cadre et raccourcis clavier">
+              <span className="at-keys-hint">
+                {photo.crop_ratio
+                  ? "Glisser le cadre pour le déplacer ; un coin ou la molette pour l'agrandir ou le réduire ; Maj + molette pour le faire tourner."
+                  : photo.corners
+                    ? "Déplacez les coins sur les bords de la photo (ou au clavier) ; Maj + molette pour faire tourner le cadre."
+                    : "Image entière : déplacez un coin pour recadrer."}
+                {Math.abs(tiltDeg) >= 0.05 && (
+                  <>
+                    {" "}Inclinaison : {tiltDeg.toFixed(1).replace(".", ",")}°{" "}
+                    <button className="btn small" disabled={!editable} onClick={() => edit({ corners: straighten(photo.corners!, photo.rotate, size!) })}>
+                      Redresser
+                    </button>
+                  </>
+                )}
+              </span>
               <span><kbd>Entrée</kbd> valider, suivante</span>
               <span><kbd>X</kbd> mettre de côté</span>
               <span><kbd>← →</kbd> naviguer</span>
@@ -325,13 +396,13 @@ export function Verify({ id, n }: { id: string; n?: number }) {
             </div>
           </section>
 
-          <aside className="at-vside" aria-label="Réglages de la photo">
+          <aside className="at-vside" aria-label="Informations et réglages de la photo">
             {photo.error && <p className="error">JSON illisible, à corriger à la main : {photo.error}</p>}
             {error && <p className="error">{error}</p>}
 
             {photo.kind === "phone" && (
               <div className="at-block at-phone">
-                <span className="at-label">Photo du téléphone</span>
+                <h2>Photo de téléphone</h2>
                 <span className="at-meta">
                   {photo.taken ? `Prise le ${fmtTaken(photo.taken)}` : "Pas de date de prise de vue dans l'EXIF : la date du groupe sera écrite"}
                   {photo.gps ? " · GPS de la photo (prime sur le lieu du groupe)" : " · pas de GPS"}
@@ -344,77 +415,32 @@ export function Verify({ id, n }: { id: string; n?: number }) {
               </div>
             )}
 
+            <PhotoMeta
+              key={`${photo.id}-${photo.date}-${photo.place}-${photo.geo?.lat}-${photo.group?.date}-${photo.group?.place}`}
+              photo={photo}
+              disabled={!editable}
+              onSave={(patch) => edit(patch)}
+            />
+
+            <Description key={photo.id} value={photo.description} disabled={!editable} onChange={(description) => edit({ description })} />
+
             <div className="at-block">
               <div className="at-row">
-                <span className="at-label">Cadre</span>
+                <h2>Tags</h2>
                 <div className="at-grow" />
-                {photo.crop_ratio && (
-                  <button className="btn small" disabled={!editable || !size} onClick={turnFrame} title="Passer le cadre en portrait ou en paysage">
-                    ⟲ Pivoter le cadre
+                {prevNew.length > 0 && (
+                  <button className="btn small" disabled={!editable} onClick={samePrev} title={prevNew.map((t) => t.name).join(", ")}>
+                    Mêmes tags que la précédente
                   </button>
                 )}
               </div>
-              <div className="seg at-frames" role="radiogroup" aria-label="Forme du cadre">
-                {FRAMES.map((f) => (
-                  <label key={f.label} className={(photo.crop_ratio ?? null) === f.value ? "on" : ""} title={f.title}>
-                    <input type="radio" name="frame" checked={(photo.crop_ratio ?? null) === f.value} disabled={!editable} onChange={() => chooseFrame(f.value)} />
-                    {f.label}
-                  </label>
-                ))}
-              </div>
-              {size && photo.corners && Math.abs(tilt(photo.corners, photo.rotate, size)) >= 0.05 && (
-                <div className="at-row">
-                  <span className="at-meta">Inclinaison : {tilt(photo.corners, photo.rotate, size).toFixed(1).replace(".", ",")}°</span>
-                  <button className="btn small" disabled={!editable} onClick={() => edit({ corners: straighten(photo.corners!, photo.rotate, size) })}>
-                    Redresser
-                  </button>
-                </div>
-              )}
-              <span className="at-meta">
-                {photo.crop_ratio
-                  ? "Glisser le cadre pour le déplacer ; un coin ou la molette pour l'agrandir ou le réduire ; Maj + molette pour le faire tourner."
-                  : photo.corners
-                    ? "Déplacez les coins sur les bords de la photo (ou au clavier) ; Maj + molette pour faire tourner le cadre."
-                    : "Image entière : déplacez un coin pour recadrer."}
-              </span>
-              <div className="at-row">
-                <div className="seg" role="radiogroup" aria-label="Support, pour la détection des bords">
-                  {MODES.map((m) => (
-                    <label key={m.value} className={photo.detect_mode === m.value ? "on" : ""}>
-                      <input type="radio" name="mode" checked={photo.detect_mode === m.value} disabled={!editable} onChange={() => detect(m.value)} />
-                      {m.label}
-                    </label>
-                  ))}
-                </div>
-                <button className="btn small" disabled={!editable} onClick={() => detect()}>Détecter</button>
-                <button className="btn small" disabled={!editable || !photo.corners} onClick={() => edit({ corners: null })}>Image entière</button>
-              </div>
-            </div>
-
-            <div className="at-block">
-              <span className="at-label">Image</span>
-              <div className="at-row">
-                <button className={`btn at-bw${photo.bw ? " on" : ""}`} role="switch" aria-checked={photo.bw} disabled={!editable} onClick={() => edit({ bw: !photo.bw })}>
-                  Noir et blanc
-                </button>
-                <button className="btn" disabled={!editable} title="Miroir horizontal (gauche ↔ droite)" onClick={() => edit({ flip: !photo.flip })}>
-                  ⇆
-                </button>
-                <button
-                  className="btn"
-                  disabled={!editable}
-                  title="Miroir vertical (haut ↔ bas)"
-                  onClick={() => edit({ flip: !photo.flip, rotate: (photo.rotate + 180) % 360 })}
-                >
-                  ⇅
-                </button>
-              </div>
-              {photo.flip && <span className="at-meta">Photo retournée (miroir).</span>}
+              <TagZone id="photo" value={photo.tags} onChange={setTags} known={known} inherited={photo.group?.tags} disabled={!editable} input={tagInput} />
+              {photo.group && <span className="at-meta">Tags grisés : ceux du groupe « {photo.group.name} », appliqués à toutes ses photos.</span>}
             </div>
 
             {photo.has_raw && (
               <div className="at-block">
-                <span className="at-label">Fichier et développement</span>
+                <h2>Fichier et développement</h2>
                 {photo.has_jpeg && (
                   <div className="seg" role="radiogroup" aria-label="Fichier utilisé">
                     {(["jpeg", "raw"] as const).map((v) => (
@@ -460,22 +486,6 @@ export function Verify({ id, n }: { id: string; n?: number }) {
               </div>
             )}
 
-            <Description key={photo.id} value={photo.description} disabled={!editable} onChange={(description) => edit({ description })} />
-
-            <div className="at-block">
-              <div className="at-row">
-                <span className="at-label">Tags</span>
-                <div className="at-grow" />
-                {prevNew.length > 0 && (
-                  <button className="btn small" disabled={!editable} onClick={samePrev} title={prevNew.map((t) => t.name).join(", ")}>
-                    Mêmes tags que la précédente
-                  </button>
-                )}
-              </div>
-              <TagZone id="photo" value={photo.tags} onChange={setTags} known={known} inherited={photo.group?.tags} disabled={!editable} input={tagInput} />
-              {photo.group && <span className="at-meta">Tags grisés : ceux du groupe « {photo.group.name} », appliqués à toutes ses photos.</span>}
-            </div>
-
             {allDone && (
               <div className="at-report" role="status">
                 <div className="at-grow">
@@ -486,11 +496,14 @@ export function Verify({ id, n }: { id: string; n?: number }) {
             )}
 
             <div className="at-grow" />
-            <div className="at-row">
-              <button className="btn" disabled={!editable} onClick={putAside}>Mettre de côté</button>
-              <button className="btn primary at-next" disabled={!editable} onClick={validate}>
-                {pos < kept.length - 1 ? "Valider, suivante →" : photo.state === "checked" ? "Validée" : "Valider"}
-              </button>
+            <div className="pe-actions">
+              <span className="pe-hint">Les réglages sont enregistrés au fil de l'eau ; l'original reste dans la boîte d'arrivée archivée.</span>
+              <div className="pe-buttons">
+                <button className="btn" disabled={!editable} onClick={putAside}>Mettre de côté</button>
+                <button className="btn primary at-next" disabled={!editable} onClick={validate}>
+                  {pos < kept.length - 1 ? "Valider, suivante →" : photo.state === "checked" ? "Validée" : "Valider"}
+                </button>
+              </div>
             </div>
           </aside>
         </div>
@@ -504,7 +517,7 @@ function Description(p: { value: string | null; disabled: boolean; onChange: (v:
   const [draft, setDraft] = useState(p.value ?? "");
   return (
     <label className="at-block">
-      <span className="at-label">Description</span>
+      <h2>Description</h2>
       <textarea
         className="at-input"
         rows={2}
