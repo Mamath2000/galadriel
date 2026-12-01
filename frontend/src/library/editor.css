@@ -12,8 +12,9 @@
 .pe-tool:disabled { opacity: .4; cursor: default; }
 .pe-sep { width: 1px; height: 26px; background: var(--line-3); margin: 0 4px; }
 .pe-note { font-size: 12px; color: var(--muted); margin-left: 8px; }
-.pe-canvas { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 18px 40px; }
-.pe-frame { position: relative; height: 100%; max-height: 640px; max-width: 100%; }
+.pe-canvas { flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 12px 24px; container-type: size; }
+/* Le cadre prend toute la place disponible en gardant la proportion de la photo (--r = largeur / hauteur affichées). */
+.pe-frame { position: relative; aspect-ratio: var(--r, 4 / 3); width: min(100cqw, calc(100cqh * var(--r, 1.3333))); }
 .pe-frame img { position: absolute; left: 50%; top: 50%; object-fit: fill; border-radius: 3px; transition: transform .15s ease; }
 .pe-foot { flex: none; padding: 0 20px 18px; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
 .pe-keep { display: inline-flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); color: var(--text-2); }
@@ -62,3 +63,14 @@
 .pe-chip:disabled { opacity: .4; cursor: default; }
 .pe-chip input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
 .pe-chip:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Mini-carte de la position. */
+.pe-map {
+  position: relative; height: 92px; border-radius: 8px; border: 1px solid var(--line); background-color: #171b21;
+  background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
+  background-size: 21px 21px; color: var(--accent);
+}
+.pe-map .pin { position: absolute; left: calc(50% - 11px); top: calc(50% - 20px); }
+.pe-map.empty { color: var(--line-3); }
+.pe-map .cap { position: absolute; left: 8px; bottom: 6px; font-size: 11px; color: var(--text-2); background: rgba(10, 11, 13, .7); padding: 2px 6px; border-radius: 5px; }
+.pe-map a.cap:hover { color: var(--accent); }

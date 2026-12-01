@@ -327,8 +327,8 @@ export function Verify({ id, n }: { id: string; n?: number }) {
               {photo.crop_ratio && (
                 <button className="pe-chip" disabled={!editable || !size} onClick={turnFrame} title="Passer le cadre en portrait ou en paysage">⟲ Pivoter</button>
               )}
-              <button className="pe-chip" disabled={!editable} onClick={() => detect()} title="Détecter les bords de la photo">Détecter les bords</button>
-              <button className="pe-chip" disabled={!editable || !photo.corners} onClick={() => edit({ corners: null })}>Image entière</button>
+              <button className="pe-chip" disabled={!editable} onClick={() => detect()} title="Détecter les bords de la photo">Détecter</button>
+              <button className="pe-chip" disabled={!editable || !photo.corners} onClick={() => edit({ corners: null })} title="Annuler le recadrage : image entière">Entière</button>
               <span className="pe-sep" />
               <div className="pe-chips" role="radiogroup" aria-label="Support, pour la détection des bords">
                 {MODES.map((m) => (

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { PlaceInput, type PlaceValue } from "../atelier/PlaceInput";
 import { library, MONTHS, type PhotoDetail, type TagCategory, type TagRef } from "./api";
 import { css, IDENTITY, isIdentity, mirrorH, mirrorV, sideways, turn, type Orient } from "./orient";
+import { MiniMap } from "./MiniMap";
 import { TagPicker } from "./TagPicker";
 import "./editor.css";
 
@@ -197,7 +198,7 @@ export function PhotoEditor(p: { detail: PhotoDetail; src: string; onClose: () =
   const w = d.width ?? 4;
   const h = d.height ?? 3;
   const turned = sideways(orient);
-  const ratio = turned ? `${h} / ${w}` : `${w} / ${h}`;
+  const ratio = turned ? h / w : w / h;
   const set = (patch: Partial<DateFields>) => setDate({ ...date, ...patch });
 
   return (
@@ -257,7 +258,7 @@ export function PhotoEditor(p: { detail: PhotoDetail; src: string; onClose: () =
         </div>
 
         <div className="pe-canvas">
-          <div className="pe-frame" style={{ aspectRatio: ratio }}>
+          <div className="pe-frame" style={{ "--r": ratio } as React.CSSProperties}>
             <img
               src={p.src}
               alt={d.description ?? d.file_name}
@@ -338,6 +339,7 @@ export function PhotoEditor(p: { detail: PhotoDetail; src: string; onClose: () =
             }}
             disabled={busy}
           />
+          <MiniMap lat={parsedLat instanceof Error ? null : parsedLat} lon={parsedLon instanceof Error ? null : parsedLon} />
           <div className="pe-row">
             <label className="pe-f grow">
               Latitude

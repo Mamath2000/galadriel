@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { MONTHS } from "../library/api";
+import { MiniMap } from "../library/MiniMap";
 import { dateFields, formatGroupDate, groupDate, type AtelierPhoto, type Geo } from "./api";
 import { PlaceInput, type PlaceValue } from "./PlaceInput";
 
@@ -104,6 +105,7 @@ export function PhotoMeta(p: {
             setLon(v.geo ? String(v.geo.lon) : "");
           }}
         />
+        <MiniMap lat={bad ? null : la} lon={bad ? null : lo} />
         <div className="pe-row">
           <label className="pe-f grow">
             Latitude
