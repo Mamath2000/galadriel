@@ -27,6 +27,24 @@ docker compose up -d --build
 Les migrations de la base sont appliquées au démarrage du conteneur. L'indexation de la bibliothèque se lance à la
 demande : `docker compose exec galadriel python -m app.library scan` (voir [Bibliothèque et scan](bibliotheque.md)).
 
+## Unraid
+
+Pour tester avec la base complète de photos, le dépôt fournit `compose.unraid.yml`, qui utilise l'image publiée sur Docker
+Hub (`mathmath350/galadriel`) au lieu de la construire.
+
+1. Sur Unraid, créer le dossier du compose (par défaut `/mnt/user/appdata/galadriel`), y copier `compose.unraid.yml`
+   sous le nom `docker-compose.yml`, et si besoin un `.env` à côté (chemins, `PUID`, `PGID`, port : voir les
+   commentaires du fichier).
+2. **Pointer `GALADRIEL_LIBRARY_DIR` sur une copie de la base de photos.** L'application écrit dans la bibliothèque (tags,
+   dates, renommages, exports) : on ne teste pas sur l'original.
+3. Depuis le poste de dev, après une [release dev](developpement.md#release) : `make publish`. Il épingle l'image par son
+   empreinte dans le compose du serveur, la récupère et relance la stack.
+4. Premier scan : `docker compose exec galadriel python -m app.library scan`.
+
+Le conteneur tourne avec l'utilisateur d'Unraid (`99:100`, `nobody:users`), sans capacité Linux et avec un système de
+fichiers en lecture seule : les fichiers créés dans les partages restent à l'utilisateur d'Unraid. Le dossier d'état
+(`GALADRIEL_STATE_DIR`) et ceux de l'atelier doivent être **accessibles en écriture** à cet utilisateur.
+
 ## Téléphone
 
 Sur Android, installer **Syncthing-Fork** et partager le dossier de scans vers la boîte d'arrivée (`data/inbox`). Les

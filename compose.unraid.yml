@@ -1,0 +1,45 @@
+# Déploiement de référence sur Unraid (homelab#391) : à copier sur le serveur sous le nom docker-compose.yml, dans le dossier
+# UNRAID_DIR (défaut /mnt/user/appdata/galadriel), avec un fichier .env à côté. `make publish` (depuis le poste de dev)
+# épingle l'image `dev` par son empreinte dans CE fichier, la récupère et relance la stack ; l'ancienne version est gardée
+# dans docker-compose.yml.bak (retour arrière : la remettre en place, puis `docker compose up -d`).
+#
+# Fichier .env (facultatif ; ces valeurs sont celles par défaut) :
+#   PUID=99 / PGID=100             uid et gid d'Unraid (nobody:users) : les fichiers créés restent à l'utilisateur d'Unraid
+#   GALADRIEL_STATE_DIR            base SQLite, miniatures (~4 Go pour 48 000 photos), sauvegardes
+#                                  défaut : /mnt/user/appdata/galadriel/state
+#   GALADRIEL_LIBRARY_DIR          bibliothèque de photos (référence de la consultation, destination des exports)
+#                                  défaut : /mnt/user/galadriel/library
+#   GALADRIEL_INBOX_DIR            boîte d'arrivée (scans reçus ; Syncthing d'Unraid peut y déposer)
+#   GALADRIEL_ATELIER_DIR          atelier d'import : lots ouverts, JSON par photo
+#   GALADRIEL_ARCHIVE_DIR          originaux, RAW et JSON après export
+#   GALADRIEL_PORT=8000            port publié sur Unraid
+#
+# ATTENTION : l'application écrit dans la bibliothèque (tags, dates, renommages, exports). Pointer
+# GALADRIEL_LIBRARY_DIR sur une COPIE de la base de photos tant que l'on teste, jamais sur l'original.
+#
+# Première indexation, une fois le conteneur démarré :
+#   docker compose exec galadriel python -m app.library scan
+services:
+  galadriel:
+    # `make publish` remplace :dev par :dev@sha256:… (une seule ligne image, pas de commentaire entre les deux)
+    image: mathmath350/galadriel:dev
+    container_name: galadriel
+    restart: unless-stopped
+    user: "${PUID:-99}:${PGID:-100}"
+    ports:
+      - "${GALADRIEL_PORT:-8000}:8000"
+    environment:
+      TZ: Europe/Paris
+    volumes:
+      - ${GALADRIEL_STATE_DIR:-/mnt/user/appdata/galadriel/state}:/data/state
+      - ${GALADRIEL_LIBRARY_DIR:-/mnt/user/galadriel/library}:/data/library
+      - ${GALADRIEL_INBOX_DIR:-/mnt/user/galadriel/inbox}:/data/inbox
+      - ${GALADRIEL_ATELIER_DIR:-/mnt/user/galadriel/atelier}:/data/atelier
+      - ${GALADRIEL_ARCHIVE_DIR:-/mnt/user/galadriel/archive}:/data/archive
+    # conteneur durci : système de fichiers en lecture seule (hors volumes et /tmp), aucune capacité Linux
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true

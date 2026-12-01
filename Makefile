@@ -1,5 +1,6 @@
 # Makefile pour Galadriel — `make` ou `make help` liste les commandes
-.PHONY: help install dev start stop logs demo lint fmt test build check audit clean docker-build version \
+.PHONY: help install dev start stop logs demo lint fmt test build check audit clean version \
+        docker-build docker-prune hardened-pin docker-release docker-release-minor docker-release-major docker-promote docker-direct publish \
         db-upgrade db-check db-revision db-reset db-export db-import db-rebuild scan bench geonames-import
 .DEFAULT_GOAL := help
 
@@ -134,5 +135,44 @@ audit: ## Vulnérabilités connues : npm audit (dépendances livrées du front, 
 clean: ## Supprime les artefacts de build
 	rm -rf frontend/dist backend/.pytest_cache backend/.ruff_cache
 
-docker-build: ## Construit l'image locale galadriel:latest
-	docker build -t galadriel:latest .
+# --- Docker : build, release, publication ----------------------------------------
+# Images publiées sur Docker Hub (mathmath350/galadriel). Détails : docs/developpement.md#release.
+# Serveur de test Unraid (make publish) : ssh, dossier du compose et fichier compose, à régler dans .env.local.
+UNRAID_SSH     ?= unraid
+UNRAID_DIR     ?= /mnt/user/appdata/galadriel
+UNRAID_COMPOSE ?= docker-compose.yml
+UNRAID_RUN      = ssh $(UNRAID_SSH) "sh -c 'cd $(UNRAID_DIR) && $(1)'"
+
+docker-build: ## Construit l'image locale galadriel:latest (sans push)
+	bash docker-release.sh build
+
+docker-prune: ## Libère le disque : dist, anciennes images locales (garde latest, dev + version courante), images orphelines, cache buildx > 7 j
+	bash docker-release.sh prune
+
+hardened-pin: ## Affiche l'empreinte (digest) d'une image publiée, pour l'épingler dans un compose : make hardened-pin TAG=0.2.0 (défaut : latest)
+	@d=$$(docker buildx imagetools inspect mathmath350/galadriel:$(or $(TAG),latest) 2>/dev/null | awk '/^Digest:/ {print $$2; exit}'); \
+		if [ -n "$$d" ]; then echo "mathmath350/galadriel@$$d   # mathmath350/galadriel:$(or $(TAG),latest)"; else echo "empreinte introuvable : mathmath350/galadriel:$(or $(TAG),latest)" >&2; exit 1; fi
+
+docker-release: check ## Release dev : version +1 (X.Y.Z+1), commit, build et push Docker Hub (dev, X.Y.Z-dev ; amd64 + arm64), tag git, push
+	bash docker-release.sh release
+
+docker-release-minor: check ## Release dev : mineur +1, build remis à 0 (X.Y+1.0), commit, build et push dev, tag git, push
+	bash docker-release.sh release-minor
+
+docker-release-major: check ## Release dev : majeur +1, mineur et build à 0 (X+1.0.0), commit, build et push dev, tag git, push
+	bash docker-release.sh release-major
+
+docker-promote: ## Prod : publie l'image X.Y.Z-dev telle quelle sous X.Y.Z et latest, release GitHub vX.Y.Z (notes = CHANGELOG « Non publié ») [PROMOTE_VERSION=X.Y.Z] [YES=1]
+	PROMOTE_VERSION=$(PROMOTE_VERSION) YES=$(YES) bash docker-release.sh promote
+
+docker-direct: check ## Contournement de Docker Hub : build amd64, image transférée par ssh à Unraid et service recréé [YES=1] [UNRAID_SSH=… UNRAID_DIR=…]
+	UNRAID_SSH=$(UNRAID_SSH) UNRAID_DIR=$(UNRAID_DIR) YES=$(YES) bash docker-release.sh direct
+
+publish: ## Unraid : épingle l'image dev par son empreinte dans le compose du serveur (ancien fichier gardé en .bak), la récupère et relance la stack [YES=1]
+	@echo "Stack Unraid : $(UNRAID_SSH):$(UNRAID_DIR)/$(UNRAID_COMPOSE)"
+	@[ "$(YES)" = 1 ] || { printf "Mettre à jour Galadriel et relancer la stack ? [o/N] "; read a; case "$$a" in o|O|oui|y|Y) ;; *) echo "Annulé"; exit 1 ;; esac; }
+	@digest=$$(docker buildx imagetools inspect mathmath350/galadriel:dev 2>/dev/null | awk '/^Digest:/ {print $$2; exit}'); \
+		case "$$digest" in sha256:*) ;; *) echo "empreinte de mathmath350/galadriel:dev introuvable : publication annulée, rien modifié" >&2; exit 1 ;; esac; \
+		echo "Image : mathmath350/galadriel:dev@$$digest"; \
+		$(call UNRAID_RUN,COMPOSE_FILE=$(UNRAID_COMPOSE) sh -s -- $$digest) < tools/pin-image.sh
+	$(call UNRAID_RUN,docker compose -f $(UNRAID_COMPOSE) pull galadriel && docker compose -f $(UNRAID_COMPOSE) up -d && docker compose -f $(UNRAID_COMPOSE) ps && docker image prune -f)

@@ -28,7 +28,12 @@ L'API écoute sur le port 8000 et l'interface sur le 5173 (voir [Configuration](
 | `make logs [N=100]` | Suit le journal de `make start` |
 | `make fmt` / `make lint` / `make test` | ruff format ; ruff + `tsc` ; pytest |
 | `make check` | lint + tests + build : ce que lance la CI |
+| `make audit` | Vulnérabilités connues : `npm audit` (dépendances livrées du front, bloquant en sévérité élevée) et `pip-audit` (back) ; la CI le lance avec un scan de secrets (gitleaks) |
 | `make build` / `make docker-build` | Build du front / image locale `galadriel:latest` |
+| `make docker-release` / `-minor` / `-major` | Release dev : version +1, build multi-architecture et push Docker Hub, tag git, voir [Release](#release) |
+| `make docker-promote` | Prod : l'image `X.Y.Z-dev` devient `X.Y.Z` et `latest`, release GitHub |
+| `make publish` | Met à jour le compose du serveur Unraid (image épinglée par empreinte) et relance la stack |
+| `make docker-direct` / `docker-prune` / `hardened-pin` | Contournement de Docker Hub par ssh / nettoyage du disque / empreinte d'une image publiée |
 | `make db-upgrade` / `make db-check` | Applique les migrations / vérifie modèles et migrations |
 | `make db-revision MSG="…"` / `make db-reset` | Génère une migration / recrée la base locale |
 | `make db-export` / `make db-import IN=…` / `make db-rebuild` | Voir [Base de données](base-de-donnees.md#sauvegarde-et-reconstruction) |
@@ -52,6 +57,51 @@ L'API écoute sur le port 8000 et l'interface sur le 5173 (voir [Configuration](
 | `frontend/src/App.tsx`, `router.ts`, `theme.css` | Socle de l'interface : barre du haut, navigation (routage par `#/…`), colonne Bibliothèque, thème sombre |
 | `frontend/src/library/` | Consultation : Explorer (décennies, années, mois), chronologie (`Timeline.tsx`), recherche, pages dossier et tag, grille de photos à défilement continu, client de l'API |
 | `frontend/src/atelier/` | Atelier : écrans Lots, Vérifier, Regrouper, Revoir et Exécuter, outil de recadrage (`CropTool.tsx`), client de l'API |
+
+## Release
+
+Même principe que homelab-manager. Les images sont publiées sur **Docker Hub** (`mathmath350/galadriel`) en deux temps :
+chaque release part sur le canal **dev** (tags `dev`, `X.Y.Z-dev` et le hash du commit) ; seule la **promotion** publie la
+prod (`X.Y.Z` et `latest`). La version vit dans `backend/pyproject.toml` (source unique) ; la release l'aligne sur
+`frontend/package.json`.
+
+```bash
+docker login
+make docker-release         # X.Y.Z → X.Y.Z+1
+make docker-release-minor   # X.Y.Z → X.Y+1.0
+make docker-release-major   # X.Y.Z → X+1.0.0
+make publish                # Unraid : met à jour le compose du serveur et relance la stack
+make docker-promote         # prod : X.Y.Z-dev → X.Y.Z + latest (PROMOTE_VERSION=X.Y.Z pour une autre version dev)
+```
+
+Une release lance d'abord `make check`. Elle refuse un arbre de travail non commité, ou l'absence de connexion à Docker Hub.
+Ensuite elle :
+1. met à jour la version (`backend/pyproject.toml`, `frontend/package.json` et son verrou) et la commite (« 🔖 Release X.Y.Z ») ;
+2. construit l'image **amd64 + arm64**, avec SBOM et provenance, et la pousse sous `dev`, `X.Y.Z-dev` et le hash du commit ;
+3. crée le tag git `vX.Y.Z` puis pousse le commit et le tag.
+
+`make docker-promote` (après confirmation, `YES=1` pour s'en passer) republie l'image `X.Y.Z-dev` **telle quelle, sans
+rebuild**, sous `X.Y.Z` et `latest`, puis crée la release GitHub `vX.Y.Z` : les notes sont la section « Non publié » du
+`CHANGELOG.md`, renommée en version et commitée. Une version déjà en prod est refusée.
+
+### Serveur Unraid
+
+`compose.unraid.yml` est le compose de référence du serveur de test : à copier sur Unraid sous le nom `docker-compose.yml`
+(voir [Installation](installation.md#unraid)). `make publish` y épingle l'image `dev` par son **empreinte**
+(`image: mathmath350/galadriel:dev@sha256:…`), garde l'ancien fichier dans `docker-compose.yml.bak`, récupère l'image et
+relance la stack. Le déploiement est celui de l'empreinte lue à cet instant, pas celui d'un tag qui peut bouger. Retour
+arrière : remettre le `.bak` en place puis `docker compose up -d`.
+
+Réglages, à mettre dans `.env.local` (gitignoré) :
+
+```make
+override UNRAID_SSH := unraid                       # hôte ssh
+override UNRAID_DIR := /mnt/user/appdata/galadriel  # dossier du compose sur le serveur
+override UNRAID_COMPOSE := docker-compose.yml       # nom du fichier compose
+```
+
+`make docker-direct` contourne Docker Hub : build amd64 sans identifiants, image transférée par ssh, service recréé.
+Rien n'est publié.
 
 ## Conventions
 

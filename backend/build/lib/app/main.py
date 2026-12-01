@@ -1,0 +1,82 @@
+"""API FastAPI de Galadriel."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+from .atelier import Atelier
+from .atelier.api import create_router as atelier_router
+from .atelier.execute import PlanRun
+from .atelier.inbox import Inbox
+from .atelier.previews import Previews
+from .config import Settings
+from .db import Database
+from .errors import readable
+from .geo.recent import RecentPlaces
+from .library import Scanner
+from .library.api import create_router as library_router
+from .library.job import ScanJob
+from .metadata import exiftool_available
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or Settings.from_env()
+    # Index de la bibliothèque : migrations appliquées au démarrage (une seule instance de l'API).
+    db = Database(settings.database_url)
+    db.upgrade()
+    app = FastAPI(title="Galadriel", version="0.1.0")
+    app.state.db = db
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_: Request, exc: RequestValidationError):
+        """Requête invalide : 422 avec un message lisible (champ et raison), et la liste brute dans `errors`."""
+        errs = exc.errors()
+        return JSONResponse(
+            {"detail": readable(errs[0]) if errs else "requête invalide", "errors": [readable(e) for e in errs]},
+            status_code=422,
+        )
+
+    scan_job = ScanJob(lambda: Scanner(db, settings.library, settings.thumbs))
+    app.state.scan_job = scan_job
+    app.include_router(
+        library_router(db, settings.library, settings.thumbs, settings.data / "library-previews", scan_job)
+    )
+
+    atelier = Atelier(settings.atelier)
+    previews = Previews(settings.data / "atelier-previews")
+    runner = PlanRun(atelier, db, settings.library, settings.archive, settings.thumbs, previews)
+    app.state.plan_run = runner
+    recent = RecentPlaces(settings.data / "places.json")  # lieux choisis, proposés en premier ensuite
+    app.include_router(atelier_router(Inbox(settings.inbox, atelier), previews, settings.library, runner, recent))
+
+    @app.get("/api/health")
+    def health():
+        return {"status": "ok", "exiftool": exiftool_available()}
+
+    @app.post("/api/library/scan", status_code=202)
+    def start_scan():
+        """Lance l'indexation de la bibliothèque en tâche de fond (incrémentale)."""
+        if not settings.library.is_dir():
+            raise HTTPException(503, "bibliothèque introuvable")
+        if not exiftool_available():
+            raise HTTPException(503, "exiftool absent")
+        if runner.running:
+            raise HTTPException(409, "une exécution du plan est en cours")
+        if not scan_job.start():
+            raise HTTPException(409, "un scan est déjà en cours")
+        return scan_job.status()
+
+    @app.get("/api/library/scan")
+    def scan_status():
+        return scan_job.status()
+
+    static = os.environ.get("GALADRIEL_STATIC")
+    if static and Path(static).is_dir():
+        app.mount("/", StaticFiles(directory=static, html=True), name="web")
+    return app
