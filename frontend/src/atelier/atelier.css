@@ -16,6 +16,10 @@ kbd { font-family: ui-monospace, Menlo, monospace; font-size: 11px; padding: 1px
 
 /* --- écran Lots --- */
 .at-page { max-width: 1240px; width: 100%; margin: 0 auto; }
+.at-page-wide { max-width: none; }
+/* Vue large : lots à ouvrir à gauche, lots de l'atelier à droite. */
+.at-lots-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-items: start; }
+@media (min-width: 1100px) { .at-lots-cols { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; } }
 .at-section { display: flex; flex-direction: column; gap: 10px; }
 .at-section-head { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
 .at-section-head h2 { margin: 0; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
@@ -34,7 +38,7 @@ kbd { font-family: ui-monospace, Menlo, monospace; font-size: 11px; padding: 1px
 .at-lot.fresh { border-color: var(--accent); }
 .at-line { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
 .at-cover { flex: none; width: 84px; height: 56px; display: grid; grid-template: 1fr 1fr / 1fr 1fr; gap: 2px; border-radius: 6px; overflow: hidden; }
-.at-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: #262b33; max-width: 520px; }
+.at-bar { display: flex; height: 8px; border-radius: 4px; overflow: hidden; background: #262b33; }
 .at-bar > div { background: var(--accent); }
 .at-bar > div.discarded { background: #59616e; }
 .at-bar.thin { flex: 1 1 120px; max-width: 360px; height: 6px; }
@@ -219,6 +223,12 @@ p.at-warn { margin: 0; }
   width: 28px; height: 28px; padding: 0; border-radius: 50%; border: 1px solid var(--line-3);
   background: rgba(14, 16, 19, .85); color: var(--text); font-size: 14px; line-height: 1; cursor: pointer;
 }
+.at-tool { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.at-tool.view { color: #7cc4ff; }
+.at-tool.full { color: #b9a6ff; }
+.at-tool.edit { color: var(--accent); }
+.at-tool.aside { color: #f0a58a; }
+.at-tool.back { color: #8fd694; }
 .at-tool:hover { border-color: var(--accent); color: var(--accent); }
 .at-tile-ok { position: absolute; right: 6px; bottom: 6px; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
 .at-aside { margin: 6px 24px 0; padding: 12px 14px; border-radius: 12px; border: 1px dashed var(--line-3); }
@@ -342,3 +352,10 @@ p.at-warn { margin: 0; }
 .at-keys-hint { flex-basis: 100%; text-align: center; }
 .at-vside .pe-actions { margin-top: 0; position: sticky; bottom: -18px; margin-bottom: -18px; padding-bottom: 18px; background: var(--surface); }
 .at-vside .pe-buttons .btn { height: 46px; }
+
+.at-toolbar .at-tb-end { margin-left: auto; }
+.at-carry-tb { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.at-carry-tb .at-meta { max-width: 360px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Bouton coloré sur fond noir (Regrouper, Reprendre de la précédente). */
+.at-toolbar .at-tb-btn { background: #000; color: var(--accent); border: 1px solid var(--accent); font-weight: 600; }
+.at-toolbar .at-tb-btn:hover:not(:disabled) { background: #17150f; }

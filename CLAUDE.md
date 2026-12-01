@@ -26,6 +26,11 @@ Back **FastAPI** (`backend/`), front **React + Vite + TypeScript** (`frontend/`)
   même transaction que le statut, annulation simulée avant d'être jouée, suppression vers `.galadriel/corbeille/`. Les
   écritures de métadonnées (`library/writer.py`) reçoivent un `journal` pour être annulables. Sous `writer.WRITE_LOCK`.
 
+## Conception de l'interface
+
+- **Exploiter toute la largeur de l'écran** : pas de colonne centrée à largeur plafonnée (`max-width`) sur les écrans de travail.
+  En vue large, répartir le contenu en colonnes (ex. écran Lots : à ouvrir | dans l'atelier), repli sur une colonne en vue étroite.
+
 ## Commandes
 
 `make help` liste tout. `make install`, `make dev` (API + interface), `make demo` (scans fictifs), `make check` (lint + tests + build).

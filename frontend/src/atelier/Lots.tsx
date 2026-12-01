@@ -241,15 +241,26 @@ function LotRow({ lot, fresh, onChanged, onNote }: { lot: LotSummary; fresh: boo
           {lot.errors > 0 && <span className="error"> · {lot.errors} JSON illisible(s)</span>}
         </span>
       </div>
-      <a className="btn primary" href={href(resume(lot))} title={resumeTitle(lot)} onClick={() => rememberLot(lot.id)}>
-        Traiter le lot
-      </a>
+      {done ? (
+        <div className="at-row">
+          <a className="btn" href={href({ name: "atelier-lot", id: lot.id })} title="Trier : sens, ordre, mise de côté (Retoucher reste accessible ensuite)" onClick={() => rememberLot(lot.id)}>
+            Revoir
+          </a>
+          <a className="btn primary" href={href({ name: "atelier-group" })} title="Regrouper : toutes les photos sont validées" onClick={() => rememberLot(lot.id)}>
+            Regrouper
+          </a>
+        </div>
+      ) : (
+        <a className="btn primary" href={href(resume(lot))} title={resumeTitle(lot)} onClick={() => rememberLot(lot.id)}>
+          Traiter le lot
+        </a>
+      )}
     </div>
   );
 }
 
-/** « Traiter le lot » reprend là où on s'est arrêté : rien de validé → Trier ; des photos à valider → Retoucher, à la
- * première ; tout est validé → Regrouper. */
+/** « Traiter le lot » (lot avec des photos à valider) reprend là où on s'est arrêté : rien de validé → Trier ; sinon →
+ * Retoucher, à la première. Un lot entièrement validé affiche à la place « Revoir » (Trier) et « Regrouper ». */
 function resume(lot: LotSummary): Route {
   if (lot.todo > 0 && lot.checked === 0) return { name: "atelier-lot", id: lot.id };
   if (lot.todo > 0) return { name: "atelier-edit", id: lot.id, n: lot.next ?? 0 };

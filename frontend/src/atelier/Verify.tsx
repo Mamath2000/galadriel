@@ -8,7 +8,7 @@ import { atelier, formatGroupDate, STATE_LABEL, type AtelierPhoto, type CropRati
 import "./atelier.css";
 import { CropTool } from "./CropTool";
 import { fixedFrame, frameAt, framePortrait, fromView, guessRatio, hasRatio, INSET, orderCorners, straighten, tilt, toView, viewRect, type Rect } from "./crop";
-import { LotHead, TileImage, useLot } from "./Mosaic";
+import { LotHead, Result, TileImage, useLot } from "./Mosaic";
 import { PhotoMeta } from "./PhotoMeta";
 import { useSaver } from "./saver";
 import { Steps } from "./Steps";
@@ -310,6 +310,7 @@ export function Verify({ id, n }: { id: string; n?: number }) {
   const metaNew = prevMeta();
   const hasMetaNew = "date" in metaNew || "place" in metaNew;
   const pm = prev ? effMeta(prev) : null;
+  const carryText = pm ? [pm.date ? formatGroupDate(pm.date) : null, pm.place, prevNew.length ? prevNew.map((t) => t.name).join(", ") : null].filter(Boolean).join(" · ") : "";
 
   // Rotation et miroirs : même logique que l'éditeur de la bibliothèque (le miroir est appliqué après la rotation).
   const orient: Orient = { r: ((photo.rotate % 360) + 360) % 360 as Turn, f: photo.flip };
@@ -366,6 +367,19 @@ export function Verify({ id, n }: { id: string; n?: number }) {
               <button className={`pe-chip${photo.bw ? " on" : ""}`} role="switch" aria-checked={photo.bw} disabled={!editable} onClick={() => edit({ bw: !photo.bw })}>
                 Noir et blanc
               </button>
+              {!allDone && prev && pm && (hasMetaNew || prevNew.length > 0) && (
+                <span className="at-tb-end at-carry-tb" role="status">
+                  <span className="at-meta" title={carryText}>{carryText}</span>
+                  <button className="btn at-tb-btn" disabled={!editable} onClick={allPrev} title="Date, lieu et tags de la précédente (raccourci P)">
+                    Reprendre de la précédente
+                  </button>
+                </span>
+              )}
+              {allDone && (
+                <a className="btn at-tb-btn at-tb-end" href={href({ name: "atelier-group" })} title="Toutes les photos du lot sont validées" onClick={() => void saver.flush()}>
+                  Regrouper →
+                </a>
+              )}
             </div>
 
             <div className="at-vimage">
@@ -440,20 +454,6 @@ export function Verify({ id, n }: { id: string; n?: number }) {
               </div>
             )}
 
-            {prev && pm && (hasMetaNew || prevNew.length > 0) && (
-              <div className="at-report at-carry" role="status">
-                <div className="at-grow">
-                  <strong>Reprendre de la précédente ?</strong>
-                  <span className="at-meta">
-                    {[pm.date ? formatGroupDate(pm.date) : null, pm.place, prevNew.length ? prevNew.map((t) => t.name).join(", ") : null].filter(Boolean).join(" · ")}
-                  </span>
-                </div>
-                <button className="btn small primary" disabled={!editable} onClick={allPrev} title="Date, lieu et tags (raccourci P)">
-                  Reprendre
-                </button>
-              </div>
-            )}
-
             <PhotoMeta
               key={`${photo.id}-${photo.date}-${photo.place}-${photo.geo?.lat}-${photo.group?.date}-${photo.group?.place}`}
               photo={photo}
@@ -525,15 +525,6 @@ export function Verify({ id, n }: { id: string; n?: number }) {
               </div>
             )}
 
-            {allDone && (
-              <div className="at-report" role="status">
-                <div className="at-grow">
-                  <strong>Lot retouché : toutes les photos sont validées.</strong>
-                </div>
-                <a className="btn primary" href={href({ name: "atelier-group" })} onClick={() => void saver.flush()}>Regrouper →</a>
-              </div>
-            )}
-
             <div className="at-grow" />
             <div className="pe-actions">
               <span className="pe-hint">Les réglages sont enregistrés au fil de l'eau ; l'original reste dans la boîte d'arrivée archivée.</span>
@@ -549,34 +540,6 @@ export function Verify({ id, n }: { id: string; n?: number }) {
       </div>
       {preview !== null && <Result src={atelier.rendered(photo.id, preview)} name={photo.name} onClose={() => setPreview(null)} />}
     </>
-  );
-}
-
-/** Résultat recadré en plein écran, le reste de l'application grisé. Échap, clic ailleurs ou × pour fermer. */
-function Result(p: { src: string; name: string; onClose: () => void }) {
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    const on = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key === "Escape") p.onClose();
-      e.preventDefault(); // les raccourcis de l'écran dessous restent inactifs
-      e.stopPropagation();
-    };
-    addEventListener("keydown", on, true);
-    return () => removeEventListener("keydown", on, true);
-  });
-  return (
-    <div className="at-lightbox" role="dialog" aria-modal="true" aria-label="Résultat recadré" onClick={p.onClose}>
-      <div className="at-lb-head" onClick={(e) => e.stopPropagation()}>
-        <span>{p.name}</span>
-        <span className="at-meta">Résultat recadré</span>
-        <div className="at-grow" />
-        <button className="icon-btn" aria-label="Fermer" autoFocus onClick={p.onClose}>×</button>
-      </div>
-      <div className="at-lb-image">
-        {failed ? <p className="error">Aperçu indisponible.</p> : <img src={p.src} alt="Photo recadrée" onError={() => setFailed(true)} onClick={(e) => e.stopPropagation()} />}
-      </div>
-    </div>
   );
 }
 

@@ -153,3 +153,31 @@ export function Lightbox(p: {
     </div>
   );
 }
+
+/** Résultat recadré en plein écran, le reste de l'application grisé. Échap, clic ailleurs ou × pour fermer. */
+export function Result(p: { src: string; name: string; onClose: () => void }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "Escape") p.onClose();
+      e.preventDefault(); // les raccourcis de l'écran dessous restent inactifs
+      e.stopPropagation();
+    };
+    addEventListener("keydown", on, true);
+    return () => removeEventListener("keydown", on, true);
+  });
+  return (
+    <div className="at-lightbox" role="dialog" aria-modal="true" aria-label="Résultat recadré" onClick={p.onClose}>
+      <div className="at-lb-head" onClick={(e) => e.stopPropagation()}>
+        <span>{p.name}</span>
+        <span className="at-meta">Résultat recadré</span>
+        <div className="at-grow" />
+        <button className="icon-btn" aria-label="Fermer" autoFocus onClick={p.onClose}>×</button>
+      </div>
+      <div className="at-lb-image">
+        {failed ? <p className="error">Aperçu indisponible.</p> : <img src={p.src} alt="Photo recadrée" onError={() => setFailed(true)} onClick={(e) => e.stopPropagation()} />}
+      </div>
+    </div>
+  );
+}

@@ -200,7 +200,11 @@ export function GroupReview({ id }: { id: string }) {
                 >
                   <Thumb photo={p} />
                   <span className="at-num">{num(i, n, group.first)}</span>
-                  {(p.date || p.place) && <span className="at-own">date propre</span>}
+                  {(p.date || p.place) && (
+                    <span className="at-own" title="Valeurs propres à la photo, différentes de celles du groupe">
+                      {p.date && p.place ? "date et lieu propres" : p.date ? "date propre" : "lieu propre"}
+                    </span>
+                  )}
                   {p.state !== "checked" && <span className="at-own warn">{STATE_LABEL[p.state].toLowerCase()}</span>}
                 </div>
               ))}

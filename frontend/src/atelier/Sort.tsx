@@ -3,7 +3,7 @@ import { fmt, photos as nPhotos } from "../library/api";
 import { href } from "../router";
 import { atelier, type AtelierPhoto } from "./api";
 import "./atelier.css";
-import { Lightbox, LotHead, TileImage, TileSize, useLot, useTileSize } from "./Mosaic";
+import { Lightbox, LotHead, Result, TileImage, TileSize, useLot, useTileSize } from "./Mosaic";
 import { useSaver } from "./saver";
 import { Steps } from "./Steps";
 
@@ -18,6 +18,7 @@ export function Sort({ id }: { id: string }) {
   const [drag, setDrag] = useState<string | null>(null);
   const [over, setOver] = useState<{ id: string | null; zone: "keep" | "aside" } | null>(null);
   const [zoom, setZoom] = useState<number | null>(null);
+  const [result, setResult] = useState<{ id: string; name: string; v: number } | null>(null); // aperçu de la photo finale
   const [version, setVersion] = useState(0);
   const saver = useSaver(
     useCallback((p: AtelierPhoto, still) => put(p.id, { ...p, ...still }), [put]),
@@ -74,6 +75,11 @@ export function Sort({ id }: { id: string }) {
         setError((e as Error).message);
         reload();
       });
+  };
+
+  const preview = async (p: AtelierPhoto) => {
+    await saver.flush(); // l'aperçu est rendu depuis les réglages enregistrés
+    setResult({ id: p.id, name: p.name, v: Date.now() });
   };
 
   const onDrop = (zone: "keep" | "aside", before: string | null) => (e: React.DragEvent) => {
@@ -141,10 +147,34 @@ export function Sort({ id }: { id: string }) {
       {zone === "keep" && <span className="at-num">{i + 1}</span>}
       <span className="at-tile-tools" onClick={(e) => e.stopPropagation()} onContextMenu={(e) => e.stopPropagation()}>
         {zone === "keep" && (
-          <button className="at-tool" aria-label={`Agrandir ${p.name}`} title="Agrandir" onClick={() => setZoom(kept.indexOf(p))}>⤢</button>
+          <>
+            <button className="at-tool view" aria-label={`Aperçu de la photo finale de ${p.name}`} title="Aperçu de la photo finale (cadre et réglages appliqués)" disabled={!!p.error} onClick={() => preview(p)}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <circle cx="10.5" cy="10.5" r="6.5" />
+                <path d="M15.5 15.5L21 21" />
+              </svg>
+            </button>
+            <button className="at-tool full" aria-label={`Plein écran : ${p.name}`} title="Plein écran (photo d'origine)" onClick={() => setZoom(kept.indexOf(p))}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+              </svg>
+            </button>
+            <a
+              className="at-tool edit"
+              aria-label={`Retoucher ${p.name}`}
+              title="Retoucher cette photo"
+              href={href({ name: "atelier-edit", id, n: list.indexOf(p) })}
+              onClick={() => void saver.flush()}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M4 20h4L19 9a2.8 2.8 0 00-4-4L4 16z" />
+                <path d="M13.5 6.5l4 4" />
+              </svg>
+            </a>
+          </>
         )}
         <button
-          className="at-tool"
+          className={`at-tool ${zone === "keep" ? "aside" : "back"}`}
           aria-label={zone === "keep" ? `Mettre ${p.name} de côté` : `Reprendre ${p.name}`}
           title={zone === "keep" ? "Mettre de côté" : "Reprendre"}
           disabled={!!p.error}
@@ -213,6 +243,8 @@ export function Sort({ id }: { id: string }) {
           </a>
         </footer>
       </div>
+
+      {result && <Result src={atelier.rendered(result.id, result.v)} name={result.name} onClose={() => setResult(null)} />}
 
       {zoom !== null && (
         <Lightbox
