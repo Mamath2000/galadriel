@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { href } from "../router";
 import { CATEGORIES, formatDate, library, type PhotoDetail, type PhotoItem, type YearDetail } from "./api";
 import { useAuth } from "../auth/AuthProvider";
+import { PhotoEditor } from "./PhotoEditor";
 import { TagPicker } from "./TagPicker";
 
 /** Liste parcourue par la visionneuse : les photos de l'écran d'où on l'ouvre (une page chargée, plus la suite). */
@@ -103,6 +104,8 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
   const [year, setYear] = useState<YearDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [tagging, setTagging] = useState(false);
+  const [editing, setEditing] = useState(false); // éditeur de photo (rotation, miroir, métadonnées)
+  const [rev, setRev] = useState(0); // incrémenté à chaque enregistrement de l'éditeur : recharge l'image
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const moreRef = useRef(p.source?.more);
@@ -185,7 +188,7 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement;
-      if (tagging || el.closest("input, textarea, select")) return;
+      if (tagging || editing || el.closest("input, textarea, select")) return;
       if (e.key === "ArrowLeft" && prev) p.onShow(prev.uid);
       else if (e.key === "ArrowRight" && next) p.onShow(next.uid);
       else if (e.key === "Escape") p.onClose();
@@ -195,7 +198,7 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
     };
     addEventListener("keydown", key);
     return () => removeEventListener("keydown", key);
-  }, [prev, next, p, tagging, toggleFavorite]);
+  }, [prev, next, p, tagging, editing, toggleFavorite]);
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -235,6 +238,7 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
     }
   };
 
+  const imageSrc = rev ? `${library.image(p.uid)}?v=${rev}` : library.image(p.uid);
   const strip = index >= 0 ? list.slice(Math.max(0, index - 7), index + 8) : [];
   const month = detail?.taken_at && detail.precision && detail.precision !== "year" ? new Date(detail.taken_at).getMonth() : null;
   const max = Math.max(1, ...(year?.months.map((m) => m.count) ?? []));
@@ -264,6 +268,12 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
                 <path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8-4.3-4.1 5.9-.9z" />
               </svg>
             </button>
+            <button className="icon-btn" aria-label="Modifier la photo : rotation, miroir, date, lieu…" title="Modifier la photo" onClick={() => setEditing(true)} disabled={!detail || busy}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M4 20h4L19 9l-4-4L4 16z" />
+                <path d="M13.5 6.5l4 4" />
+              </svg>
+            </button>
             <button className="icon-btn" aria-label="Ajouter un tag" onClick={() => setTagging(true)} disabled={!detail || busy}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M3 12V4h8l10 10-8 8z" />
@@ -282,7 +292,7 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
 
         <div className="vw-image">
           {!loaded && <span className="vw-loading">Chargement…</span>}
-          <img key={p.uid} src={library.image(p.uid)} alt={detail?.description ?? detail?.file_name ?? ""} onLoad={() => setLoaded(true)} style={{ opacity: loaded ? 1 : 0 }} />
+          <img key={p.uid} src={imageSrc} alt={detail?.description ?? detail?.file_name ?? ""} onLoad={() => setLoaded(true)} style={{ opacity: loaded ? 1 : 0 }} />
           {prev && (
             <button className="vw-nav prev" aria-label="Photo précédente (←)" onClick={() => p.onShow(prev.uid)}>
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -423,6 +433,19 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
         )}
       </aside>
 
+      {editing && detail && (
+        <PhotoEditor
+          detail={detail}
+          src={imageSrc}
+          onClose={() => setEditing(false)}
+          onSaved={(d) => {
+            setDetail(d);
+            setRev((v) => v + 1);
+            setEditing(false);
+            p.onChanged();
+          }}
+        />
+      )}
       {tagging && detail && (
         <TagPicker busy={busy} target="Pour cette photo" onClose={() => setTagging(false)} onSubmit={(t) => tag([t])} />
       )}

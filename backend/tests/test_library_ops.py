@@ -550,3 +550,56 @@ def test_an_edit_follows_a_later_rename_only_by_refusing(lib, settings):
     assert not ops(lib).undo_preview(edit["id"])["ok"]
     ops(lib).undo(rename["id"], "alice")
     assert ops(lib).undo_preview(edit["id"])["ok"]
+
+
+def test_rotate_and_mirror_write_the_orientation_only_and_remake_thumbs(lib, settings):
+    """Éditeur de photo (maquette 13) : rotation et miroir par l'orientation EXIF, pixels intacts, miniatures refaites,
+    annulables depuis l'historique."""
+    c = authed(lib)
+    rel = f"{PLAGE}/1987-07-14 - Plage - 002.jpg"
+    u = uid(lib, rel)
+    path = settings.library / rel
+    pixels = path.read_bytes()
+    assert (c.get(f"/api/library/photos/{u}").json()["width"], c.get(f"/api/library/photos/{u}").json()["height"]) == (
+        64,
+        48,
+    )
+
+    d = c.patch(f"/api/library/photos/{u}", json={"rotate": 90}).json()
+    assert read(path, "Orientation") == {"IFD0:Orientation": "Rotate 90 CW"}
+    assert (d["width"], d["height"]) == (48, 64)  # dimensions affichées
+    with Image.open(thumbs.thumb_path(settings.thumbs, u, min(thumbs.SIZES))) as t:
+        assert t.height > t.width  # miniature refaite, portrait
+    assert path.read_bytes() != pixels  # seul le EXIF a changé : les pixels restent à 64 × 48
+    with Image.open(path) as im:
+        assert im.size == (64, 48)
+
+    # relatif à l'état actuel : un miroir seul ne rajoute pas de rotation
+    c.patch(f"/api/library/photos/{u}", json={"flip": True})
+    op = c.get("/api/library/ops", params={"photo": u}).json()[0]
+    assert "l'orientation" in op["summary"]
+    assert c.post(f"/api/library/ops/{op['id']}/undo").status_code == 200
+    d = c.get(f"/api/library/photos/{u}").json()
+    assert (d["width"], d["height"]) == (48, 64)
+    first = c.get("/api/library/ops", params={"photo": u}).json()
+    rot = [o for o in first if o["kind"] == "edit" and o["undoable"]][0]
+    assert c.post(f"/api/library/ops/{rot['id']}/undo").status_code == 200
+    d = c.get(f"/api/library/photos/{u}").json()
+    assert (d["width"], d["height"]) == (64, 48)
+    with Image.open(thumbs.thumb_path(settings.thumbs, u, min(thumbs.SIZES))) as t:
+        assert t.width > t.height  # miniature remise d'équerre par l'annulation
+
+
+def test_rotation_is_refused_for_a_photo_with_a_sidecar_and_gps_can_be_set(lib, settings):
+    c = authed(lib)
+    u = uid(lib, f"{PLAGE}/1987-07-14 - Plage - 001.jpg")  # a un XMP annexe : écrit dans l'annexe
+    r = c.patch(f"/api/library/photos/{u}", json={"rotate": 90})
+    assert r.status_code == 422 and "annexe" in r.json()["detail"]
+
+    v = uid(lib, "vrac/a.jpg")
+    # le GPS n'est repris par l'index que si l'EXIF est celui de la prise (une date EXIF écrite) : les deux ensemble
+    d = c.patch(f"/api/library/photos/{v}", json={"date": "1987-07-14", "lat": 47.4837, "lon": -3.1219}).json()
+    assert (round(d["lat"], 4), round(d["lon"], 4)) == (47.4837, -3.1219)
+    assert c.patch(f"/api/library/photos/{v}", json={"lat": 47.0}).status_code == 422  # l'un sans l'autre
+    d = c.patch(f"/api/library/photos/{v}", json={"lat": None, "lon": None}).json()
+    assert d["lat"] is None and d["lon"] is None

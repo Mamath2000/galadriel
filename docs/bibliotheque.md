@@ -142,8 +142,16 @@ dans le fichier**, puis relus, et l'index recalcule la photo exactement comme au
 | Lieu | `XMP-iptcCore:Location` (l'effacer efface aussi ville et pays) |
 | Description | `XMP-dc:Description` ; dans les fichiers aussi `EXIF:ImageDescription` et `IPTC:Caption-Abstract` |
 
+| Position | `GPSLatitude` / `GPSLongitude` (et leurs références) ; l'effacer retire tout le groupe GPS. Dans les fichiers seulement ; l'index ne reprend un GPS que si l'EXIF est celui de la prise (une date EXIF existe), comme au scan |
+| Rotation, miroir | `EXIF:Orientation` (1 à 8) : **les pixels ne sont jamais touchés**. JPEG et TIFF, dans le fichier seulement ; refusé pour une photo qui a un XMP annexe. Les miniatures sont refaites (aussi à l'annulation) |
+
 Une date saisie est notée « saisie » (`manual`) dans l'index ; après une reconstruction complète de la base, elle est
 relue du fichier et notée « métadonnées du fichier » (`exif`), avec la même valeur et la même précision.
+
+`PATCH /api/library/photos/{uid}` accepte `date`, `place`, `description`, `lat` + `lon` (ensemble ; `null` et `null`
+efface), `rotate` (0, 90, 180, 270, sens horaire) et `flip` (miroir horizontal après la rotation). `rotate` et `flip` sont
+relatifs à l'image **telle qu'elle s'affiche** : le serveur relit l'orientation actuelle du fichier et écrit la nouvelle.
+Un miroir vertical est un miroir horizontal suivi d'un demi-tour. Tout est inscrit à l'historique et annulable.
 
 Tags : ce sont les champs que relit le scan ([Tags, description, lieu](#tags-description-lieu)) ; PhotoPrism lit
 `dc:Subject`. exiftool écrit dans un fichier temporaire puis le substitue (jamais de fichier à moitié écrit), par lots

@@ -78,26 +78,40 @@ export function Lots() {
           <div className="at-empty">Rien de nouveau.</div>
         ) : (
           toOpen.map((l) => (
-            <div key={l.id} className="at-inbox">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true">
-                <path d="M3 6.5A1.5 1.5 0 014.5 5H9l2 2.5h8.5A1.5 1.5 0 0121 9v9.5a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 18.5z" />
-              </svg>
-              <div className="at-grow">
-                <span className="at-name">{l.name ?? "Fichiers posés à la racine"}</span>
-                <span className="at-meta">{inboxMeta(l)}</span>
-                {l.error && <span className="error">{l.error}</span>}
+            <div key={l.id} className="at-inbox col">
+              <div className="at-inbox-head">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M3 6.5A1.5 1.5 0 014.5 5H9l2 2.5h8.5A1.5 1.5 0 0121 9v9.5a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 18.5z" />
+                </svg>
+                <div className="at-grow">
+                  <span className="at-name">{l.name ?? "Fichiers posés à la racine"}</span>
+                  <span className="at-meta">{inboxMeta(l)}</span>
+                  {l.error && <span className="error">{l.error}</span>}
+                </div>
+                <button className="btn primary" onClick={() => open(l)} disabled={!!opening || !!l.error || l.files === 0}>
+                  {opening === l.id ? "Ouverture…" : "Ouvrir"}
+                </button>
               </div>
-              <div className="seg" role="radiogroup" aria-label={`Nature du lot ${l.name ?? "racine"}`}>
-                {(Object.keys(KIND_LABEL) as LotKind[]).map((k) => (
-                  <label key={k} className={(kinds[l.id] ?? "scans") === k ? "on" : ""} title={KIND_TITLE[k]}>
-                    <input type="radio" name={`kind-${l.id}`} checked={(kinds[l.id] ?? "scans") === k} onChange={() => setKinds({ ...kinds, [l.id]: k })} />
-                    {KIND_LABEL[k]}
-                  </label>
-                ))}
+              <div className="at-kinds" role="radiogroup" aria-label={`Nature du lot ${l.name ?? "racine"}`}>
+                {(Object.keys(KIND_LABEL) as LotKind[]).map((k) => {
+                  const on = (kinds[l.id] ?? "scans") === k;
+                  return (
+                    <label key={k} className={`at-kind${on ? " on" : ""}`}>
+                      <input type="radio" name={`kind-${l.id}`} checked={on} onChange={() => setKinds({ ...kinds, [l.id]: k })} />
+                      <span className="at-kind-body">
+                        <span className="at-kind-name">{KIND_LABEL[k]}</span>
+                        <span className="at-kind-sub">{KIND_CARD[k].sub}</span>
+                        <ul>
+                          {KIND_CARD[k].points.map((pt) => (
+                            <li key={pt}>{pt}</li>
+                          ))}
+                        </ul>
+                      </span>
+                    </label>
+                  );
+                })}
               </div>
-              <button className="btn primary" onClick={() => open(l)} disabled={!!opening || !!l.error || l.files === 0}>
-                {opening === l.id ? "Ouverture…" : "Ouvrir"}
-              </button>
+              <span className="at-meta">Modifiable ensuite, depuis la liste des lots de l'atelier.</span>
             </div>
           ))
         )}
@@ -148,6 +162,22 @@ function OpenReport({ result, lotId, onClose }: { result: OpenResult; lotId: str
     </div>
   );
 }
+
+/** Ce que change la nature d'un lot, en une carte (choix à l'ouverture, maquette 12). */
+const KIND_CARD: Record<LotKind, { sub: string; points: string[] }> = {
+  scans: {
+    sub: "Tirages, diapositives, négatifs photographiés ou scannés.",
+    points: ["Recadrage automatique sur les bords", "EXIF d'origine effacé, date du groupe", "Ordre choisi à la main"],
+  },
+  phone: {
+    sub: "Photos prises avec l'appareil : leur date, leur heure et leur GPS sont fiables.",
+    points: [
+      "Photo entière, pas de recadrage automatique",
+      "EXIF d'origine conservé, GPS de la photo prioritaire",
+      "Ordre par date de prise de vue · export sans ré-encodage",
+    ],
+  },
+};
 
 const KIND_TITLE: Record<LotKind, string> = {
   scans: "Numérisations : l'EXIF d'origine est effacé à l'export, la date vient du groupe",

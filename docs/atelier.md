@@ -193,7 +193,7 @@ fichier existant ; la numérotation continue après le plus grand rang du dossie
 ## Photos du téléphone
 
 Un lot a une **nature** : `scans` (numérisations, par défaut) ou `phone` (photos prises avec le téléphone). On la choisit
-**à l'ouverture** du lot (Lots › boîte d'arrivée) et on peut la **changer** ensuite (liste des lots de l'atelier). Elle est
+**à l'ouverture** du lot (Lots › boîte d'arrivée : deux cartes qui disent ce que chaque nature change) et on peut la **changer** ensuite (liste des lots de l'atelier). Elle est
 gardée dans `plan.json` (`kinds`, `scans` si absente) ; elle ne touche à aucune photo : elle joue à l'ordre et à l'export.
 
 | | Scans | Photos du téléphone |

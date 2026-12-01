@@ -988,6 +988,8 @@ class LibraryOps:
             with self.db.session() as s:
                 ids = list(s.scalars(select(Photo.id).where(Photo.rel_path.in_(data.get("photos", [])))))
             writer_mod.refresh(self.db, self.library, ids, et)
+            if any("EXIF:Orientation" in snap.get("tags", []) for snap in files.values()):
+                writer_mod.remake_thumbs(self.db, self.library, self.thumbs, ids)  # rotation annulée : miniatures
         with self.db.session() as s:
             undo = LibraryOp(
                 kind="undo",

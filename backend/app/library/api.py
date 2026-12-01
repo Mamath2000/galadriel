@@ -26,8 +26,9 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from ..db import Database, queries
 from ..db.models import Album, AlbumMatch, DatePrecision, Favorite, Folder, Photo, PhotoTag, Tag, TagCategory
-from ..images import load_image
+from ..images import load_image, orientation_for
 from . import search, thumbs, writer
+from .exiftool import ExifTool
 from .job import ScanJob
 from .scope import Scope, Scopes
 
@@ -211,6 +212,12 @@ class PhotoEdit(BaseModel):
     date: str | None = Field(None, description="AAAA, AAAA-MM, AAAA-MM-JJ ou AAAA-MM-JJ HH:MM")
     place: str | None = Field(None, max_length=255)
     description: str | None = Field(None, max_length=2000)
+    lat: float | None = Field(None, ge=-90, le=90, description="latitude ; avec `lon`, `null` = effacer les deux")
+    lon: float | None = Field(None, ge=-180, le=180)
+    rotate: Literal[0, 90, 180, 270] | None = Field(
+        None, description="rotation horaire (degrés) de l'image affichée, par l'orientation EXIF : pixels intacts"
+    )
+    flip: bool | None = Field(None, description="miroir horizontal, après la rotation")
 
 
 class AlbumRule(BaseModel):
@@ -851,19 +858,45 @@ def create_router(
         if scan_job is not None and scan_job.running:
             raise HTTPException(409, "un scan est en cours")
         given = req.model_fields_set
+        gps: Any = writer.UNSET
+        if given & {"lat", "lon"}:
+            if (req.lat is None) != (req.lon is None):
+                raise HTTPException(422, "latitude et longitude vont ensemble")
+            gps = None if req.lat is None else (req.lat, req.lon)
+        with db.session() as s:
+            photo = get_photo(s, uid)
+            pid, name, rel = photo.id, photo.rel_path.rsplit("/", 1)[-1], photo.rel_path
+        orientation: Any = writer.UNSET
+        if (req.rotate or req.flip) and given & {"rotate", "flip"}:
+            with ExifTool() as et:
+                current = (et.read([library / rel]) or [{}])[0].get("EXIF:Orientation")
+            base = current if isinstance(current, int) and 1 <= current <= 8 else 1
+            want = orientation_for(base, req.rotate or 0, bool(req.flip))
+            if want != base:
+                orientation = want
         change = writer.Change(
             date=req.date if "date" in given else writer.UNSET,
             place=req.place if "place" in given else writer.UNSET,
             description=req.description if "description" in given else writer.UNSET,
+            gps=gps,
+            orientation=orientation,
         )
-        with db.session() as s:
-            photo = get_photo(s, uid)
-            pid, name = photo.id, photo.rel_path.rsplit("/", 1)[-1]
         fields = {"date": "la date", "place": "le lieu", "description": "la description"}
-        what = ", ".join(v for k, v in fields.items() if k in given)
+        what = [v for k, v in fields.items() if k in given]
+        if gps is not writer.UNSET:
+            what.append("la position")
+        if orientation is not writer.UNSET:
+            what.append("l'orientation")
+        if not what:
+            raise HTTPException(422, "rien à modifier")
         try:
             result = writer.write(
-                db, library, [pid], change, journal=journal_for(request, f"Modification de {what} : {name}")
+                db,
+                library,
+                [pid],
+                change,
+                journal=journal_for(request, f"Modification de {', '.join(what)} : {name}"),
+                thumbs_root=thumbs_root,
             )
         except writer.WriteError as e:
             raise HTTPException(422, str(e)) from None

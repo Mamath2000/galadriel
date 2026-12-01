@@ -78,6 +78,12 @@ def check_date(value: str | None) -> str | None:
     raise WriteError("date invalide : AAAA, AAAA-MM, AAAA-MM-JJ ou AAAA-MM-JJ HH:MM")
 
 
+def check_orientation(value: object) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 8:
+        raise WriteError("orientation invalide (1 à 8)")
+    return value
+
+
 def check_gps(value: object) -> object:
     """Coordonnées (latitude, longitude) en degrés décimaux ; `UNSET` et `None` passent tels quels."""
     if value is UNSET or value is None:
@@ -106,6 +112,7 @@ class Change:
     place: str | None | object = UNSET
     description: str | None | object = UNSET
     gps: tuple[float, float] | None | object = UNSET  # (latitude, longitude) ; écrit dans le fichier seulement
+    orientation: int | object = UNSET  # orientation EXIF 1 à 8 (rotation, miroir) ; sans toucher aux pixels
 
     def normalized(self) -> Change:
         add = sorted({(c, check_name(n)) for c, n in self.add})
@@ -119,13 +126,14 @@ class Change:
                 self.description if self.description is UNSET else check_text(self.description, "description", 2000)  # type: ignore[arg-type]
             ),
             gps=check_gps(self.gps),
+            orientation=self.orientation if self.orientation is UNSET else check_orientation(self.orientation),
         )
 
     def empty(self) -> bool:
         return (
             not self.add
             and not self.remove
-            and all(v is UNSET for v in (self.date, self.place, self.description, self.gps))
+            and all(v is UNSET for v in (self.date, self.place, self.description, self.gps, self.orientation))
         )
 
     def args(self, in_file: bool) -> list[str]:
@@ -170,6 +178,10 @@ class Change:
                 ]
             else:
                 a.append("-GPS:all=")
+        if self.orientation is not UNSET:
+            if not in_file:
+                raise WriteError("rotation et miroir : photo écrite dans un XMP annexe, orientation impossible")
+            a.append(f"-EXIF:Orientation#={self.orientation}")
         if in_file and (self.add or self.remove or self.description is not UNSET):
             a.append("-codedcharacterset=utf8")
         return a
@@ -200,6 +212,8 @@ class Change:
                     ok = False
                 if not ok:
                     return "coordonnées GPS non écrites"
+        if self.orientation is not UNSET and meta.get("EXIF:Orientation") != self.orientation:
+            return "orientation non écrite"
         return None
 
 
@@ -256,6 +270,7 @@ def write(
     change: Change,
     exiftool: str = "exiftool",
     journal: Journal | None = None,
+    thumbs_root: Path | None = None,
 ) -> WriteResult:
     """Écrit `change` dans les fichiers des photos, les relit, puis met l'index à jour. `journal` : relève les valeurs
     d'avant (champs touchés seulement) pour pouvoir annuler, puis inscrit l'opération (library.ops, homelab#423)."""
@@ -272,6 +287,10 @@ def write(
     try:
         with db.session() as s:
             targets = plan(library, list(s.scalars(select(Photo).where(Photo.id.in_(photo_ids)))))
+        if (change.orientation is not UNSET or change.gps is not UNSET) and any(t.sidecar is not None for t in targets):
+            raise WriteError(
+                "rotation, miroir et GPS : écrits dans l'image, pas dans un XMP annexe (photo avec annexe)"
+            )
         with ExifTool(exiftool) as et:
             before = journal.snapshot(et, library, targets, change) if journal else None
             for i in range(0, len(targets), BATCH):
@@ -280,6 +299,8 @@ def write(
                 journal.record(et, library, targets, before, change, result)
         with db.session() as s:
             _drop_orphans(s, [n for _, n in change.remove])
+        if thumbs_root is not None and change.orientation is not UNSET:
+            remake_thumbs(db, library, thumbs_root, photo_ids)
     finally:
         WRITE_LOCK.release()
     return result
@@ -307,7 +328,7 @@ class Journal(Protocol):
     ) -> None: ...
 
 
-_TAG_ARG = re.compile(r"^-([A-Za-z][A-Za-z0-9-]*(?::[A-Za-z][A-Za-z0-9-]*)?)[-+]?=")
+_TAG_ARG = re.compile(r"^-([A-Za-z][A-Za-z0-9-]*(?::[A-Za-z][A-Za-z0-9-]*)?)[-+]?#?=")
 
 
 def touched_tags(change: Change, in_file: bool) -> list[str]:
@@ -318,6 +339,19 @@ def touched_tags(change: Change, in_file: bool) -> list[str]:
         if m and m.group(1).lower() != "codedcharacterset":
             names.append(m.group(1))
     return list(dict.fromkeys(names))
+
+
+def remake_thumbs(db: Database, library: Path, thumbs_root: Path, photo_ids: list[int]) -> None:
+    """Refait les miniatures (l'orientation a changé) ; une photo illisible garde ses anciennes."""
+    from . import thumbs
+
+    with db.session() as s:
+        jobs = [(library / p.rel_path, p.uid) for p in s.scalars(select(Photo).where(Photo.id.in_(photo_ids)))]
+    for src, uid in jobs:
+        try:
+            thumbs.make_thumbs(src, thumbs_root, uid)
+        except OSError:
+            pass
 
 
 def refresh(db: Database, library: Path, photo_ids: list[int], et: ExifTool) -> None:

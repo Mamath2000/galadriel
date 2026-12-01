@@ -78,6 +78,11 @@ le dossier de la photo).
 - **Précédente / suivante** dans la liste d'où l'on vient (chargée au fur et à mesure), bande de miniatures autour de
   la photo, frise des mois de son année avec son mois en évidence (« mois inconnu » pour une date à l'année).
 - **Clavier** : ← et → (photo précédente / suivante), Échap (fermer), F (favori).
+- **Modifier la photo** (crayon, administrateurs) : éditeur plein écran. Rotation (quarts de tour, demi-tour) et
+  miroirs par l'**orientation EXIF**, sans toucher aux pixels (JPEG et TIFF sans XMP annexe) ; date à sa précision
+  (année, mois, jour, heure), lieu et coordonnées, description, tags. Rien n'est écrit avant **Enregistrer** (« Fermer sans
+  enregistrer » demande confirmation s'il y a des changements) ; **Ctrl+Z** annule la dernière rotation ou le dernier
+  miroir ; tout est inscrit à l'historique. Pas de recadrage dans la bibliothèque : il se fait à l'Atelier.
 - **Informations**, modifiables :
 
 | | |

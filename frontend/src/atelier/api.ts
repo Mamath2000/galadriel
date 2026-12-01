@@ -45,7 +45,7 @@ export interface OpenResult {
 
 /** Nature d'un lot : `scans` (numérisations : EXIF effacé à l'export) ou `phone` (photos du téléphone : EXIF gardé). */
 export type LotKind = "scans" | "phone";
-export const KIND_LABEL: Record<LotKind, string> = { scans: "Scans", phone: "Photos du téléphone" };
+export const KIND_LABEL: Record<LotKind, string> = { scans: "Numérisation", phone: "Photos de téléphone" };
 
 export interface LotSummary {
   id: string;

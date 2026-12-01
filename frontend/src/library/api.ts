@@ -240,7 +240,18 @@ export const library = {
     if (!r.ok) throw await failure(r);
   },
   photo: (uid: string) => call<PhotoDetail>(`/api/library/photos/${uid}`),
-  editPhoto: (uid: string, fields: { date?: string | null; place?: string | null; description?: string | null }) =>
+  editPhoto: (
+    uid: string,
+    fields: {
+      date?: string | null;
+      place?: string | null;
+      description?: string | null;
+      lat?: number | null; // avec lon ; null et null : efface la position
+      lon?: number | null;
+      rotate?: 0 | 90 | 180 | 270; // rotation horaire de l'image affichée (orientation EXIF, pixels intacts)
+      flip?: boolean; // miroir horizontal, après la rotation
+    },
+  ) =>
     call<PhotoDetail>(`/api/library/photos/${uid}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
