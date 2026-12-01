@@ -56,8 +56,8 @@ def lib(settings):
 
 
 def files(root: Path) -> set[str]:
-    """Tous les fichiers sous la bibliothèque (corbeille comprise), relatifs."""
-    return {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()}
+    """Tous les fichiers sous la bibliothèque (corbeille comprise), relatifs, sans le `.ppignore` de `.galadriel`."""
+    return {p.relative_to(root).as_posix() for p in root.rglob("*") if p.is_file()} - {".galadriel/.ppignore"}
 
 
 def index(app) -> dict[str, str]:

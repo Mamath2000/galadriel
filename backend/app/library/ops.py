@@ -553,7 +553,7 @@ class Executor:
         d = self.path(dst)
         if dst.startswith(TRASH + "/"):
             d.parent.mkdir(parents=True, exist_ok=True)  # arborescence de la corbeille
-            # PhotoPrism n'indexe pas un dossier qui contient `.ppignore` avec `*` (en plus d'ignorer les dossiers cachés)
+            # PhotoPrism n'indexe pas un dossier qui contient `.ppignore` avec `*` (il ignore déjà les dossiers cachés)
             marker = self.root / ".galadriel" / ".ppignore"
             if not marker.exists():
                 marker.write_text("*\n")
