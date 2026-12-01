@@ -1,9 +1,10 @@
 # Makefile pour Galadriel — `make` ou `make help` liste les commandes
-.PHONY: help install dev start stop logs demo lint fmt test build check clean docker-build version \
+.PHONY: help install dev start stop logs demo lint fmt test build check audit clean docker-build version \
         db-upgrade db-check db-revision db-reset db-export db-import db-rebuild scan bench geonames-import
 .DEFAULT_GOAL := help
 
-VERSION := $(shell cat VERSION 2>/dev/null || echo 0.1.0)
+# Source unique de la version : backend/pyproject.toml (aligné par les releases sur frontend/package.json)
+VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' backend/pyproject.toml | head -1)
 # Réglages propres à cette machine (gitignoré) : ports figés par `override`, ex. :
 #   override PORT := 8000
 #   override WEB_PORT := 5173
@@ -125,6 +126,10 @@ build: ## Build du front (frontend/dist)
 	cd frontend && npm run build
 
 check: lint test build ## Tout ce que lance la CI : lint + tests + build
+
+audit: ## Vulnérabilités connues : npm audit (dépendances livrées du front, bloquant en sévérité élevée), pip-audit (back)
+	cd frontend && npm audit --omit=dev --audit-level=high
+	cd backend && $(PY) -m pip_audit --skip-editable
 
 clean: ## Supprime les artefacts de build
 	rm -rf frontend/dist backend/.pytest_cache backend/.ruff_cache

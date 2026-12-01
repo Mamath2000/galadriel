@@ -1,0 +1,34 @@
+# Weekly dependency updates, grouped per ecosystem so that the minor and patch bumps come in one pull request.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      actions: { patterns: ['*'] }
+
+  - package-ecosystem: pip
+    directory: /backend
+    schedule: { interval: weekly }
+    groups:
+      backend: { patterns: ['*'], update-types: [minor, patch] }
+
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule: { interval: weekly }
+    groups:
+      frontend: { patterns: ['*'], update-types: [minor, patch] }
+
+  # base images of the Dockerfile (Node for the build of the interface, Python for the application)
+  - package-ecosystem: docker
+    directory: /
+    schedule: { interval: weekly }
+    ignore:
+      # odd Node majors are never LTS: stay on the LTS lines
+      - dependency-name: node
+        versions: ['>=23 <24', '>=25 <26', '>=27 <28']
+
+  # reference compose (Syncthing)
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule: { interval: weekly }
