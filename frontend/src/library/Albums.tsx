@@ -132,6 +132,15 @@ function Rule({ album }: { album: AlbumInfo }) {
   );
 }
 
+/** Panneau des tags chargé à part : une page d'album garde le menu de gauche de l'écran Albums. */
+export function TagSidebar({ version }: { version: number }) {
+  const [tags, setTags] = useState<TagInfo[]>([]);
+  useEffect(() => {
+    library.tags().then(setTags).catch(() => setTags([]));
+  }, [version]);
+  return <TagPanel tags={tags} />;
+}
+
 function TagPanel({ tags }: { tags: TagInfo[] }) {
   const [filter, setFilter] = useState("");
   const shown = useMemo(() => {

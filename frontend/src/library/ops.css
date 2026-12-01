@@ -14,6 +14,9 @@
 .fd-menu { position: relative; }
 .fd-menu > summary { list-style: none; }
 .fd-menu > summary::-webkit-details-marker { display: none; }
+.fd-menu > summary.burger { display: inline-flex; align-items: center; justify-content: center; padding: 8px 10px; }
+.fd-rename { margin-left: 10px; padding: 4px; vertical-align: middle; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; line-height: 0; }
+.fd-rename:hover { color: var(--text); background: var(--active); }
 .fd-menu-list { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 230px; padding: 6px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line-3); box-shadow: 0 16px 40px rgba(0, 0, 0, .5); display: flex; flex-direction: column; }
 .fd-menu-list button, .fd-menu-list a { display: block; width: 100%; text-align: left; padding: 9px 12px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 14px; cursor: pointer; }
 .fd-menu-list button:hover, .fd-menu-list a:hover { background: var(--active); }

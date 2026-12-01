@@ -57,7 +57,7 @@ export function Lots() {
   return (
     <>
     <Steps current="lots" version={lots?.length ?? 0} />
-    <main className="page at-page">
+    <main className="page at-page at-page-wide">
       <div className="page-head">
         <div>
           <div className="crumb">Atelier</div>
@@ -68,6 +68,7 @@ export function Lots() {
       {error && <p className="error">{error}</p>}
       {planError && <p className="error">plan.json illisible, à corriger à la main : {planError}</p>}
 
+      <div className="at-lots-cols">
       <section className="at-section" aria-labelledby="inbox-t">
         <div className="at-section-head">
           <h2 id="inbox-t">Arrivés dans la boîte d'arrivée</h2>
@@ -128,6 +129,7 @@ export function Lots() {
           lots.map((l) => <LotRow key={l.id} lot={l} fresh={opened?.id === l.id} onChanged={refresh} onNote={setNote} />)
         )}
       </section>
+      </div>
 
     </main>
     </>

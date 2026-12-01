@@ -99,12 +99,43 @@ export function insetRect(r: Rect, by: number): Rect {
   return { left: r.left + dx, right: r.right - dx, top: r.top + dy, bottom: r.bottom - dy };
 }
 
+/** Plus grand rectangle droit (repère affiché) contenu dans la zone délimitée par ces 4 coins : un tirage un peu penché
+ * ou en perspective ne laisse alors pas dépasser ses bords dans le cadre. */
+export function innerBounds(view: Point[]): Rect {
+  const outer = bounds(view);
+  if (view.length !== 4) return outer;
+  const [tl, tr, br, bl] = orderCorners(view);
+  const inner = { left: Math.max(tl[0], bl[0]), right: Math.min(tr[0], br[0]), top: Math.max(tl[1], tr[1]), bottom: Math.min(bl[1], br[1]) };
+  return inner.right > inner.left && inner.bottom > inner.top ? inner : outer;
+}
+
 /** Cadre de proportion fixe, le plus grand possible dans la zone de référence (bords détectés, sinon l'image entière)
  * réduite de `inset`, dans le sens de cette zone (la proportion suit le sens de la photo) ou dans le sens `portrait`. */
 export function fixedFrame(reference: Point[] | null, r: number, ratio: CropRatio, natural: [number, number], portrait?: boolean, inset = 0): Point[] | null {
   const size = viewSize(natural, r);
-  const zone = bounds((reference ?? FULL).map((c) => toView(c, r)));
+  const zone = reference ? innerBounds(reference.map((c) => toView(c, r))) : bounds(FULL);
   return rectToCorners(fitRect(insetRect(zone, inset), ratioValue(ratio, portrait ?? isPortrait(zone, size)), size), r);
+}
+
+const KNOWN_RATIOS: CropRatio[] = ["3:2", "4:3", "16:9", "1:1"];
+
+/** Format d'une photo reconnu d'après ses coins (bords détectés ; `null` = l'image entière) : la proportion usuelle la
+ * plus proche (à 6 % près), sans tenir compte du sens ; `null` si aucune ne convient. */
+export function guessRatio(reference: Point[] | null, r: number, natural: [number, number]): CropRatio | null {
+  const size = viewSize(natural, r);
+  const [tl, tr, br, bl] = toPx(orderCorners((reference ?? FULL).map((c) => toView(c, r))), size);
+  const len = (a: Px, b: Px) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const w = (len(tl, tr) + len(bl, br)) / 2;
+  const h = (len(tl, bl) + len(tr, br)) / 2;
+  if (!w || !h) return null;
+  const v = Math.max(w, h) / Math.min(w, h);
+  let best: CropRatio | null = null;
+  let gap = 0.06;
+  for (const k of KNOWN_RATIOS) {
+    const d = Math.abs(v / ratioValue(k, false) - 1);
+    if (d < gap) [best, gap] = [k, d];
+  }
+  return best;
 }
 
 /** Zone affichée d'un cadre (pour le reprendre sur la photo suivante). */

@@ -3,6 +3,7 @@ import { href } from "../router";
 import { CATEGORIES, formatDate, library, type PhotoDetail, type PhotoItem, type YearDetail } from "./api";
 import { useAuth } from "../auth/AuthProvider";
 import { PhotoEditor } from "./PhotoEditor";
+import { MiniMap } from "./MiniMap";
 import { TagPicker } from "./TagPicker";
 
 /** Liste parcourue par la visionneuse : les photos de l'écran d'où on l'ouvre (une page chargée, plus la suite). */
@@ -208,21 +209,6 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
     };
   }, []);
 
-  const save = async (fields: { date?: string | null; place?: string | null; description?: string | null }) => {
-    setBusy(true);
-    try {
-      setDetail(await library.editPhoto(p.uid, fields));
-      setError(null);
-      p.onChanged();
-      return true;
-    } catch (e) {
-      setError((e as Error).message);
-      return false;
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const tag = async (add: { name: string; category: PhotoDetail["tags"][number]["category"] }[], remove: typeof add = []) => {
     setBusy(true);
     try {
@@ -268,11 +254,12 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
                 <path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8-4.3-4.1 5.9-.9z" />
               </svg>
             </button>
-            <button className="icon-btn" aria-label="Modifier la photo : rotation, miroir, date, lieu…" title="Modifier la photo" onClick={() => setEditing(true)} disabled={!detail || busy}>
+            <button className="btn-edit" aria-label="Modifier la photo : rotation, miroir, date, lieu…" title="Modifier la photo" onClick={() => setEditing(true)} disabled={!detail || busy}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M4 20h4L19 9l-4-4L4 16z" />
                 <path d="M13.5 6.5l4 4" />
               </svg>
+              Modifier
             </button>
             <button className="icon-btn" aria-label="Ajouter un tag" onClick={() => setTagging(true)} disabled={!detail || busy}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -339,15 +326,35 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
         {error && <p className="error" role="alert">{error}</p>}
         {detail && (
           <>
-            <EditableDate detail={detail} when={when} busy={busy} readOnly={!canEdit} onSave={(v) => save({ date: v })} />
-            <EditableText label="Lieu" value={detail.place} placeholder="Ville, région…" busy={busy} readOnly={!canEdit} onSave={(v) => save({ place: v })}>
-              {detail.lat !== null && detail.lon !== null && (
-                <a className="vw-gps" href={`https://www.openstreetmap.org/?mlat=${detail.lat}&mlon=${detail.lon}#map=14/${detail.lat}/${detail.lon}`} target="_blank" rel="noreferrer">
-                  GPS {detail.lat.toFixed(4)}, {detail.lon.toFixed(4)} · voir sur la carte
-                </a>
+            <div className="vw-block">
+              <span className="lbl">Date</span>
+              <div className="vw-date">{when}</div>
+              <div className="hint">
+                {SOURCE_LABEL[detail.date_source] ?? ""}
+                {detail.precision === "year" && " Précision : l'année."}
+                {detail.precision === "month" && " Précision : le mois."}
+              </div>
+            </div>
+
+            <div className="vw-block">
+              <span className="lbl">Lieu</span>
+              <div className={detail.place ? "vw-val" : "vw-val muted"}>{detail.place || "Non renseigné"}</div>
+              {detail.lat !== null && detail.lon !== null ? (
+                <>
+                  <MiniMap lat={detail.lat} lon={detail.lon} />
+                  <span className="hint">GPS {detail.lat.toFixed(5)}, {detail.lon.toFixed(5)}</span>
+                </>
+              ) : (
+                <span className="hint">Pas de coordonnées GPS.</span>
               )}
-            </EditableText>
-            <EditableText label="Description" value={detail.description} placeholder="Ajouter une description" multiline busy={busy} readOnly={!canEdit} onSave={(v) => save({ description: v })} />
+            </div>
+
+            {detail.description && (
+              <div className="vw-block">
+                <span className="lbl">Description</span>
+                <div className="vw-val vw-desc">{detail.description}</div>
+              </div>
+            )}
 
             <div className="vw-block">
               <span className="lbl">Tags</span>
@@ -357,18 +364,9 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
                     <a href={href({ name: "tag", id: t.id })} onClick={p.onClose}>
                       {t.name}
                     </a>
-                    {canEdit && (
-                      <button aria-label={`Retirer le tag ${t.name}`} disabled={busy} onClick={() => tag([], [{ name: t.name, category: t.category }])}>
-                        ×
-                      </button>
-                    )}
                   </span>
                 ))}
-                {canEdit && (
-                  <button className="tag add" onClick={() => setTagging(true)} disabled={busy}>
-                    + tag
-                  </button>
-                )}
+                {!detail.tags.length && <span className="muted">Aucun tag</span>}
               </div>
             </div>
 
@@ -447,128 +445,8 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
         />
       )}
       {tagging && detail && (
-        <TagPicker busy={busy} target="Pour cette photo" onClose={() => setTagging(false)} onSubmit={(t) => tag([t])} />
+        <TagPicker busy={busy} target="Pour cette photo" current={detail.tags} onClose={() => setTagging(false)} onSubmit={(add, remove) => tag(add, remove)} />
       )}
     </div>
   );
 }
-
-function EditableDate(p: { detail: PhotoDetail; when: string; busy: boolean; readOnly?: boolean; onSave: (v: string | null) => Promise<boolean> }) {
-  const [editing, setEditing] = useState(false);
-  const [value, setValue] = useState("");
-  const d = p.detail;
-  const start = () => {
-    setValue(isoInput(d));
-    setEditing(true);
-  };
-  useEffect(() => setEditing(false), [d.uid]);
-  return (
-    <div className="vw-block">
-      <div className="vw-row">
-        <span className="lbl">Date</span>
-        {!editing && !p.readOnly && (
-          <button className="mini" onClick={start} disabled={p.busy}>
-            Modifier
-          </button>
-        )}
-      </div>
-      {editing ? (
-        <form
-          className="vw-edit"
-          onSubmit={async (e) => {
-            e.preventDefault();
-            if (await p.onSave(value.trim() || null)) setEditing(false);
-          }}
-        >
-          <input aria-label="Date de la prise de vue" value={value} onChange={(e) => setValue(e.target.value)} placeholder="1985, 1985-07, 1985-07-14 ou 1985-07-14 15:30" autoFocus />
-          <div className="vw-edit-actions">
-            <button type="button" className="mini" onClick={() => setEditing(false)}>
-              Annuler
-            </button>
-            <button type="submit" className="mini primary" disabled={p.busy}>
-              Enregistrer
-            </button>
-          </div>
-          <span className="hint">Une année ou un mois suffit. Vide : la date est effacée du fichier.</span>
-        </form>
-      ) : (
-        <>
-          <div className="vw-date">{p.when}</div>
-          <div className="hint">
-            {SOURCE_LABEL[d.date_source] ?? ""}
-            {d.precision === "year" && " Précision : l'année."}
-            {d.precision === "month" && " Précision : le mois."}
-          </div>
-        </>
-      )}
-    </div>
-  );
-}
-
-function EditableText(p: {
-  label: string;
-  value: string | null;
-  placeholder: string;
-  multiline?: boolean;
-  busy: boolean;
-  readOnly?: boolean;
-  onSave: (v: string | null) => Promise<boolean>;
-  children?: React.ReactNode;
-}) {
-  const [value, setValue] = useState(p.value ?? "");
-  useEffect(() => setValue(p.value ?? ""), [p.value]);
-  const dirty = value.trim() !== (p.value ?? "");
-  const id = `vw-${p.label}`;
-  const Input = p.multiline ? "textarea" : "input";
-  return (
-    <form
-      className="vw-block"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (dirty) p.onSave(value.trim() || null);
-      }}
-    >
-      <label className="lbl" htmlFor={id}>
-        {p.label}
-      </label>
-      <Input
-        id={id}
-        className="vw-input"
-        value={value}
-        readOnly={p.readOnly}
-        placeholder={p.readOnly ? "" : p.placeholder}
-        rows={p.multiline ? 2 : undefined}
-        onChange={(e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setValue(e.target.value)}
-        onKeyDown={(e: React.KeyboardEvent) => {
-          if (e.key === "Escape") setValue(p.value ?? "");
-          if (p.multiline && e.key === "Enter" && !e.shiftKey) {
-            e.preventDefault();
-            if (dirty) p.onSave(value.trim() || null);
-          }
-        }}
-      />
-      {dirty && (
-        <div className="vw-edit-actions">
-          <button type="button" className="mini" onClick={() => setValue(p.value ?? "")}>
-            Annuler
-          </button>
-          <button type="submit" className="mini primary" disabled={p.busy}>
-            Enregistrer
-          </button>
-        </div>
-      )}
-      {p.children}
-    </form>
-  );
-}
-
-/** Date actuelle au format de saisie, à sa précision. */
-function isoInput(d: PhotoDetail): string {
-  if (!d.taken_at || !d.precision) return "";
-  const [day, time] = d.taken_at.split("T");
-  if (d.precision === "year") return day.slice(0, 4);
-  if (d.precision === "month") return day.slice(0, 7);
-  if (d.precision === "day") return day;
-  return `${day} ${time.slice(0, 5)}`;
-}
-

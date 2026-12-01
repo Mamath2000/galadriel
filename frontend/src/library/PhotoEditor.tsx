@@ -188,11 +188,17 @@ export function PhotoEditor(p: { detail: PhotoDetail; src: string; onClose: () =
     ...d.tags.filter((t) => !removed.includes(t.id)).map((t) => ({ key: `t${t.id}`, name: t.name, drop: () => setRemoved([...removed, t.id]) })),
     ...added.map((t) => ({ key: `n${t.category}${t.name}`, name: t.name, drop: () => setAdded(added.filter((a) => a !== t)) })),
   ];
-  const addTag = (t: { name: string; category: TagCategory }) => {
+  const addTags = (list: { name: string; category: TagCategory }[]) => {
     setTagging(false);
-    const old = d.tags.find((x) => x.name === t.name && x.category === t.category);
-    if (old && removed.includes(old.id)) setRemoved(removed.filter((id) => id !== old.id));
-    else if (!old && !added.some((a) => a.name === t.name && a.category === t.category)) setAdded([...added, t]);
+    let nextRemoved = removed;
+    const nextAdded = [...added];
+    for (const t of list) {
+      const old = d.tags.find((x) => x.name === t.name && x.category === t.category);
+      if (old && nextRemoved.includes(old.id)) nextRemoved = nextRemoved.filter((id) => id !== old.id);
+      else if (!old && !nextAdded.some((a) => a.name === t.name && a.category === t.category)) nextAdded.push(t);
+    }
+    setRemoved(nextRemoved);
+    setAdded(nextAdded);
   };
 
   const w = d.width ?? 4;
@@ -386,7 +392,7 @@ export function PhotoEditor(p: { detail: PhotoDetail; src: string; onClose: () =
         </div>
       </aside>
 
-      {tagging && <TagPicker busy={busy} target="Pour cette photo" note="Ajouté à l'enregistrement." onClose={() => setTagging(false)} onSubmit={addTag} />}
+      {tagging && <TagPicker busy={busy} target="Pour cette photo" note="Ajouté à l'enregistrement." onClose={() => setTagging(false)} onSubmit={(add) => addTags(add)} />}
     </div>
   );
 }

@@ -148,7 +148,7 @@ export function Folders({ id, version, onChanged }: { id?: number; version: numb
     }
   };
 
-  // Menu « Dossier ▾ » : fermé par un clic ailleurs ou Échap.
+  // Menu burger : fermé par un clic ailleurs ou Échap.
   useEffect(() => {
     const close = (e: Event) => {
       const m = menu.current;
@@ -199,7 +199,17 @@ export function Folders({ id, version, onChanged }: { id?: number; version: numb
 
             <div className="fd-head">
               <div className="fd-title">
-                <h1>{title}</h1>
+                <h1>
+                  {title}
+                  {canEdit && detail.rel_path !== "" && (
+                    <button className="fd-rename" aria-label="Renommer le dossier" title="Renommer le dossier" onClick={() => open("rename_folder")}>
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M12 20h9" />
+                        <path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z" />
+                      </svg>
+                    </button>
+                  )}
+                </h1>
                 <div className="sub">
                   {[range, photos(detail.total), detail.children.length ? `${detail.children.length} sous-dossier${detail.children.length > 1 ? "s" : ""}` : ""]
                     .filter(Boolean)
@@ -217,11 +227,6 @@ export function Folders({ id, version, onChanged }: { id?: number; version: numb
                       )}
                     </span>
                   ))}
-                  {canEdit && (
-                    <button className="tag add" onClick={() => setPicker("folder")} disabled={busy || detail.total === 0}>
-                      + tag
-                    </button>
-                  )}
                 </div>
               </div>
               <div className="fd-tools">
@@ -259,8 +264,10 @@ export function Folders({ id, version, onChanged }: { id?: number; version: numb
                 )}
                 {canEdit && (
                   <details className="fd-menu" ref={menu}>
-                    <summary className="btn" aria-label="Actions sur le dossier">
-                      Dossier ▾
+                    <summary className="btn burger" aria-label="Menu du dossier" title="Menu du dossier">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                        <path d="M4 6h16M4 12h16M4 18h16" />
+                      </svg>
                     </summary>
                     <div className="fd-menu-list" role="menu">
                       <button
@@ -278,9 +285,6 @@ export function Folders({ id, version, onChanged }: { id?: number; version: numb
                       </button>
                       {detail.rel_path !== "" && (
                         <>
-                          <button role="menuitem" onClick={() => open("rename_folder")}>
-                            Renommer…
-                          </button>
                           <button role="menuitem" onClick={() => open("move_folder")}>
                             Déplacer…
                           </button>
@@ -417,12 +421,12 @@ export function Folders({ id, version, onChanged }: { id?: number; version: numb
           busy={busy}
           target={picker === "selection" ? `Pour ${photos(selected.size).toLowerCase()} sélectionnée(s)` : `Pour tout le dossier « ${title} » (${photos(detail.total).toLowerCase()})`}
           onClose={() => setPicker(null)}
-          onSubmit={(t) =>
+          onSubmit={(add) =>
             apply(
               picker === "selection" ? { uids: [...selected] } : { folder: detail.id },
-              [t],
+              add,
               [],
-              `« ${t.name} » ajouté`,
+              add.length === 1 ? `« ${add[0].name} » ajouté` : `${add.length} tags ajoutés`,
             )
           }
         />

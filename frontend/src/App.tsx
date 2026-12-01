@@ -11,7 +11,7 @@ import { Verify } from "./atelier/Verify";
 import { fmt, library, photos, type ScanStatus, type Summary } from "./library/api";
 import { YearsView, YearView } from "./library/Explorer";
 import { PhotoGrid } from "./library/PhotoGrid";
-import { AlbumPage, Albums } from "./library/Albums";
+import { AlbumPage, Albums, TagSidebar } from "./library/Albums";
 import { Undated } from "./library/Undated";
 import { Folders } from "./library/Folders";
 import { History } from "./library/History";
@@ -182,7 +182,7 @@ export default function App() {
         <Folders id={route.name === "folder" ? route.id : undefined} version={version} onChanged={changed} />
       ) : (
         <div className="body">
-          <Sidebar route={route} summary={summary} scan={scan} onScan={startScan} canEdit={canEdit} />
+          {route.name === "album" ? <TagSidebar version={version} /> : <Sidebar route={route} summary={summary} scan={scan} onScan={startScan} canEdit={canEdit} />}
           <main className="page">
             {error && <p className="error">{error}</p>}
             {!canEdit && summary?.total === 0 && (

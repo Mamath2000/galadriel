@@ -4,21 +4,16 @@ import "../library/editor.css";
 import { mirrorH, mirrorV, turn, type Orient, type Turn } from "../library/orient";
 import { useKnownTags } from "../library/tags";
 import { href } from "../router";
-import { atelier, formatGroupDate, STATE_LABEL, type AtelierPhoto, type CropRatio, type DetectMode, type PhotoPatch, type Point, type RawWb } from "./api";
+import { atelier, formatGroupDate, STATE_LABEL, type AtelierPhoto, type CropRatio, type PhotoPatch, type Point, type RawWb } from "./api";
 import "./atelier.css";
 import { CropTool } from "./CropTool";
-import { fixedFrame, frameAt, framePortrait, fromView, hasRatio, INSET, orderCorners, straighten, tilt, toView, viewRect, type Rect } from "./crop";
+import { fixedFrame, frameAt, framePortrait, fromView, guessRatio, hasRatio, INSET, orderCorners, straighten, tilt, toView, viewRect, type Rect } from "./crop";
 import { LotHead, TileImage, useLot } from "./Mosaic";
 import { PhotoMeta } from "./PhotoMeta";
 import { useSaver } from "./saver";
 import { Steps } from "./Steps";
 import { TagZone } from "./TagZone";
 
-const MODES: { value: DetectMode; label: string }[] = [
-  { value: "auto", label: "Auto" },
-  { value: "paper", label: "Tirage" },
-  { value: "slide", label: "Diapo" },
-];
 const FRAMES: { value: CropRatio | null; label: string; title: string }[] = [
   { value: "3:2", label: "3:2", title: "Tirage 10×15" },
   { value: "4:3", label: "4:3", title: "Classique" },
@@ -46,7 +41,6 @@ const STRIP = 6; // vignettes de part et d'autre de la photo courante
 /** Réglages repris d'une photo à la suivante (photo jamais recadrée). */
 interface Carry {
   ratio: CropRatio | null;
-  mode: DetectMode;
   bw: boolean;
   // Cadre de la photo précédente, repère affiché : coins (null = image entière) ; absent = pas encore de photo réglée.
   // `image` : sens de l'image affichée, pour transposer le cadre quand la photo suivante est dans l'autre sens.
@@ -77,7 +71,7 @@ export function Verify({ id, n }: { id: string; n?: number }) {
   const [idx, setIdx] = useState<number | null>(null); // rang dans le lot
   const [natural, setNatural] = useState<{ id: string; size: [number, number] } | null>(null);
   const detected = useRef(new Map<string, Point[] | null>()); // bords détectés (cette session)
-  const carry = useRef<Carry>({ ratio: savedRatio(), mode: "auto", bw: false });
+  const carry = useRef<Carry>({ ratio: savedRatio(), bw: false });
   const tagInput = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<number | null>(null); // ouverte : jeton d'actualisation de l'image
   const known = useKnownTags(true);
@@ -112,7 +106,6 @@ export function Verify({ id, n }: { id: string; n?: number }) {
     if (!photo || photo.error) return;
     const c = carry.current;
     c.ratio = photo.crop_ratio;
-    c.mode = photo.detect_mode;
     c.bw = photo.bw;
     if (size) {
       c.frame = {
@@ -155,8 +148,11 @@ export function Verify({ id, n }: { id: string; n?: number }) {
     const c = carry.current;
     const ratio = photo.crop_ratio ?? c.ratio;
     const base: PhotoPatch = {};
-    if (ratio !== photo.crop_ratio) base.crop_ratio = ratio;
-    if (c.mode !== photo.detect_mode) base.detect_mode = c.mode;
+    // Première photo réglée : le format (3:2, 4:3…) est reconnu d'après les bords détectés, sinon d'après l'image ;
+    // il ne reprend le dernier choix que si rien n'est reconnu. Un cadre libre choisi à la main reste libre.
+    const identify = !photo.crop_ratio && c.ratio !== null;
+    if (ratio !== photo.crop_ratio && !(identify && !c.frame)) base.crop_ratio = ratio;
+    if (photo.detect_mode !== "auto") base.detect_mode = "auto"; // le support (tirage, diapo) n'est plus à choisir
     if (c.bw !== photo.bw) base.bw = c.bw;
     const apply = (patch: PhotoPatch) => {
       put(photo.id, patch);
@@ -175,11 +171,12 @@ export function Verify({ id, n }: { id: string; n?: number }) {
     }
     if (Object.keys(base).length) apply(base);
     atelier
-      .detect(photo.id, base.detect_mode ?? photo.detect_mode)
+      .detect(photo.id, "auto")
       .then(({ corners }) => {
         detected.current.set(photo.id, corners);
-        if (!ratio) return corners && apply({ corners });
-        apply({ corners: fixedFrame(corners, photo.rotate, ratio, size, undefined, corners ? INSET : 0) });
+        const found = identify ? (guessRatio(corners, photo.rotate, size) ?? (corners ? guessRatio(null, photo.rotate, size) : null) ?? ratio) : ratio;
+        if (!found) return corners && apply({ corners });
+        apply({ crop_ratio: found, corners: fixedFrame(corners, photo.rotate, found, size, undefined, corners ? INSET : 0) });
       })
       .catch(() => {});
   }, [photo, size, put, saver]);
@@ -207,13 +204,13 @@ export function Verify({ id, n }: { id: string; n?: number }) {
     const d = detected.current.get(photo.id) ?? null;
     edit({ corners: fixedFrame(d, photo.rotate, photo.crop_ratio, size, !framePortrait(photo.corners, photo.rotate, size), d ? INSET : 0) });
   };
-  const detect = async (mode?: DetectMode) => {
+  const detect = async () => {
     if (!photo || photo.error) return;
     try {
-      const { corners } = await atelier.detect(photo.id, mode ?? photo.detect_mode);
+      const { corners } = await atelier.detect(photo.id, "auto");
       detected.current.set(photo.id, corners);
       const framed = photo.crop_ratio && size && corners ? fixedFrame(corners, photo.rotate, photo.crop_ratio, size, undefined, INSET) : corners;
-      edit({ ...(corners ? { corners: framed } : {}), ...(mode ? { detect_mode: mode } : {}) });
+      if (corners) edit({ corners: framed });
       if (!corners) setError("Aucun bord net trouvé : placez le cadre à la main.");
       else setError(null);
     } catch (e) {
@@ -366,14 +363,6 @@ export function Verify({ id, n }: { id: string; n?: number }) {
               <button className="pe-chip" disabled={!editable} onClick={() => detect()} title="Détecter les bords de la photo">Détecter</button>
               <button className="pe-chip" disabled={!editable || !photo.corners} onClick={() => edit({ corners: null })} title="Annuler le recadrage : image entière">Entière</button>
               <span className="pe-sep" />
-              <div className="pe-chips" role="radiogroup" aria-label="Support, pour la détection des bords">
-                {MODES.map((m) => (
-                  <label key={m.value} className={`pe-chip${photo.detect_mode === m.value ? " on" : ""}`}>
-                    <input type="radio" name="mode" checked={photo.detect_mode === m.value} disabled={!editable} onChange={() => detect(m.value)} />
-                    {m.label}
-                  </label>
-                ))}
-              </div>
               <button className={`pe-chip${photo.bw ? " on" : ""}`} role="switch" aria-checked={photo.bw} disabled={!editable} onClick={() => edit({ bw: !photo.bw })}>
                 Noir et blanc
               </button>
