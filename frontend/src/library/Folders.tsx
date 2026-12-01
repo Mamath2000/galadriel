@@ -12,8 +12,10 @@ import {
   type TagRef,
   type TagResult,
 } from "./api";
+import { BatchDialog } from "./BatchDialog";
+import { batch, type BatchResult } from "./batch";
 import { OpDialog } from "./OpDialog";
-import { ops, type OpInfo, type OpKind } from "./ops";
+import { type OpInfo, type OpKind } from "./ops";
 import "./ops.css";
 import { useInfinite, usePager } from "./pager";
 import { Reorder } from "./Reorder";
@@ -41,7 +43,7 @@ const store = {
 const CAT_LABEL = Object.fromEntries(CATEGORIES.map((c) => [c.value, c.label]));
 
 /** Écran 4 : arborescence, dossier courant (sous-dossiers, tags, photos) et sélection pour taguer. */
-export function Folders({ id, version }: { id?: number; version: number }) {
+export function Folders({ id, version, onChanged }: { id?: number; version: number; onChanged?: () => void }) {
   const { canEdit } = useAuth(); // un lecteur ne tague ni ne sélectionne
   const [folders, setFolders] = useState<FolderInfo[] | null>(null);
   const [detail, setDetail] = useState<FolderDetail | null>(null);
@@ -53,7 +55,8 @@ export function Folders({ id, version }: { id?: number; version: number }) {
   const [items, setItems] = useState<PhotoItem[]>([]);
   const [picker, setPicker] = useState<null | "selection" | "folder">(null);
   const [busy, setBusy] = useState(false);
-  const [toast, setToast] = useState<{ text: string; undo?: number } | null>(null);
+  const [toast, setToast] = useState<{ text: string; undo?: number[] } | null>(null);
+  const [batchOpen, setBatchOpen] = useState(false);
   const [dialog, setDialog] = useState<Exclude<OpKind, "reorder"> | null>(null);
   const [reordering, setReordering] = useState(false);
   const menu = useRef<HTMLDetailsElement>(null);
@@ -117,16 +120,25 @@ export function Folders({ id, version }: { id?: number; version: number }) {
     setDialog(null);
     setReordering(false);
     setSelected(new Set());
-    setToast({ text: `${op.summary} : fait.`, undo: op.undoable ? op.id : undefined });
+    setToast({ text: `${op.summary} : fait.`, undo: op.undoable ? [op.id] : undefined });
     setRefresh((n) => n + 1);
     if (op.kind === "delete_folder" && detail) location.hash = href({ name: "folder", id: detail.parent_id ?? root?.id ?? detail.id });
     else if (op.target_id && op.target_id !== current) location.hash = href({ name: "folder", id: op.target_id });
   };
 
-  const undoLast = async (id: number) => {
+  const batchDone = (r: BatchResult) => {
+    setBatchOpen(false);
+    const skip = r.skipped ? ` ${r.skipped} conservée(s).` : "";
+    const bad = r.failed.length ? ` ${r.failed.length} en échec.` : "";
+    setToast({ text: `${photos(r.updated)} modifiée(s).${skip}${bad}`, undo: r.op_ids.length ? r.op_ids : undefined });
+    setRefresh((n) => n + 1);
+    onChanged?.(); // compteur « À dater » de la barre latérale
+  };
+
+  const undoLast = async (ids: number[]) => {
     setBusy(true);
     try {
-      await ops.undo(id);
+      await batch.undoAll(ids);
       setToast({ text: "Opération annulée." });
       setRefresh((n) => n + 1);
     } catch (e) {
@@ -251,6 +263,16 @@ export function Folders({ id, version }: { id?: number; version: number }) {
                       Dossier ▾
                     </summary>
                     <div className="fd-menu-list" role="menu">
+                      <button
+                        role="menuitem"
+                        disabled={detail.total === 0}
+                        onClick={() => {
+                          if (menu.current) menu.current.open = false;
+                          setBatchOpen(true);
+                        }}
+                      >
+                        Dater et localiser…
+                      </button>
                       <button role="menuitem" onClick={() => open("create_folder")}>
                         Nouveau sous-dossier…
                       </button>
@@ -351,6 +373,17 @@ export function Folders({ id, version }: { id?: number; version: number }) {
           </>
         )}
       </main>
+
+      {batchOpen && detail && (
+        <BatchDialog
+          title="Dater et localiser le dossier"
+          scope={`Tout le dossier « ${title} », sous-dossiers compris`}
+          count={detail.total}
+          target={{ folder: detail.id }}
+          onDone={batchDone}
+          onClose={() => setBatchOpen(false)}
+        />
+      )}
 
       {dialog && detail && folders && (
         <OpDialog kind={dialog} folder={detail} folders={folders} uids={[...selected]} onDone={done} onClose={() => setDialog(null)} />

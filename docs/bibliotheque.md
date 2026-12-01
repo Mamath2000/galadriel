@@ -150,6 +150,32 @@ Tags : ce sont les champs que relit le scan ([Tags, description, lieu](#tags-des
 de 200 fichiers avec un seul processus (~280 fichiers/s mesurés). Un tag retiré de sa dernière photo, et qu'aucun album
 n'utilise, disparaît de l'index. Pas d'écriture pendant un scan, ni de scan pendant une écriture.
 
+## Dater et localiser par lot
+
+Écran **À dater** (`#/a-dater`) : les photos sans date ni dans les métadonnées ni dans le chemin, **regroupées par
+dossier d'origine** (les plus nombreuses d'abord, 4 photos de couverture). On choisit un dossier, puis on date une
+**sélection** ou **tout le dossier** (photos sans date de ce dossier). **Dossier ▾ › Dater et localiser…** fait de même
+pour n'importe quel dossier de la bibliothèque, sous-dossiers compris.
+
+- **Date** à la précision connue : année, mois, jour ou heure (`1978`, `1978-08`, `1978-08-15`, `1978-08-15 14:30`).
+- **Lieu** : suggestions parmi les lieux déjà utilisés dans la bibliothèque, les plus fréquents d'abord.
+- **Piste de date** : d'après les photos **datées du même dossier**, la précision commune à toutes (« du 1985-07-14 au
+  1985-07-14 » donne `1985-07-14` ; deux mois différents d'une même année donnent l'année). Un bouton la reprend.
+- **Conserver** les dates déjà renseignées (par défaut) et / ou les lieux déjà renseignés (sinon ils sont remplacés).
+  Une photo écartée par ces options n'est pas touchée (comptée « conservée »).
+
+Écriture : comme [ci-dessus](#écriture-dans-les-fichiers) (fichier, XMP annexe, ou XMP créé à côté d'un RAW qui n'est
+jamais modifié), relue, puis index mis à jour avec la précision et la source « saisie ». L'opération est inscrite à
+l'[historique](#historique-annulation-et-corbeille) et **s'annule** (« Annuler » dans la notification qui suit). Quand les
+options séparent le lot en deux jeux de photos (par exemple dater toutes les photos mais ne remplacer le lieu que de
+certaines), il y a une écriture, donc une entrée d'historique, par jeu ; « Annuler » les défait dans l'ordre inverse.
+
+| Route (admin sauf indication) | Rôle |
+|---|---|
+| `GET /api/library/undated` (viewer) | File « À dater » : groupes par dossier, couverture, piste |
+| `GET /api/library/places?q=` | Lieux déjà utilisés, avec leur nombre de photos |
+| `POST /api/library/edit` | `uids` ou `folder` (+ `direct`), `date` et / ou `place`, `keep_dates`, `keep_places` ; renvoie `op_ids` |
+
 ## Organiser la bibliothèque
 
 Depuis le menu **Dossier ▾** de l'écran Dossiers et la barre de sélection (admin seulement). Chaque opération passe

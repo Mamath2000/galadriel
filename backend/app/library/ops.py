@@ -1186,6 +1186,7 @@ class EditJournal:
 
     def __init__(self, ops: LibraryOps, username: str | None, summary: str):
         self.ops, self.username, self.summary = ops, username, summary
+        self.op_id: int | None = None  # renseigné une fois l'opération inscrite (pour proposer « Annuler »)
 
     def _rel(self, library: Path, path: Path) -> str:
         return path.resolve().relative_to(library.resolve()).as_posix()
@@ -1239,6 +1240,7 @@ class EditJournal:
             )
             s.add(op)
             s.flush()
+            self.op_id = op.id
             for i, rel in enumerate(sorted(files)):
                 st = (library / rel).stat()
                 s.add(

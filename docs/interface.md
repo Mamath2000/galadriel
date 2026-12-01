@@ -20,7 +20,7 @@ navigateur fonctionne.
 | Tag | `#/tag/<id>` | Photos d'un tag |
 | Albums | `#/albums`, `#/albums?modifier=nouveau\|<id>` | Voir ci-dessous |
 | Album | `#/album/<id>` | Règle de l'album, puis ses photos ; « Modifier la règle » |
-| Date à préciser | `#/a-dater` | Photos sans date |
+| À dater | `#/a-dater` | Photos sans date par dossier ; dater une sélection ou un dossier : [Dater et localiser par lot](bibliotheque.md#dater-et-localiser-par-lot) |
 | Atelier | `#/atelier` | Lots à ouvrir et lots en cours : voir [Atelier d'import](atelier.md#écrans) |
 | Trier | `#/atelier/lot/<id>` | Mosaïque du lot : sens, ordre, mise de côté |
 | Retoucher | `#/atelier/retoucher/<id>?n=<rang>` | Photo par photo : cadre, couleurs, tags ; valider |
@@ -42,8 +42,8 @@ La colonne de gauche donne le nombre de photos, de favoris et de photos sans dat
   (5 crans), tri par date ou par nom, réglages mémorisés dans le navigateur.
 - **Sélection** : case en haut à gauche de chaque photo (Maj+clic : toute la plage), puis barre d'actions :
   **Ajouter un tag**, **Déplacer vers…**, **Supprimer…** (corbeille), Tout sélectionner, Désélectionner.
-- **Dossier ▾** (admin) : nouveau sous-dossier, renommer, déplacer, fusionner, changer l'ordre des photos, historique du
-  dossier, supprimer. Voir [Organiser la bibliothèque](bibliotheque.md#organiser-la-bibliothèque).
+- **Dossier ▾** (admin) : dater et localiser tout le dossier, nouveau sous-dossier, renommer, déplacer, fusionner, changer
+  l'ordre des photos, historique du dossier, supprimer. Voir [Organiser la bibliothèque](bibliotheque.md#organiser-la-bibliothèque).
 
 Un tag a un nom et une catégorie (thème, personne, lieu) ; un tag existant proposé à la saisie reprend sa catégorie.
 **Les tags sont écrits dans les fichiers** : voir [Écriture dans les fichiers](bibliotheque.md#écriture-dans-les-fichiers).

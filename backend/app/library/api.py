@@ -154,6 +154,27 @@ class TagRequest(BaseModel):
     remove: list[TagRef] = []
 
 
+def _proposal(lo: datetime, hi: datetime) -> str:
+    """Date à proposer pour un dossier dont les photos datées vont de `lo` à `hi` : la précision commune à toutes."""
+    if (lo.year, lo.month, lo.day) == (hi.year, hi.month, hi.day):
+        return lo.strftime("%Y-%m-%d")
+    if (lo.year, lo.month) == (hi.year, hi.month):
+        return lo.strftime("%Y-%m")
+    return str(lo.year)
+
+
+class BatchEdit(BaseModel):
+    """Date et lieu de plusieurs photos ou d'un dossier entier : absent = inchangé, `null` ou "" = effacé."""
+
+    uids: list[str] | None = Field(None, max_length=writer.MAX_PHOTOS)
+    folder: int | None = None
+    direct: bool = Field(False, description="avec `folder` : ce dossier seulement, sans ses sous-dossiers")
+    date: str | None = Field(None, description="AAAA, AAAA-MM, AAAA-MM-JJ ou AAAA-MM-JJ HH:MM")
+    place: str | None = Field(None, max_length=255)
+    keep_dates: bool = Field(True, description="ne pas toucher aux photos qui ont déjà une date")
+    keep_places: bool = Field(False, description="ne pas toucher aux photos qui ont déjà un lieu")
+
+
 class PhotoEdit(BaseModel):
     """Champs modifiés d'une photo : absent = inchangé, `null` ou "" = effacé."""
 
@@ -473,6 +494,127 @@ def create_router(
         except BlockingIOError as e:
             raise HTTPException(409, str(e)) from None
         return result.as_dict()
+
+    @r.get("/undated")
+    def undated_queue():
+        """File « À dater » : les photos sans date, regroupées par dossier d'origine (plus nombreuses d'abord), avec 4
+        photos de couverture et une piste de date d'après les photos datées du même dossier."""
+        with db.session() as s:
+            rows = s.execute(
+                select(Folder.id, Folder.rel_path, Folder.name, func.count(Photo.id))
+                .join(Photo, Photo.folder_id == Folder.id)
+                .where(Photo.year.is_(None))
+                .group_by(Folder.id)
+                .order_by(func.count(Photo.id).desc(), Folder.rel_path)
+            ).all()
+            ids = [r[0] for r in rows]
+            span = {
+                fid: (n, lo, hi)
+                for fid, n, lo, hi in s.execute(
+                    select(Photo.folder_id, func.count(), func.min(Photo.taken_at), func.max(Photo.taken_at))
+                    .where(Photo.folder_id.in_(ids), Photo.year.is_not(None))
+                    .group_by(Photo.folder_id)
+                )
+            }
+            covers: dict[int, list[str]] = {fid: [] for fid in ids}
+            for fid, uid in s.execute(
+                select(Photo.folder_id, Photo.uid)
+                .where(Photo.folder_id.in_(ids), Photo.year.is_(None))
+                .order_by(Photo.uid)
+            ):
+                if len(covers[fid]) < 4:
+                    covers[fid].append(uid)
+            groups = []
+            for fid, rel, name, n in rows:
+                hint = None
+                if fid in span:
+                    dated, lo, hi = span[fid]
+                    hint = {
+                        "dated": dated,
+                        "first": lo.date().isoformat(),
+                        "last": hi.date().isoformat(),
+                        "proposal": _proposal(lo, hi),
+                    }
+                groups.append(
+                    {"folder_id": fid, "rel_path": rel, "name": name, "count": n, "cover": covers[fid], "hint": hint}
+                )
+            total = sum(g["count"] for g in groups)
+        return {"total": total, "groups": groups}
+
+    @r.get("/places")
+    def used_places(q: str = "", limit: int = Query(10, ge=1, le=50)):
+        """Lieux déjà utilisés dans la bibliothèque, les plus fréquents d'abord (suggestions de saisie)."""
+        key = search.normalize(q) if q.strip() else ""
+        n = func.count()
+        with db.session() as s:
+            rows = s.execute(
+                select(Photo.place, n)
+                .where(Photo.place.is_not(None))
+                .group_by(Photo.place)
+                .order_by(n.desc(), Photo.place)
+            ).all()
+        out = [{"place": pl, "count": c} for pl, c in rows if not key or key in search.normalize(pl)]
+        return out[:limit]
+
+    @r.post("/edit")
+    def edit_many(req: BatchEdit, request: Request):
+        """Date et lieu de plusieurs photos (`uids`) ou d'un dossier entier (`folder`), écrits dans les fichiers (XMP ou
+        EXIF), relus, puis repris par l'index. Peut conserver les dates et les lieux déjà renseignés. `op_ids` :
+        opérations inscrites à l'historique (à annuler dans l'ordre inverse)."""
+        if scan_job is not None and scan_job.running:
+            raise HTTPException(409, "un scan est en cours")
+        if (req.uids is None) == (req.folder is None):
+            raise HTTPException(422, "donner soit des photos (uids), soit un dossier (folder)")
+        given = req.model_fields_set
+        if not given & {"date", "place"}:
+            raise HTTPException(422, "rien à modifier : donner une date et / ou un lieu")
+        with db.session() as s:
+            if req.folder is not None:
+                if s.get(Folder, req.folder) is None:
+                    raise HTTPException(404, "dossier introuvable")
+                cond = Photo.folder_id == req.folder if req.direct else _in_folder(s, req.folder)
+                found = s.execute(
+                    select(Photo.id, Photo.year, Photo.place).where(*([cond] if cond is not None else []))
+                ).all()
+                where = f"du dossier « {s.get(Folder, req.folder).rel_path or 'racine'} »"
+            else:
+                found = s.execute(select(Photo.id, Photo.year, Photo.place).where(Photo.uid.in_(req.uids))).all()
+                if len(found) != len(set(req.uids)):
+                    raise HTTPException(404, "photo introuvable")
+                where = ""
+        # Un champ à conserver écarte la photo qui l'a déjà ; deux jeux de photos ⇒ deux écritures, deux annulations.
+        groups: dict[tuple[bool, bool], list[int]] = {}
+        skipped = 0
+        for pid, year, place in found:
+            do_date = "date" in given and not (req.keep_dates and year is not None)
+            do_place = "place" in given and not (req.keep_places and place)
+            if do_date or do_place:
+                groups.setdefault((do_date, do_place), []).append(pid)
+            else:
+                skipped += 1
+        what = " et ".join(v for k, v in (("date", "la date"), ("place", "le lieu")) if k in given)
+        done = writer.WriteResult()
+        op_ids: list[int] = []
+        try:
+            for (do_date, do_place), ids in groups.items():
+                change = writer.Change(
+                    date=req.date if do_date else writer.UNSET,
+                    place=req.place if do_place else writer.UNSET,
+                )
+                shown = " et ".join(v for ok, v in ((do_date, "la date"), (do_place, "le lieu")) if ok) or what
+                label = f"Modification de {shown} sur {len(ids)} photo{'s' if len(ids) > 1 else ''} {where}".strip()
+                j = journal_for(request, label)
+                res = writer.write(db, library, ids, change, journal=j)
+                done.photos += res.photos
+                done.updated += res.updated
+                done.failed += res.failed
+                if getattr(j, "op_id", None):
+                    op_ids.append(j.op_id)
+        except writer.WriteError as e:
+            raise HTTPException(422, str(e)) from None
+        except BlockingIOError as e:
+            raise HTTPException(409, str(e)) from None
+        return {**done.as_dict(), "skipped": skipped, "op_ids": op_ids}
 
     @r.get("/albums")
     def albums(sort: Literal["name", "count", "recent"] = "name"):

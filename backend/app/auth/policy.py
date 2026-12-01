@@ -61,6 +61,7 @@ _add(
     "/api/library/tags",
     "/api/library/years",
     "/api/library/years/{year}",
+    "/api/library/undated",
 )
 
 # Écritures de la bibliothèque et fichiers d'origine : admin.
@@ -72,7 +73,9 @@ _add(
     "/api/library/albums/preview",
     "/api/library/scan",
     "/api/library/tags/apply",
+    "/api/library/edit",
 )
+_add("admin", "GET", "/api/library/places")
 _add("admin", "PUT,DELETE", "/api/library/albums/{album_id}")
 _add("admin", "PATCH", "/api/library/photos/{uid}")
 _add("admin", "PUT,DELETE", "/api/library/photos/{uid}/favorite")

@@ -12,6 +12,7 @@ import { fmt, library, photos, type ScanStatus, type Summary } from "./library/a
 import { YearsView, YearView } from "./library/Explorer";
 import { PhotoGrid } from "./library/PhotoGrid";
 import { AlbumPage, Albums } from "./library/Albums";
+import { Undated } from "./library/Undated";
 import { Folders } from "./library/Folders";
 import { History } from "./library/History";
 import { SearchPage, TagPage } from "./library/Results";
@@ -171,13 +172,13 @@ export default function App() {
       ) : route.name === "albums" ? (
         <Albums edit={route.edit} version={version} onChanged={changed} />
       ) : route.name === "folders" || route.name === "folder" ? (
-        <Folders id={route.name === "folder" ? route.id : undefined} version={version} />
+        <Folders id={route.name === "folder" ? route.id : undefined} version={version} onChanged={changed} />
       ) : (
         <div className="body">
           <Sidebar route={route} summary={summary} scan={scan} onScan={startScan} canEdit={canEdit} />
           <main className="page">
             {error && <p className="error">{error}</p>}
-            <Page route={route} version={version} onScan={startScan} />
+            <Page route={route} version={version} onScan={startScan} onChanged={changed} />
           </main>
         </div>
       )}
@@ -186,25 +187,14 @@ export default function App() {
   );
 }
 
-function Page({ route, version, onScan }: { route: Route; version: number; onScan: () => void }) {
+function Page({ route, version, onScan, onChanged }: { route: Route; version: number; onScan: () => void; onChanged: () => void }) {
   switch (route.name) {
     case "years":
       return <YearsView version={version} onScan={onScan} />;
     case "year":
       return <YearView year={route.year} version={version} />;
     case "undated":
-      return (
-        <>
-          <div className="page-head">
-            <div>
-              <div className="crumb">Bibliothèque</div>
-              <h1>Date à préciser</h1>
-              <div className="sub">Photos sans date ni dans les métadonnées ni dans le chemin. La modification par lot arrive avec homelab#400.</div>
-            </div>
-          </div>
-          <PhotoGrid filter={{ undated: true }} version={version} />
-        </>
-      );
+      return <Undated version={version} onChanged={onChanged} />;
     case "search":
       return <SearchPage q={route.q} version={version} />;
     case "tag":
@@ -232,7 +222,7 @@ function Sidebar({ route, summary, scan, onScan, canEdit }: { route: Route; summ
           <span className="n">{summary ? fmt(summary.favorites) : "…"}</span>
         </div>
         <a className="side-item accent" href={href({ name: "undated" })} aria-current={route.name === "undated" ? "page" : undefined}>
-          <span>Date à préciser</span>
+          <span>À dater</span>
           <span className="n">{summary ? fmt(summary.no_date) : "…"}</span>
         </a>
         {canEdit && (

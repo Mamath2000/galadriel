@@ -55,3 +55,32 @@
 @media (max-width: 700px) {
   .hist-item { flex-direction: column; }
 }
+
+/* --- date et lieu par lot, file « À dater » (homelab#400) --- */
+.batch-sec { margin: 0 0 12px; padding: 12px; border-radius: 10px; border: 1px solid var(--line-2); background: var(--card); display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.batch-toggle { font-weight: 600; display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.batch-keep { font-size: 13px; color: var(--text-2); display: flex; align-items: center; gap: 8px; cursor: pointer; }
+.batch-hint { margin: 0; font-size: 13px; color: var(--text-2); }
+.batch-prec { display: flex; gap: 6px; }
+.batch-prec label { flex: 1; text-align: center; padding: 6px 4px; border-radius: 8px; border: 1px solid var(--line-3); font-size: 13px; cursor: pointer; }
+.batch-prec label.on { border-color: var(--accent); background: var(--accent-bg); color: var(--accent); }
+.batch-prec input { position: absolute; opacity: 0; pointer-events: none; }
+.batch-date { display: flex; flex-wrap: wrap; gap: 10px; }
+.batch-date label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.batch-date input, .batch-date select, .batch-place { height: 36px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line-3); background: var(--bg); color: var(--text); font: inherit; font-size: 14px; }
+.batch-date input { width: 72px; }
+.batch-place { width: 100%; box-sizing: border-box; }
+
+.undated { display: flex; flex-direction: column; gap: 14px; max-width: 1100px; }
+.ud-groups { margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.ud-group { display: flex; gap: 12px; padding: 10px; border-radius: 12px; background: var(--card); border: 1px solid var(--line-2); text-align: left; color: inherit; font: inherit; cursor: pointer; width: 100%; }
+.ud-group:hover, .ud-group.on { border-color: var(--accent); }
+.ud-cover { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; width: 76px; height: 76px; flex: none; border-radius: 8px; overflow: hidden; background: var(--bg); }
+.ud-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ud-info { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ud-name { font-weight: 600; overflow-wrap: anywhere; }
+.ud-path { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.ud-hint { font-size: 12px; color: var(--accent); }
+.ud-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.ud-head h2 { margin: 0; font-size: 18px; }
+.ud-head .grow { flex: 1; }
