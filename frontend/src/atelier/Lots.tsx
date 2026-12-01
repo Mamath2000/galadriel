@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { fmt, photos } from "../library/api";
 import { Tile } from "../library/Tile";
 import { href, type Route } from "../router";
-import { atelier, type InboxLot, type LotSummary, type OpenResult } from "./api";
+import { atelier, KIND_LABEL, type InboxLot, type LotKind, type LotSummary, type OpenResult } from "./api";
 import "./atelier.css";
 import { rememberLot } from "./Mosaic";
 import { Steps } from "./Steps";
@@ -16,6 +16,8 @@ export function Lots() {
   const [error, setError] = useState<string | null>(null);
   const [opening, setOpening] = useState<string | null>(null);
   const [opened, setOpened] = useState<{ id: string; result: OpenResult } | null>(null);
+  const [kinds, setKinds] = useState<Record<string, LotKind>>({}); // nature choisie pour chaque lot à ouvrir
+  const [note, setNote] = useState<string | null>(null);
 
   const refresh = useCallback(() => {
     atelier.inbox().then(setInbox).catch((e) => setError((e as Error).message));
@@ -38,7 +40,7 @@ export function Lots() {
     setOpening(lot.id);
     setError(null);
     try {
-      const result = await atelier.open(lot.id);
+      const result = await atelier.open(lot.id, kinds[lot.id] ?? "scans");
       const r = await atelier.lots();
       setLots(r.lots);
       setOpened({ id: r.lots.find((l) => l.name === result.lot)?.id ?? "", result });
@@ -85,6 +87,14 @@ export function Lots() {
                 <span className="at-meta">{inboxMeta(l)}</span>
                 {l.error && <span className="error">{l.error}</span>}
               </div>
+              <div className="seg" role="radiogroup" aria-label={`Nature du lot ${l.name ?? "racine"}`}>
+                {(Object.keys(KIND_LABEL) as LotKind[]).map((k) => (
+                  <label key={k} className={(kinds[l.id] ?? "scans") === k ? "on" : ""} title={KIND_TITLE[k]}>
+                    <input type="radio" name={`kind-${l.id}`} checked={(kinds[l.id] ?? "scans") === k} onChange={() => setKinds({ ...kinds, [l.id]: k })} />
+                    {KIND_LABEL[k]}
+                  </label>
+                ))}
+              </div>
               <button className="btn primary" onClick={() => open(l)} disabled={!!opening || !!l.error || l.files === 0}>
                 {opening === l.id ? "Ouverture…" : "Ouvrir"}
               </button>
@@ -97,10 +107,11 @@ export function Lots() {
         <div className="at-section-head">
           <h2 id="lots-t">Lots dans l'atelier</h2>
         </div>
+        {note && <p className="at-meta" role="status">{note}</p>}
         {lots === null ? null : lots.length === 0 ? (
           <div className="at-empty">Aucun lot pour l'instant : ouvrez un lot arrivé dans la boîte d'arrivée.</div>
         ) : (
-          lots.map((l) => <LotRow key={l.id} lot={l} fresh={opened?.id === l.id} />)
+          lots.map((l) => <LotRow key={l.id} lot={l} fresh={opened?.id === l.id} onChanged={refresh} onNote={setNote} />)
         )}
       </section>
 
@@ -138,7 +149,30 @@ function OpenReport({ result, lotId, onClose }: { result: OpenResult; lotId: str
   );
 }
 
-function LotRow({ lot, fresh }: { lot: LotSummary; fresh: boolean }) {
+const KIND_TITLE: Record<LotKind, string> = {
+  scans: "Numérisations : l'EXIF d'origine est effacé à l'export, la date vient du groupe",
+  phone: "Photos du téléphone : l'EXIF d'origine est gardé (date et heure, GPS, appareil), le lot est ordonné par date de prise de vue",
+};
+
+function LotRow({ lot, fresh, onChanged, onNote }: { lot: LotSummary; fresh: boolean; onChanged: () => void; onNote: (t: string | null) => void }) {
+  const change = async (kind: LotKind) => {
+    try {
+      await atelier.setLotKind(lot.id, kind);
+      onNote(kind === "phone" ? `« ${lot.name} » : photos du téléphone, EXIF gardé à l'export.` : `« ${lot.name} » : scans, EXIF effacé à l'export.`);
+      onChanged();
+    } catch (e) {
+      onNote((e as Error).message);
+    }
+  };
+  const sortByDate = async () => {
+    try {
+      await atelier.sortLotByDate(lot.id);
+      onNote(`« ${lot.name} » : photos remises dans l'ordre de prise de vue.`);
+      onChanged();
+    } catch (e) {
+      onNote((e as Error).message);
+    }
+  };
   const done = lot.todo === 0;
   const pct = (n: number) => (lot.total ? (n / lot.total) * 100 : 0);
   const kept = lot.total - lot.discarded;
@@ -154,6 +188,16 @@ function LotRow({ lot, fresh }: { lot: LotSummary; fresh: boolean }) {
             {photos(lot.total)}
             {lot.grouped > 0 && ` · ${fmt(lot.grouped)} dans un groupe`}
           </span>
+          <select className="at-input at-kind" aria-label={`Nature du lot ${lot.name}`} title={KIND_TITLE[lot.kind]} value={lot.kind} onChange={(e) => change(e.target.value as LotKind)}>
+            {(Object.keys(KIND_LABEL) as LotKind[]).map((k) => (
+              <option key={k} value={k}>{KIND_LABEL[k]}</option>
+            ))}
+          </select>
+          {lot.kind === "phone" && (
+            <button className="btn small" onClick={sortByDate} title="Remet les photos dans l'ordre de leur date de prise de vue (EXIF)">
+              Ordre par date
+            </button>
+          )}
         </div>
         <div className="at-bar" role="img" aria-label={`${lot.checked} validées, ${lot.discarded} mises de côté, ${lot.todo} à retoucher`}>
           <div style={{ width: `${pct(lot.checked)}%` }} />

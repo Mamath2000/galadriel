@@ -82,7 +82,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     runner = PlanRun(atelier, db, settings.library, settings.archive, settings.thumbs, previews)
     app.state.plan_run = runner
     recent = RecentPlaces(settings.data / "places.json")  # lieux choisis, proposés en premier ensuite
-    app.include_router(atelier_router(Inbox(settings.inbox, atelier), previews, settings.library, runner, recent))
+    app.state.inbox = Inbox(settings.inbox, atelier)
+    app.include_router(atelier_router(app.state.inbox, previews, settings.library, runner, recent))
 
     @app.get("/api/health")
     def health():

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { fmt, photos as nPhotos, type TagRef } from "../library/api";
 import { useKnownTags, type KnownTag } from "../library/tags";
 import { href } from "../router";
-import { atelier, formatGroupDate, groupDate, photoTransform, type AtelierPhoto, type Geo, type Group, type LotSummary } from "./api";
+import { atelier, commonDate, formatGroupDate, groupDate, photoTransform, type AtelierPhoto, type Geo, type Group, type LotSummary } from "./api";
 import "./atelier.css";
 import { Steps } from "./Steps";
 import { PlaceInput, type PlaceValue } from "./PlaceInput";
@@ -190,7 +190,7 @@ export function Regroup() {
         </section>
 
         <aside className="at-right" aria-label="Groupes">
-          <NewGroup busy={busy} count={chosen.length} known={known} onCreate={(body) => run(async () => {
+          <NewGroup busy={busy} count={chosen.length} known={known} suggested={commonDate((list ?? []).filter((p) => selected.has(p.id)).map((p) => p.taken))} onCreate={(body) => run(async () => {
             const g = await atelier.createGroup(body);
             if (chosen.length) await atelier.addToGroup(g.id, chosen);
             setSelected(new Set());
@@ -305,6 +305,7 @@ export function DateFields(p: {
 function NewGroup(p: {
   busy: boolean;
   count: number;
+  suggested?: [string, string, string] | null; // date commune aux prises de vue (EXIF) des photos choisies
   known: KnownTag[];
   onCreate: (body: { date: string; label: string; place: string | null; geo: Geo | null; tags: TagRef[] }) => Promise<boolean>;
 }) {
@@ -336,6 +337,11 @@ function NewGroup(p: {
       }}
     >
       <span className="at-label">Nouveau groupe</span>
+      {p.suggested && groupDate(...p.suggested) !== iso && (
+        <button type="button" className="btn small" onClick={() => setDate(p.suggested!)} title="Date de prise de vue lue dans l'EXIF des photos choisies">
+          Date d'après les photos : {groupDate(...p.suggested)}
+        </button>
+      )}
       <div className="at-row">
         <DateFields value={date} onChange={setDate} />
         <label className="at-field at-grow">

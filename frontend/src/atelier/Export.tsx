@@ -190,6 +190,7 @@ function details(f: ExportFile, groupTags: string[]): string {
     own.length ? `Autres tags : ${own.join(", ")}` : null,
     f.description ? `Description : ${f.description}` : null,
     [f.source === "raw" ? "RAW développé" : "JPEG", f.cropped && "recadrée", f.rotate && `tournée de ${f.rotate}°`, f.bw && "noir et blanc"].filter(Boolean).join(", "),
+    f.phone ? (f.copied ? "EXIF d'origine gardé, fichier copié sans ré-encodage" : "EXIF d'origine gardé, image ré-encodée") : null,
   ]
     .filter(Boolean)
     .join("\n");

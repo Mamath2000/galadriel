@@ -43,9 +43,14 @@ export interface OpenResult {
   subfolders: string[];
 }
 
+/** Nature d'un lot : `scans` (numérisations : EXIF effacé à l'export) ou `phone` (photos du téléphone : EXIF gardé). */
+export type LotKind = "scans" | "phone";
+export const KIND_LABEL: Record<LotKind, string> = { scans: "Scans", phone: "Photos du téléphone" };
+
 export interface LotSummary {
   id: string;
   name: string;
+  kind: LotKind;
   total: number;
   checked: number;
   discarded: number;
@@ -73,6 +78,9 @@ export interface AtelierPhoto {
   files: string[];
   has_raw: boolean;
   has_jpeg: boolean;
+  kind: LotKind; // nature du lot de la photo
+  taken: string | null; // date et heure de prise de vue lues dans l'EXIF (lots « téléphone »), `2026-11-20T10:15`
+  gps: boolean | null; // la photo porte ses coordonnées : elles priment sur le lieu du groupe (lots « téléphone »)
   state: PhotoState;
   corners: Point[] | null; // repère de l'original, HG HD BD BG ; null = image entière
   crop_ratio: CropRatio | null; // null = coins libres
@@ -130,6 +138,8 @@ export interface ExportFile {
   rotate: number;
   flip: boolean;
   bw: boolean;
+  phone: boolean; // lot « téléphone » : EXIF d'origine gardé
+  copied: boolean; // exporté sans ré-encodage
 }
 
 export interface ExportGroup {
@@ -194,7 +204,12 @@ const base = "/api/atelier";
 
 export const atelier = {
   inbox: () => call<InboxLot[]>(`${base}/inbox`),
-  open: (id: string) => call<OpenResult>(`${base}/inbox/${id}/open`, { method: "POST" }),
+  open: (id: string, kind?: LotKind) =>
+    call<OpenResult>(`${base}/inbox/${id}/open`, kind ? json("POST", { kind }) : { method: "POST" }),
+  setLotKind: (id: string, kind: LotKind) =>
+    call<{ lot: LotSummary; photos: AtelierPhoto[] }>(`${base}/lots/${id}/kind`, json("PUT", { kind })),
+  sortLotByDate: (id: string) =>
+    call<{ lot: LotSummary; photos: AtelierPhoto[] }>(`${base}/lots/${id}/sort-by-date`, { method: "POST" }),
   lots: () => call<{ lots: LotSummary[]; plan_error: string | null }>(`${base}/lots`),
   lot: (id: string) =>
     call<{ lot: LotSummary; photos: AtelierPhoto[]; plan_error: string | null }>(`${base}/lots/${id}`),
@@ -267,4 +282,16 @@ export function formatGroupDate(date: string): string {
 export function photoTransform(p: { rotate: number; flip?: boolean }): string | undefined {
   const t = [p.flip ? "scaleX(-1)" : "", p.rotate ? `rotate(${p.rotate}deg)` : ""].filter(Boolean).join(" ");
   return t || undefined;
+}
+
+/** Date commune à des prises de vue (`2026-11-20T10:15`) : le jour si elles sont du même jour, sinon le mois, sinon
+ * l'année ; null si aucune date ou si elles ne partagent pas même l'année. Champs année / mois / jour (`xx` si inconnu). */
+export function commonDate(taken: (string | null)[]): [string, string, string] | null {
+  const dates = taken.filter((t): t is string => !!t).map((t) => t.slice(0, 10).split("-"));
+  if (dates.length === 0) return null;
+  const [y, m, d] = dates[0];
+  if (dates.some((x) => x[0] !== y)) return null;
+  if (dates.some((x) => x[1] !== m)) return [y, "", ""];
+  if (dates.some((x) => x[2] !== d)) return [y, m, ""];
+  return [y, m, d];
 }

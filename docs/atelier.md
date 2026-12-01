@@ -190,6 +190,37 @@ L'exécution produit les JPEG dans `GALADRIEL_LIBRARY/<YYYY>/<YYYY-MM-DD - Label
 avertissements. Une photo en échec reste dans l'atelier avec son original. Les exports ne remplacent jamais un
 fichier existant ; la numérotation continue après le plus grand rang du dossier.
 
+## Photos du téléphone
+
+Un lot a une **nature** : `scans` (numérisations, par défaut) ou `phone` (photos prises avec le téléphone). On la choisit
+**à l'ouverture** du lot (Lots › boîte d'arrivée) et on peut la **changer** ensuite (liste des lots de l'atelier). Elle est
+gardée dans `plan.json` (`kinds`, `scans` si absente) ; elle ne touche à aucune photo : elle joue à l'ordre et à l'export.
+
+| | Scans | Photos du téléphone |
+|---|---|---|
+| EXIF d'origine | **effacé** (`-all=`), seules les métadonnées saisies sont écrites | **gardé** (appareil, date et heure, GPS, réglages) ; tags, description et lieu saisis s'y ajoutent |
+| Date écrite | celle du groupe (précision tirée des `xx`) | celle de la prise de vue (EXIF) ; celle du groupe seulement si la photo n'en a pas ; une date propre à la photo prime |
+| GPS écrit | celui du lieu du groupe ou de la photo | **celui de la photo** s'il existe ; sinon celui du lieu du groupe |
+| Ordre du lot | celui qu'on choisit à l'étape Trier | **par date de prise de vue** à l'ouverture (sans date : à la fin, par nom) ; « Ordre par date » le refait |
+| Recadrage | bords détectés, cadre placé dedans | **photo entière** : pas de détection ; on recadre à la main |
+| Fichier exporté | image rendue (JPEG qualité 95) | JPEG ni recadré ni en noir et blanc : **copié tel quel, sans ré-encodage** ; sinon image rendue, EXIF d'origine recopié |
+
+- **Rotation et miroir sans perte** : sur une photo copiée, le sens corrigé est écrit dans l'**orientation EXIF** (en tenant
+  compte de celle de la prise de vue), les pixels ne changent pas. Une photo recadrée, en noir et blanc, ou tirée d'un RAW est
+  rendue : son EXIF est recopié avec l'orientation remise à 1 (la taille d'origine, devenue fausse, n'est pas recopiée).
+- **Regrouper** propose la **date des prises de vue** des photos choisies (le jour si elles sont du même jour, sinon le
+  mois, sinon l'année) : un bouton remplit le groupe.
+- **Récapitulatif d'export** : chaque photo dit si son EXIF est gardé et si le fichier est copié ou ré-encodé.
+- Sont inchangés : le nom des fichiers exportés (`<groupe> - 001.jpg`, comme pour les scans), les formats pris en charge
+  (**HEIC et vidéos ne le sont pas** : ils restent signalés à l'ouverture et partent avec le lot), l'archivage des originaux.
+
+| Route | Rôle |
+|---|---|
+| `POST /api/atelier/inbox/{id}/open` | corps facultatif `{"kind": "scans" \| "phone"}` ; `phone` ordonne le lot par date de prise de vue |
+| `PUT /api/atelier/lots/{id}/kind` | change la nature du lot |
+| `POST /api/atelier/lots/{id}/sort-by-date` | remet le lot dans l'ordre de prise de vue |
+| photos et lots | `kind` ; `taken` (date et heure EXIF) et `gps` pour les lots `phone` |
+
 ## Développer un RAW
 
 Quand la photo a un RAW et que c'est lui qui sert (RAW seul, ou **RAW** choisi à côté d'un JPEG de même nom), l'écran

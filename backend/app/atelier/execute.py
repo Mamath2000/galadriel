@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 import os
 import re
+import shutil
 import tempfile
 import threading
 from dataclasses import dataclass, field
@@ -32,7 +33,7 @@ from sqlalchemy import select
 
 from ..db import Database
 from ..db.models import Photo
-from ..images import is_supported, load_image_ex, rotate_image, warp_quad
+from ..images import is_supported, load_image_ex, orientation_for, rotate_image, warp_quad
 from ..library import thumbs
 from ..library.exiftool import ExifTool
 from ..library.scanner import Entry, Scanner
@@ -42,6 +43,7 @@ from .files import Atelier, InvalidFile, PhotoEntry, PhotoState
 from .groups import Geo, Group, PartialDate, PhotoTag, Plan, merge_tags
 from .inbox import _move, _plan_names, _remove_if_empty
 from .previews import Previews
+from .shots import Shot, Shots, source_of
 
 log = logging.getLogger("galadriel.atelier")
 
@@ -65,6 +67,16 @@ class Item:
     tags: list[PhotoTag]  # ceux du groupe, puis ceux de la photo
     geo: Geo | None  # coordonnées du lieu retenu
     change: Change
+    phone: bool = False  # photo d'un lot « téléphone » : EXIF d'origine gardé
+    shot: Shot = field(default_factory=Shot)  # prise de vue lue dans l'EXIF de la source
+
+    @property
+    def copies(self) -> bool:
+        """Export sans ré-encodage : photo du téléphone, JPEG ni recadré ni en noir et blanc (la rotation et le miroir
+        passent par l'orientation EXIF)."""
+        d = self.entry.data
+        src = self.entry.source_file
+        return self.phone and src.suffix.lower() in (".jpg", ".jpeg") and d.corners is None and not d.bw
 
 
 @dataclass
@@ -89,25 +101,41 @@ def next_rank(folder: Path, name: str) -> int:
     return max((int(m.group(1)) for n in names if (m := pattern.match(n))), default=0) + 1
 
 
-def change_for(entry: PhotoEntry, group: Group) -> tuple[PartialDate, str | None, list[PhotoTag], Geo | None, Change]:
+def change_for(
+    entry: PhotoEntry, group: Group, shot: Shot | None = None
+) -> tuple[PartialDate, str | None, list[PhotoTag], Geo | None, Change]:
     """Date, lieu, tags (du groupe puis de la photo), coordonnées et métadonnées à écrire ; `WriteError` si un tag ou un
-    texte est refusé."""
+    texte est refusé.
+
+    `shot` : prise de vue d'une photo du téléphone, dont l'EXIF est gardé : sa date et heure ne sont pas remplacées par
+    celle du groupe (sauf date propre à la photo), et son GPS prime sur celui du lieu du groupe.
+    """
     d = entry.data
     when, place = d.effective(group)
     assert when is not None  # la date du groupe est toujours renseignée
     tags = merge_tags(group.tags, d.tags)
     geo = d.effective_geo(group)
+    keep_date = shot is not None and shot.taken is not None and d.date is None
+    keep_gps = shot is not None and shot.has_gps
     change = Change(
         add=[(t.category, t.name) for t in tags],
-        date=when.iso,
+        date=UNSET if keep_date else when.iso,
         place=place if place else UNSET,
         description=d.description if d.description else UNSET,
-        gps=(geo.lat, geo.lon) if geo else UNSET,
+        gps=(geo.lat, geo.lon) if geo and not keep_gps else UNSET,
     ).normalized()
     return when, place, tags, geo, change
 
 
-def prepare(group: Group, index: dict[str, PhotoEntry], library: Path) -> Prepared:
+def prepare(
+    group: Group,
+    index: dict[str, PhotoEntry],
+    library: Path,
+    phone_lots: frozenset[str] = frozenset(),
+    shots: dict[str, Shot] | None = None,
+) -> Prepared:
+    """`phone_lots` : lots de photos du téléphone ; `shots` : leur prise de vue par identifiant de photo."""
+    shots = shots or {}
     items: list[Item] = []
     skipped: list[dict] = []
     for key in group.photos:
@@ -121,12 +149,14 @@ def prepare(group: Group, index: dict[str, PhotoEntry], library: Path) -> Prepar
         if e.data.state != PhotoState.CHECKED:
             skipped.append({"id": e.id, "name": e.stem, "reason": "à vérifier"})
             continue
+        phone = e.lot in phone_lots
+        shot = shots.get(e.id, Shot()) if phone else Shot()
         try:
-            when, place, tags, geo, change = change_for(e, group)
+            when, place, tags, geo, change = change_for(e, group, shot if phone else None)
         except WriteError as err:
             skipped.append({"id": e.id, "name": e.stem, "reason": str(err)})
             continue
-        items.append(Item(e, when, place, tags, geo, change))
+        items.append(Item(e, when, place, tags, geo, change, phone, shot))
     folder = library / group.path
     first = next_rank(folder, group.name)
     return Prepared(group, items, skipped, first, folder.is_dir())
@@ -188,14 +218,39 @@ def place_file(tmp: Path, dest: Path) -> None:
 
 
 def write_photo(item: Item, dest: Path, et: ExifTool) -> dict:
-    """Rendu, métadonnées (relues) et mise en place de `dest` ; rend les métadonnées relues."""
-    img = render(item.entry)
+    """Fichier final, métadonnées (relues) et mise en place de `dest` ; rend les métadonnées relues.
+
+    Scan : image rendue, tout l'EXIF effacé, puis seules les métadonnées saisies. Photo du téléphone : l'EXIF d'origine
+    est gardé ; JPEG ni recadré ni en noir et blanc : le fichier est copié tel quel (rotation par l'orientation EXIF) ;
+    sinon l'image est rendue puis l'EXIF d'origine lui est recopié (orientation remise à 1).
+    """
     fd, name = tempfile.mkstemp(dir=dest.parent, prefix=".galadriel-", suffix=".jpg")
     os.close(fd)
     tmp = Path(name)
     try:
-        img.save(tmp, "JPEG", quality=JPEG_QUALITY, subsampling=0)
-        et.run(["-overwrite_original", "-all=", *item.change.args(in_file=True), str(tmp)])
+        d = item.entry.data
+        if item.copies:
+            shutil.copyfile(item.entry.source_file, tmp)
+            exif = []
+            if d.rotate or d.flip:
+                exif = [f"-Orientation#={orientation_for(item.shot.orientation, d.rotate, d.flip)}"]
+            et.run(["-overwrite_original", *item.change.args(in_file=True), *exif, str(tmp)])
+        else:
+            render(item.entry).save(tmp, "JPEG", quality=JPEG_QUALITY, subsampling=0)
+            if item.phone:
+                keep = [
+                    "-tagsFromFile",
+                    str(source_of(item.entry)),
+                    "-EXIF:all",
+                    "-GPS:all",
+                    "-IFD1:all=",
+                    "-Orientation#=1",
+                    "-ExifImageWidth=",
+                    "-ExifImageHeight=",
+                ]
+                et.run(["-overwrite_original", *keep, *item.change.args(in_file=True), str(tmp)])
+            else:
+                et.run(["-overwrite_original", "-all=", *item.change.args(in_file=True), str(tmp)])
         meta = et.read([tmp])[0]
         if not meta:
             raise ExportError("métadonnées illisibles après écriture")
@@ -268,8 +323,10 @@ class PlanRun:
         thumbs_root: Path,
         previews: Previews | None = None,
         exiftool: str = "exiftool",
+        shots: Shots | None = None,
     ):
         self.atelier = atelier
+        self.shots = shots or Shots(exiftool)
         self.db = db
         self.library = library
         self.archive = archive
@@ -307,7 +364,11 @@ class PlanRun:
         """Ce que ferait l'exécution : groupes préparés, écartées archivées, identifiants des groupes prêts."""
         plan = self.atelier.read_plan()  # InvalidFile si illisible
         index = self.index()
-        prepared = [prepare(g, index, self.library) for g in self.select(plan, group_ids, index)]
+        groups = self.select(plan, group_ids, index)
+        phone = frozenset(lot for lot in plan.kinds if plan.kind_of(lot) == "phone")
+        wanted = [index[k] for g in groups for k in g.photos if k in index and index[k].lot in phone]
+        shots = self.shots.get(wanted) if wanted else {}
+        prepared = [prepare(g, index, self.library, phone, shots) for g in groups]
         ready = [g.id for g in plan.groups if is_ready(g, index)]
         return prepared, discarded_to_archive(self.atelier), ready
 
@@ -500,6 +561,7 @@ class PlanRun:
 
             def fn(pl: Plan) -> None:
                 pl.lots.pop(lot, None)
+                pl.kinds.pop(lot, None)
 
             try:
                 self.atelier.update_plan(fn)

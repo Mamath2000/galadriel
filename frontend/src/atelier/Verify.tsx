@@ -28,6 +28,13 @@ const WBS: { value: RawWb; label: string; title: string }[] = [
   { value: "auto", label: "Auto", title: "Moyenne grise : les couleurs se compensent" },
   { value: "daylight", label: "Jour", title: "Lumière du jour, sans correction" },
 ];
+/** `2026-11-20T10:15` → « 20 novembre 2026 à 10:15 ». */
+const fmtTaken = (iso: string) => {
+  const d = new Date(iso);
+  return `${d.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" })} à ${d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`;
+};
+/** Export sans ré-encodage : lot « téléphone », JPEG, ni recadré ni en noir et blanc. */
+const copiesAsIs = (p: AtelierPhoto) => p.kind === "phone" && (p.source ?? (p.has_jpeg ? "jpeg" : "raw")) === "jpeg" && !p.corners && !p.bw;
 const fmtEv = (ev: number) => (ev === 0 ? "0 EV" : `${ev > 0 ? "+" : "−"}${Math.abs(ev).toString().replace(".", ",")} EV`);
 const DEFAULT_RATIO: CropRatio = "3:2";
 const FRAME_KEY = "galadriel.atelier.frame";
@@ -137,8 +144,9 @@ export function Verify({ id, n }: { id: string; n?: number }) {
 
   // Photo jamais recadrée (image chargée) : réglages et cadre repris tels quels de la photo précédente (même place,
   // même taille, même forme) ; première photo réglée : bords détectés, cadre placé dedans avec une marge.
+  // Pas pour une photo du téléphone : c'est une photo entière, pas un tirage posé sur un fond ; on la recadre à la main.
   useEffect(() => {
-    if (!photo || !size || photo.error || photo.state === "discarded" || photo.corners || detected.current.has(photo.id)) return;
+    if (!photo || photo.kind === "phone" || !size || photo.error || photo.state === "discarded" || photo.corners || detected.current.has(photo.id)) return;
     detected.current.set(photo.id, null);
     const c = carry.current;
     const ratio = photo.crop_ratio ?? c.ratio;
@@ -179,12 +187,6 @@ export function Verify({ id, n }: { id: string; n?: number }) {
     const d = detected.current.get(photo.id);
     edit({ corners: fixedFrame(d ?? photo.corners, photo.rotate, photo.crop_ratio, size, undefined, d ? INSET : 0) });
   }, [photo, size, edit]);
-
-  // Image suivante chargée à l'avance.
-  useEffect(() => {
-    const next = list?.[keptIdx[pos + 1]];
-    if (next) new Image().src = atelier.image(next.id);
-  }, [list, pos, keptIdx]);
 
   const chooseFrame = (ratio: CropRatio | null) => {
     if (!photo) return;
@@ -326,6 +328,21 @@ export function Verify({ id, n }: { id: string; n?: number }) {
           <aside className="at-vside" aria-label="Réglages de la photo">
             {photo.error && <p className="error">JSON illisible, à corriger à la main : {photo.error}</p>}
             {error && <p className="error">{error}</p>}
+
+            {photo.kind === "phone" && (
+              <div className="at-block at-phone">
+                <span className="at-label">Photo du téléphone</span>
+                <span className="at-meta">
+                  {photo.taken ? `Prise le ${fmtTaken(photo.taken)}` : "Pas de date de prise de vue dans l'EXIF : la date du groupe sera écrite"}
+                  {photo.gps ? " · GPS de la photo (prime sur le lieu du groupe)" : " · pas de GPS"}
+                </span>
+                <span className="at-meta">
+                  {copiesAsIs(photo)
+                    ? "L'EXIF d'origine est gardé ; le fichier sera copié tel quel, sans ré-encodage (un sens corrigé passe par l'orientation EXIF)."
+                    : "L'EXIF d'origine est gardé ; le recadrage ou le noir et blanc ré-encode l'image."}
+                </span>
+              </div>
+            )}
 
             <div className="at-block">
               <div className="at-row">

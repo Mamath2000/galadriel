@@ -7,8 +7,9 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Callable
+from datetime import datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import FileResponse
@@ -27,6 +28,7 @@ from .files import CropRatio, InvalidFile, PhotoEntry, PhotoFile, PhotoState, Ph
 from .groups import Geo, Group, PartialDate, Plan
 from .inbox import Inbox, lot_id
 from .previews import Previews
+from .shots import Shot
 
 NO_CACHE = {"Cache-Control": "no-cache"}  # revalidé à chaque affichage (ETag) : une source remplacée se voit
 
@@ -50,6 +52,18 @@ class PhotoPatch(BaseModel):
     date: str | None = None  # `1987-07-xx` ou `1987-07` ; None = celle du groupe
     place: str | None = None  # None = celui du groupe
     geo: Geo | None = None  # coordonnées du lieu ; un lieu envoyé sans elles n'en a pas
+
+
+class OpenBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["scans", "phone"] | None = None
+
+
+class KindBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["scans", "phone"]
 
 
 NULLABLE = {"corners", "crop_ratio", "source", "description", "date", "place", "geo"}
@@ -94,10 +108,13 @@ def _tags(tags: list[PhotoTag]) -> list[dict]:
     return [t.model_dump(mode="json") for t in tags]
 
 
-def _photo_out(e: PhotoEntry, plan: Plan, rank: int | None = None) -> dict:
+def _photo_out(e: PhotoEntry, plan: Plan, rank: int | None = None, shot: Shot | None = None) -> dict:
     g = plan.group_of(e.key)
     d = e.data
     return {
+        "kind": plan.kind_of(e.lot),  # nature du lot : `scans` ou `phone`
+        "taken": shot.taken.isoformat(timespec="minutes") if shot and shot.taken else None,  # EXIF, lots téléphone
+        "gps": shot.has_gps if shot else None,  # la photo porte ses coordonnées (elles priment sur le lieu du groupe)
         "id": e.id,
         "lot": lot_id(e.lot),
         "lot_name": e.lot,
@@ -139,6 +156,7 @@ def _lot_out(name: str, photos: list[PhotoEntry], plan: Plan) -> dict:
     return {
         "id": lot_id(name),
         "name": name,
+        "kind": plan.kind_of(name),
         "total": len(photos),
         "checked": states[PhotoState.CHECKED],
         "discarded": states[PhotoState.DISCARDED],
@@ -201,6 +219,8 @@ def _prepared_out(p: Prepared) -> dict:
                 "rotate": it.entry.data.rotate,
                 "flip": it.entry.data.flip,
                 "bw": it.entry.data.bw,
+                "phone": it.phone,  # lot « téléphone » : EXIF d'origine gardé
+                "copied": it.copies,  # exporté sans ré-encodage
             }
             for i, it in enumerate(p.items)
         ],
@@ -240,6 +260,29 @@ def create_router(
         except (FileNotFoundError, ValueError):
             raise HTTPException(404, "photo introuvable") from None
 
+    shots = runner.shots
+
+    def shot_map(entries: list[PhotoEntry], p: Plan) -> dict[str, Shot]:
+        """Prise de vue (EXIF) des photos des lots de téléphone seulement : lue une fois, gardée en mémoire."""
+        return shots.get([e for e in entries if p.kind_of(e.lot) == "phone" and not e.error])
+
+    def sort_by_date(name: str) -> None:
+        """Ordre du lot par date de prise de vue ; les photos sans date à la fin, par nom."""
+        photos = atelier.photos(name)
+        p = plan()[0]
+        taken = shot_map(photos, p)
+
+        def key(e: PhotoEntry) -> tuple[bool, datetime, str]:
+            when = taken[e.id].taken if e.id in taken else None
+            return (when is None, when or datetime.min, e.stem)
+
+        ordered = sorted(photos, key=key)
+
+        def fn(pl: Plan) -> None:
+            pl.lots[name] = [e.stem for e in ordered]
+
+        change(fn)
+
     # --- boîte d'arrivée ---
     @r.get("/inbox")
     def inbox_lots():
@@ -250,14 +293,26 @@ def create_router(
         return [lot.to_dict() for lot in inbox.lots()]
 
     @r.post("/inbox/{lot_id}/open")
-    def open_lot(lot_id: str):
-        """Déplace les fichiers prêts du lot dans l'atelier ; le reste est repris à l'ouverture suivante."""
+    def open_lot(lot_id: str, req: OpenBody | None = None):
+        """Déplace les fichiers prêts du lot dans l'atelier ; le reste est repris à l'ouverture suivante.
+
+        `kind` : nature du lot, `scans` (numérisations, EXIF effacé à l'export) ou `phone` (photos du téléphone : EXIF
+        gardé, lot ordonné par date de prise de vue) ; absent, un lot déjà dans l'atelier garde la sienne.
+        """
         try:
-            return inbox.open(lot_id).to_dict()
+            opened = inbox.open(lot_id)
         except FileNotFoundError:
             raise HTTPException(404, "lot introuvable") from None
         except ValueError as e:
             raise HTTPException(409, str(e)) from None
+        if req and req.kind:
+            try:
+                set_kind(opened.lot, req.kind)
+                if req.kind == "phone":
+                    sort_by_date(opened.lot)
+            except (InvalidFile, ValueError, OSError) as err:
+                raise HTTPException(409, f"lot ouvert, mais sa nature n'est pas enregistrée : {err}") from None
+        return opened.to_dict()
 
     # --- lots de l'atelier ---
     @r.get("/lots")
@@ -271,9 +326,10 @@ def create_router(
         """Un lot et ses photos, dans l'ordre choisi à l'étape Trier (sinon des noms)."""
         p, error = plan()
         name, photos = lot_or_404(lid, p)
+        taken = shot_map(photos, p)
         return {
             "lot": _lot_out(name, photos, p),
-            "photos": [_photo_out(e, p, i) for i, e in enumerate(photos)],
+            "photos": [_photo_out(e, p, i, taken.get(e.id)) for i, e in enumerate(photos)],
             "plan_error": error,
         }
 
@@ -299,6 +355,35 @@ def create_router(
         change(fn)
         return atelier_lot(lid)
 
+    def set_kind(name: str, kind: str) -> None:
+        def fn(pl: Plan) -> None:
+            if kind == "scans":
+                pl.kinds.pop(name, None)
+            else:
+                pl.kinds[name] = kind
+
+        change(fn)
+
+    @r.put("/lots/{lid}/kind")
+    def lot_kind(lid: str, req: KindBody):
+        """Nature du lot : `scans` ou `phone`. Ne touche à aucune photo : elle ne joue qu'à l'export."""
+        name, _ = lot_or_404(lid)
+        try:
+            set_kind(name, req.kind)
+        except InvalidFile as e:
+            raise HTTPException(409, f"plan.json illisible, à corriger à la main : {e.reason}") from None
+        return atelier_lot(lid)
+
+    @r.post("/lots/{lid}/sort-by-date")
+    def lot_sort_by_date(lid: str):
+        """Remet les photos du lot dans l'ordre de leur date de prise de vue (EXIF), sans date à la fin."""
+        name, _ = lot_or_404(lid)
+        try:
+            sort_by_date(name)
+        except InvalidFile as e:
+            raise HTTPException(409, f"plan.json illisible, à corriger à la main : {e.reason}") from None
+        return atelier_lot(lid)
+
     @r.post("/lots/{lid}/check")
     def check_lot(lid: str):
         """Valide d'un coup les photos du lot encore à vérifier (celles qu'on ne retouche pas) ; une photo en échec
@@ -321,7 +406,8 @@ def create_router(
     # --- photos ---
     @r.get("/photos/{uid}")
     def photo(uid: str):
-        return _photo_out(find(uid), plan()[0])
+        e, p = find(uid), plan()[0]
+        return _photo_out(e, p, shot=shot_map([e], p).get(e.id))
 
     @r.patch("/photos/{uid}")
     def edit_photo(uid: str, req: PhotoPatch):
@@ -354,7 +440,8 @@ def create_router(
             atelier.update_plan(lambda pl: _remove(pl, e.key))
         if update.get("geo"):
             remember(data.place, data.geo)
-        return _photo_out(e, plan()[0])
+        p = plan()[0]
+        return _photo_out(e, p, shot=shot_map([e], p).get(e.id))
 
     @r.get("/photos/{uid}/thumb")
     def thumb(uid: str):
@@ -468,12 +555,14 @@ def create_router(
     def all_photos(state: PhotoState | None = None):
         """Photos de tous les lots (lot puis nom), éventuellement d'un seul état."""
         p, error = plan()
-        out = [
-            _photo_out(e, p, i)
+        wanted = [
+            (i, e)
             for _, photos in lots()
             for i, e in enumerate(photos)
             if state is None or (e.data.state == state and not e.error)
         ]
+        taken = shot_map([e for _, e in wanted], p)
+        out = [_photo_out(e, p, i, taken.get(e.id)) for i, e in wanted]
         return {"photos": out, "plan_error": error}
 
     @r.get("/groups/{gid}")
@@ -483,7 +572,8 @@ def create_router(
         g = group_in(p, gid)
         index = entries()
         ranks = {e.key: i for _, photos in lots() for i, e in enumerate(photos)}
-        photos = [_photo_out(index[k], p, ranks[k]) for k in g.photos if k in index]
+        taken = shot_map([index[k] for k in g.photos if k in index], p)
+        photos = [_photo_out(index[k], p, ranks[k], taken.get(index[k].id)) for k in g.photos if k in index]
         return {"group": _group_out(g, index, library), "photos": photos}
 
     @r.post("/groups", status_code=201)

@@ -18,6 +18,7 @@ from ..db.models import DatePrecision, TagCategory
 from ..service import safe_group
 
 PLAN_VERSION = 1
+LOT_KINDS = ("scans", "phone")  # nature d'un lot : numérisations (EXIF effacé) ou photos du téléphone (EXIF gardé)
 _NAME_DATE = re.compile(r"^(\d{4})-(\d{2}|xx)-(\d{2}|xx)$")
 _ISO_DATE = re.compile(r"^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?$")
 _KEY_PART_BAD = re.compile(r"[\\/\x00-\x1f]")
@@ -197,6 +198,7 @@ class Plan(BaseModel):
     version: int = PLAN_VERSION
     groups: list[Group] = []
     lots: dict[str, list[str]] = {}
+    kinds: dict[str, str] = {}  # nature des lots (`scans` si absente)
 
     @field_validator("version")
     @classmethod
@@ -214,6 +216,18 @@ class Plan(BaseModel):
             if len(set(stems)) != len(stems):
                 raise ValueError(f"photo en double dans l'ordre du lot {lot}")
         return v
+
+    @field_validator("kinds")
+    @classmethod
+    def _check_kinds(cls, v: dict[str, str]) -> dict[str, str]:
+        for lot, kind in v.items():
+            check_photo_key(f"{lot}/x")
+            if kind not in LOT_KINDS:
+                raise ValueError(f"nature de lot inconnue : {kind}")
+        return v
+
+    def kind_of(self, lot: str) -> str:
+        return self.kinds.get(lot, "scans")
 
     @model_validator(mode="after")
     def _check(self) -> Plan:

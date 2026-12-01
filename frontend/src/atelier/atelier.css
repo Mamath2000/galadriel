@@ -306,3 +306,9 @@ p.at-warn { margin: 0; }
 .at-slider > span { display: flex; justify-content: space-between; }
 .at-slider output { color: var(--text); font-variant-numeric: tabular-nums; }
 .at-slider input[type="range"] { width: 100%; accent-color: var(--accent); }
+
+/* Photos du téléphone (homelab#415) */
+.at-kind { height: 32px; width: auto; padding: 0 8px; font-size: 13px; margin-left: 8px; }
+.at-phone { display: flex; flex-direction: column; gap: 4px; }
+.at-inbox .seg { flex: none; }
+.at-inbox .seg label { white-space: nowrap; }

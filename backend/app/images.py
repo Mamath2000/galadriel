@@ -119,6 +119,23 @@ def rotate_image(img: Image.Image, degrees: int) -> Image.Image:
     return img.transpose(ops[degrees % 360]) if degrees % 360 else img
 
 
+def orientation_for(base: int, rotate: int, flip: bool) -> int:
+    """Orientation EXIF (1 à 8) à écrire pour qu'un fichier d'orientation `base` s'affiche tourné de `rotate` degrés
+    (sens horaire) puis, si `flip`, en miroir horizontal : la rotation sans toucher aux pixels."""
+    from .dng import _apply_orientation
+
+    probe = Image.new("L", (3, 2))  # asymétrique : une seule orientation redonne le même résultat
+    probe.putdata([10, 20, 30, 40, 50, 60])
+    want = rotate_image(_apply_orientation(probe, base), rotate)
+    if flip:
+        want = ImageOps.mirror(want)
+    for o in range(1, 9):
+        got = _apply_orientation(probe, o)
+        if got.size == want.size and got.tobytes() == want.tobytes():
+            return o
+    raise ValueError("orientation introuvable")  # inatteignable : les 8 orientations couvrent les 8 cas
+
+
 def _small_gray(img: Image.Image) -> np.ndarray:
     arr = np.asarray(img.convert("L"))
     scale = 800 / max(arr.shape)

@@ -112,11 +112,12 @@ _add(
     "/api/atelier/groups/{gid}/photos/remove",
     "/api/atelier/inbox/{lot_id}/open",
     "/api/atelier/lots/{lid}/check",
+    "/api/atelier/lots/{lid}/sort-by-date",
     "/api/atelier/photos/{uid}/detect",
 )
 _add("admin", "PATCH", "/api/atelier/groups/{gid}", "/api/atelier/photos/{uid}")
 _add("admin", "DELETE", "/api/atelier/groups/{gid}")
-_add("admin", "PUT", "/api/atelier/groups/{gid}/order", "/api/atelier/lots/{lid}/order")
+_add("admin", "PUT", "/api/atelier/groups/{gid}/order", "/api/atelier/lots/{lid}/order", "/api/atelier/lots/{lid}/kind")
 
 # Ce qu'un compte au mot de passe temporaire peut faire avant de le remplacer.
 ALLOWED_BEFORE_PASSWORD_CHANGE = {
