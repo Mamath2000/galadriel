@@ -4,7 +4,7 @@ import "../library/editor.css";
 import { mirrorH, mirrorV, turn, type Orient, type Turn } from "../library/orient";
 import { useKnownTags } from "../library/tags";
 import { href } from "../router";
-import { atelier, STATE_LABEL, type AtelierPhoto, type CropRatio, type DetectMode, type PhotoPatch, type Point, type RawWb } from "./api";
+import { atelier, formatGroupDate, STATE_LABEL, type AtelierPhoto, type CropRatio, type DetectMode, type PhotoPatch, type Point, type RawWb } from "./api";
 import "./atelier.css";
 import { CropTool } from "./CropTool";
 import { fixedFrame, frameAt, framePortrait, fromView, hasRatio, INSET, orderCorners, straighten, tilt, toView, viewRect, type Rect } from "./crop";
@@ -79,6 +79,7 @@ export function Verify({ id, n }: { id: string; n?: number }) {
   const detected = useRef(new Map<string, Point[] | null>()); // bords détectés (cette session)
   const carry = useRef<Carry>({ ratio: savedRatio(), mode: "auto", bw: false });
   const tagInput = useRef<HTMLInputElement>(null);
+  const [preview, setPreview] = useState<number | null>(null); // ouverte : jeton d'actualisation de l'image
   const known = useKnownTags(true);
   const saver = useSaver(useCallback((p: AtelierPhoto, still: PhotoPatch | undefined) => put(p.id, { ...p, ...still }), [put]));
 
@@ -149,7 +150,7 @@ export function Verify({ id, n }: { id: string; n?: number }) {
   // même taille, même forme) ; première photo réglée : bords détectés, cadre placé dedans avec une marge.
   // Pas pour une photo du téléphone : c'est une photo entière, pas un tirage posé sur un fond ; on la recadre à la main.
   useEffect(() => {
-    if (!photo || photo.kind === "phone" || !size || photo.error || photo.state === "discarded" || photo.corners || detected.current.has(photo.id)) return;
+    if (!photo || photo.kind === "phone" || !size || photo.error || photo.state !== "todo" || photo.corners || detected.current.has(photo.id)) return;
     detected.current.set(photo.id, null);
     const c = carry.current;
     const ratio = photo.crop_ratio ?? c.ratio;
@@ -185,7 +186,7 @@ export function Verify({ id, n }: { id: string; n?: number }) {
 
   // Cadre fixe qui n'a pas (ou plus) sa proportion : refait dans les bords détectés ou le cadre actuel.
   useEffect(() => {
-    if (!photo?.crop_ratio || !photo.corners || !size || photo.error) return;
+    if (!photo?.crop_ratio || !photo.corners || !size || photo.error || photo.state !== "todo") return;
     if (hasRatio(photo.corners, photo.rotate, photo.crop_ratio, size)) return;
     const d = detected.current.get(photo.id);
     edit({ corners: fixedFrame(d ?? photo.corners, photo.rotate, photo.crop_ratio, size, undefined, d ? INSET : 0) });
@@ -221,10 +222,32 @@ export function Verify({ id, n }: { id: string; n?: number }) {
   };
 
   const setTags = (tags: TagRef[]) => edit({ tags });
-  const samePrev = () => {
-    if (!photo || !prev) return;
+  const addPrevTags = (): PhotoPatch => {
+    if (!photo || !prev) return {};
     const add = prev.tags.filter((t) => !photo.tags.some((x) => x.name.toLowerCase() === t.name.toLowerCase()));
-    if (add.length) setTags([...photo.tags, ...add]);
+    return add.length ? { tags: [...photo.tags, ...add] } : {};
+  };
+  const samePrev = () => {
+    const patch = addPrevTags();
+    if (patch.tags) edit(patch);
+  };
+  /** Date et lieu de la précédente (les siens, sinon ceux de son groupe) qui diffèrent de ceux de la photo courante. */
+  const prevMeta = (): PhotoPatch => {
+    if (!photo || !prev) return {};
+    const a = effMeta(prev);
+    const b = effMeta(photo);
+    const patch: PhotoPatch = {};
+    if (a.date && a.date !== b.date) patch.date = a.date;
+    if (a.place !== b.place || a.geo?.lat !== b.geo?.lat || a.geo?.lon !== b.geo?.lon) {
+      patch.place = a.place;
+      patch.geo = a.place ? a.geo : null;
+    }
+    return patch;
+  };
+  /** Date, lieu et tags de la précédente d'un coup. */
+  const allPrev = () => {
+    const patch = { ...prevMeta(), ...addPrevTags() };
+    if (Object.keys(patch).length) edit(patch);
   };
 
   const validate = () => {
@@ -235,6 +258,12 @@ export function Verify({ id, n }: { id: string; n?: number }) {
       remember();
       saver.flush();
     }
+  };
+  /** Loupe : enregistre d'abord, pour que l'aperçu montre exactement l'état courant. */
+  const openPreview = async () => {
+    if (!photo || photo.error) return;
+    await saver.flush();
+    setPreview(Date.now());
   };
   const putAside = () => {
     if (!photo || photo.error) return;
@@ -254,7 +283,7 @@ export function Verify({ id, n }: { id: string; n?: number }) {
       else if (k === "x" || k === "X") putAside();
       else if ((k === "b" || k === "B") && photo) edit({ bw: !photo.bw });
       else if (k === "t" || k === "T") tagInput.current?.focus();
-      else if (k === "p" || k === "P") samePrev();
+      else if (k === "p" || k === "P") allPrev();
       else return;
       e.preventDefault();
     };
@@ -281,6 +310,9 @@ export function Verify({ id, n }: { id: string; n?: number }) {
   const allDone = kept.every((p) => p.state === "checked");
   const strip = kept.slice(Math.max(0, pos - STRIP), pos + STRIP + 1);
   const prevNew = prev?.tags.filter((t) => !photo.tags.some((x) => x.name.toLowerCase() === t.name.toLowerCase())) ?? [];
+  const metaNew = prevMeta();
+  const hasMetaNew = "date" in metaNew || "place" in metaNew;
+  const pm = prev ? effMeta(prev) : null;
 
   // Rotation et miroirs : même logique que l'éditeur de la bibliothèque (le miroir est appliqué après la rotation).
   const orient: Orient = { r: ((photo.rotate % 360) + 360) % 360 as Turn, f: photo.flip };
@@ -310,6 +342,10 @@ export function Verify({ id, n }: { id: string; n?: number }) {
               </button>
               <button className="pe-tool" aria-label="Miroir vertical (haut ↔ bas)" disabled={!editable} onClick={() => reorient(mirrorV(orient))}>
                 <svg {...ico}><path d="M3 12h18" strokeDasharray="2 3" /><path d="M7 8L17 3v5zM7 16l10 5v-5z" /></svg>
+              </button>
+              <span className="pe-sep" />
+              <button className="pe-tool" aria-label="Voir le résultat recadré" title="Voir le résultat recadré" disabled={!editable} onClick={openPreview}>
+                <svg {...ico}><circle cx="11" cy="11" r="7" /><path d="M20 20l-4-4" /></svg>
               </button>
               <span className="pe-sep" />
               <span className="pe-lbl">Cadre</span>
@@ -378,7 +414,7 @@ export function Verify({ id, n }: { id: string; n?: number }) {
               <span><kbd>← →</kbd> naviguer</span>
               <span><kbd>B</kbd> noir et blanc</span>
               <span><kbd>T</kbd> tag</span>
-              <span><kbd>P</kbd> tags de la précédente</span>
+              <span><kbd>P</kbd> reprendre de la précédente</span>
             </div>
             <div className="at-strip">
               {strip.map((p) => (
@@ -412,6 +448,20 @@ export function Verify({ id, n }: { id: string; n?: number }) {
                     ? "L'EXIF d'origine est gardé ; le fichier sera copié tel quel, sans ré-encodage (un sens corrigé passe par l'orientation EXIF)."
                     : "L'EXIF d'origine est gardé ; le recadrage ou le noir et blanc ré-encode l'image."}
                 </span>
+              </div>
+            )}
+
+            {prev && pm && (hasMetaNew || prevNew.length > 0) && (
+              <div className="at-report at-carry" role="status">
+                <div className="at-grow">
+                  <strong>Reprendre de la précédente ?</strong>
+                  <span className="at-meta">
+                    {[pm.date ? formatGroupDate(pm.date) : null, pm.place, prevNew.length ? prevNew.map((t) => t.name).join(", ") : null].filter(Boolean).join(" · ")}
+                  </span>
+                </div>
+                <button className="btn small primary" disabled={!editable} onClick={allPrev} title="Date, lieu et tags (raccourci P)">
+                  Reprendre
+                </button>
               </div>
             )}
 
@@ -508,9 +558,45 @@ export function Verify({ id, n }: { id: string; n?: number }) {
           </aside>
         </div>
       </div>
+      {preview !== null && <Result src={atelier.rendered(photo.id, preview)} name={photo.name} onClose={() => setPreview(null)} />}
     </>
   );
 }
+
+/** Résultat recadré en plein écran, le reste de l'application grisé. Échap, clic ailleurs ou × pour fermer. */
+function Result(p: { src: string; name: string; onClose: () => void }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === "Escape") p.onClose();
+      e.preventDefault(); // les raccourcis de l'écran dessous restent inactifs
+      e.stopPropagation();
+    };
+    addEventListener("keydown", on, true);
+    return () => removeEventListener("keydown", on, true);
+  });
+  return (
+    <div className="at-lightbox" role="dialog" aria-modal="true" aria-label="Résultat recadré" onClick={p.onClose}>
+      <div className="at-lb-head" onClick={(e) => e.stopPropagation()}>
+        <span>{p.name}</span>
+        <span className="at-meta">Résultat recadré</span>
+        <div className="at-grow" />
+        <button className="icon-btn" aria-label="Fermer" autoFocus onClick={p.onClose}>×</button>
+      </div>
+      <div className="at-lb-image">
+        {failed ? <p className="error">Aperçu indisponible.</p> : <img src={p.src} alt="Photo recadrée" onError={() => setFailed(true)} onClick={(e) => e.stopPropagation()} />}
+      </div>
+    </div>
+  );
+}
+
+/** Date, lieu et position effectifs d'une photo : les siens, sinon ceux de son groupe. */
+const effMeta = (p: AtelierPhoto) => ({
+  date: p.date ?? p.group?.date ?? null,
+  place: p.place ?? p.group?.place ?? null,
+  geo: p.place ? p.geo : (p.group?.geo ?? null),
+});
 
 /** Description : brouillon local (le serveur retire les espaces), envoyé au fil de la frappe. */
 function Description(p: { value: string | null; disabled: boolean; onChange: (v: string | null) => void }) {

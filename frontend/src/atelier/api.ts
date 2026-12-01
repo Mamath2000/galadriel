@@ -242,6 +242,8 @@ export const atelier = {
     call<{ available: boolean; places: PlaceChoice[] }>(`${base}/places?${new URLSearchParams({ q, limit: String(limit) })}`),
   thumb: (id: string) => `${base}/photos/${id}/thumb`,
   /** Aperçu ; avec des réglages RAW, ils sont passés dans l'adresse : l'aperçu les suit sans attendre l'enregistrement. */
+  /** Résultat enregistré (recadrage, sens, noir et blanc) ; `v` change à chaque ouverture pour éviter le cache. */
+  rendered: (id: string, v: number) => `${base}/photos/${id}/rendered?v=${v}`,
   image: (id: string, raw?: RawSettings) =>
     `${base}/photos/${id}/image` + (raw && (raw.wb || raw.exposure) ? `?wb=${raw.wb ?? "camera"}&exposure=${raw.exposure ?? 0}` : ""),
 };

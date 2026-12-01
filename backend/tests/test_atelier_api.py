@@ -120,6 +120,21 @@ def test_thumb_image_detect(client, lot, settings):
     assert client.post(f"/api/atelier/photos/{pid('b')}/detect?mode=x").status_code == 422
 
 
+def test_rendered_follows_saved_settings(client, lot):
+    import io
+
+    from PIL import Image
+
+    url = f"/api/atelier/photos/{pid('b')}"
+    full = Image.open(io.BytesIO(client.get(f"{url}/rendered").content))
+    client.patch(url, json={"corners": [[0.1, 0.1], [0.6, 0.1], [0.6, 0.5], [0.1, 0.5]], "rotate": 90})
+    r = client.get(f"{url}/rendered")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    crop = Image.open(io.BytesIO(r.content))
+    assert crop.size[0] < full.size[0] and crop.size[1] < full.size[1]
+    assert crop.size[1] > crop.size[0] * 0.5  # tourné d'un quart de tour : hauteur et largeur permutées
+
+
 def test_raw_source(client, lot):
     client.patch(f"/api/atelier/photos/{pid('a')}", json={"source": "raw"})
     r = client.get(f"/api/atelier/photos/{pid('a')}/image")

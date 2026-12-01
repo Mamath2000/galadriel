@@ -5,6 +5,7 @@ Les lots et les photos sont désignés par une empreinte (`lot_id`, `photo_id`),
 
 from __future__ import annotations
 
+import io
 from collections import Counter
 from collections.abc import Callable
 from datetime import datetime
@@ -13,7 +14,7 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response
 from fastapi.responses import FileResponse
-from PIL import Image
+from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
@@ -21,7 +22,7 @@ from .. import geo
 from ..db.models import Photo
 from ..errors import first_error
 from ..geo.recent import RecentPlaces
-from ..images import DETECT_MODES, RAW_EXTS, detect_corners, is_supported
+from ..images import DETECT_MODES, RAW_EXTS, detect_corners, is_supported, rotate_image, warp_quad
 from ..metadata import exiftool_available
 from .execute import Busy, PlanRun, Prepared, next_rank
 from .files import CropRatio, InvalidFile, PhotoEntry, PhotoFile, PhotoState, PhotoTag, Source, normalize_raw
@@ -468,6 +469,28 @@ def create_router(
         except (OSError, RuntimeError) as err:
             raise HTTPException(422, f"image illisible : {err}") from None
         return FileResponse(path, media_type="image/jpeg", headers={**NO_CACHE, "X-Galadriel-Source": source})
+
+    @r.get("/photos/{uid}/rendered")
+    def rendered(uid: str):
+        """Aperçu du résultat enregistré : recadrage, rotation, miroir, noir et blanc (calculé sur l'aperçu)."""
+        e = find(uid)
+        d = e.data
+        try:
+            path, _ = previews.image(e.id, e.source_file, d.raw)
+            with Image.open(path) as src:
+                img = src.convert("RGB")
+        except (OSError, RuntimeError) as err:
+            raise HTTPException(422, f"image illisible : {err}") from None
+        if d.corners:
+            img = warp_quad(img, d.corners)
+        img = rotate_image(img, d.rotate)
+        if d.flip:
+            img = ImageOps.mirror(img)
+        if d.bw:
+            img = img.convert("L")
+        buf = io.BytesIO()
+        img.save(buf, "JPEG", quality=90)
+        return Response(buf.getvalue(), media_type="image/jpeg", headers=NO_CACHE)
 
     @r.post("/photos/{uid}/detect")
     def detect(uid: str, mode: str | None = None):

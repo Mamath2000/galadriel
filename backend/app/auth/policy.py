@@ -136,6 +136,7 @@ _add(
     "/api/atelier/photos/{uid}",
     "/api/atelier/photos/{uid}/image",
     "/api/atelier/photos/{uid}/thumb",
+    "/api/atelier/photos/{uid}/rendered",
     "/api/atelier/places",
     "/api/atelier/plan",
     "/api/atelier/tags",
