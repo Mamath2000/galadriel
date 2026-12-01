@@ -21,8 +21,36 @@ l'état de santé, la connexion et l'état de l'authentification.
 Chaque route de l'API est classée dans `backend/app/auth/policy.py` ; **tout ce qui n'est pas classé est refusé,
 administrateur compris**, et un test échoue tant qu'une route n'a pas de niveau.
 
-Un `viewer` ne voit que la bibliothèque en lecture. Ce qui lui est ouvert précisément (dossiers, tags, partages) viendra
-avec les périmètres de visibilité.
+Un `viewer` ne voit que la bibliothèque en lecture, **et seulement ce qui lui est ouvert** : voir [Périmètre de
+visibilité](#périmètre-de-visibilité).
+
+## Périmètre de visibilité
+
+Un compte `viewer` reçoit, d'un administrateur, des **dossiers** (sous-dossiers compris) et / ou des **tags**
+(Administration › Comptes › **Périmètre**). Il voit les photos de ses dossiers **et** celles qui portent ses tags ; le
+reste n'existe pas pour lui. **Sans aucun dossier ni tag, il ne voit rien** (c'est le réglage par défaut d'un nouveau
+compte) ; un administrateur voit toujours tout. Le dossier racine ouvre toute la bibliothèque.
+
+Le filtre est appliqué **côté serveur**, à chaque requête qui touche des photos :
+
+| Ce qui est filtré | Comment |
+|---|---|
+| Listes de photos, chronologie, dossiers, albums, recherche | Seules les photos visibles ; les comptes (années, mois, dossiers, tags) ne comptent qu'elles |
+| Dossiers | Un dossier sans photo visible n'est pas listé ; ses parents le sont, comme chemin |
+| Tags | Seuls ceux de ses photos, comptés sur ses photos ; une règle d'album ne nomme pas un tag qu'il ne voit pas |
+| Albums | Seuls ceux qui contiennent au moins une photo visible |
+| Détail d'une photo, miniature, image | `404` hors périmètre, **même en devinant l'identifiant** (comme si la photo n'existait pas) |
+| Suggestions de recherche | Dossiers et tags de ses photos seulement |
+| Avancement du scan | Un viewer ne voit pas les chiffres de la bibliothèque, seulement « en cours » |
+
+Un changement de périmètre vaut **tout de suite**, sans nouvelle connexion. Le périmètre suit le dossier ou le tag qu'il
+nomme : si l'un disparaît de l'index, le périmètre se **réduit** (il ne s'élargit jamais tout seul). Chaque
+changement est inscrit à l'audit (table `audit_event`).
+
+| Route | Rôle |
+|---|---|
+| `GET` / `PUT /api/users/{id}/scope` (admin) | Lire / remplacer le périmètre d'un viewer : `{"folders": [ids], "tags": [ids]}` ; la réponse donne le nombre de photos visibles ; `409` pour un administrateur |
+| `GET /api/account/scope` | Pour l'interface : le compte est-il restreint, et combien de photos voit-il |
 
 ## Premier démarrage
 
@@ -101,5 +129,4 @@ clair.
 
 ## Ce qui n'existe pas encore
 
-Périmètres de visibilité des `viewer` (dossiers, tags), journal d'audit, double authentification et clés d'API : voir les
-tickets correspondants.
+Écran du journal d'audit, double authentification et clés d'API : voir les tickets correspondants.

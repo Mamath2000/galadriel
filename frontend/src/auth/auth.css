@@ -40,3 +40,17 @@
 .user-menu .who { color: var(--text-2); max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .user-menu .who:hover { color: var(--accent); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Périmètre de visibilité d'un viewer (homelab#417) */
+.scope-editor { display: flex; flex-direction: column; gap: 14px; padding: 16px 18px; margin: 4px 0 10px; border: 1px solid var(--line-3); border-radius: 12px; background: var(--card); }
+.scope-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.scope-head h3 { margin: 0; font-size: 16px; }
+.scope-group { display: flex; flex-direction: column; gap: 8px; }
+.scope-label { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.scope-chips { display: flex; flex-wrap: wrap; gap: 6px; min-height: 28px; align-items: center; }
+.scope-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 6px 5px 12px; border-radius: 14px; background: var(--active); font-size: 13px; }
+.scope-chip button { width: 18px; height: 18px; border-radius: 50%; border: 0; background: var(--line-3); color: var(--text-2); cursor: pointer; font-size: 12px; line-height: 1; padding: 0; }
+.scope-group select { max-width: 420px; height: 36px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--line-3); background: var(--card); color: var(--text); font: inherit; font-size: 14px; }
+.scope-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 12px; }
+.scope-visible { font-size: 14px; color: var(--text-2); }
+.viewer-empty { margin: 16px 0; padding: 14px 16px; border-radius: 12px; border: 1px dashed var(--line-3); color: var(--text-2); font-size: 14px; line-height: 1.5; }

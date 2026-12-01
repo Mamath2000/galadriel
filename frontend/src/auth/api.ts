@@ -12,6 +12,14 @@ export interface Me {
   last_login_at: string | null;
 }
 
+/** Périmètre de visibilité d'un viewer (homelab#417) : ses dossiers (sous-dossiers compris) et ses tags. */
+export interface ScopeInfo {
+  restricted: boolean;
+  folders: { id: number; rel_path: string; name: string; count: number }[];
+  tags: { id: number; name: string; category: string; count: number }[];
+  visible: number; // photos qu'il voit
+}
+
 export interface AuthStatus {
   authenticated: boolean;
   user: Me | null;
@@ -60,6 +68,12 @@ export const auth = {
     coded<{ ok: true }>("/api/account/password", json("POST", { new_password: newPassword, current_password: currentPassword })),
   sessions: () => call<SessionInfo[]>("/api/account/sessions"),
   closeSession: (id: string) => coded<{ ok: true }>(`/api/account/sessions/${id}`, { method: "DELETE" }),
+  scope: {
+    get: (userId: number) => call<ScopeInfo>(`/api/users/${userId}/scope`),
+    put: (userId: number, folders: number[], tags: number[]) =>
+      coded<ScopeInfo>(`/api/users/${userId}/scope`, json("PUT", { folders, tags })),
+    mine: () => call<{ restricted: boolean; visible: number | null }>("/api/account/scope"),
+  },
   users: {
     list: () => call<Me[]>("/api/users"),
     create: (body: { username: string; name?: string; profile: Profile }) =>

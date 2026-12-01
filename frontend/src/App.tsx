@@ -178,6 +178,12 @@ export default function App() {
           <Sidebar route={route} summary={summary} scan={scan} onScan={startScan} canEdit={canEdit} />
           <main className="page">
             {error && <p className="error">{error}</p>}
+            {!canEdit && summary?.total === 0 && (
+              <p className="viewer-empty" role="status">
+                Aucune photo ne vous est ouverte pour l'instant. L'administrateur choisit les dossiers et les tags que ce
+                compte peut voir, ou vous ouvre un partage.
+              </p>
+            )}
             <Page route={route} version={version} onScan={startScan} onChanged={changed} />
           </main>
         </div>

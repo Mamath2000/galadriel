@@ -39,9 +39,13 @@ _add("session", "POST", "/api/auth/logout", "/api/account/password")
 _add("session", "GET", "/api/auth/me", "/api/account/sessions")
 _add("session", "DELETE", "/api/account/sessions/{session_id}")
 
+_add("session", "GET", "/api/account/scope")
+
 _add("accounts", "GET,POST", "/api/users")
 _add("accounts", "POST", "/api/users/{user_id}/reset-password")
 _add("admin", "PATCH,DELETE", "/api/users/{user_id}")
+# Périmètre de visibilité d'un viewer (homelab#417).
+_add("admin", "GET,PUT", "/api/users/{user_id}/scope")
 
 # Consultation : lecture seule, ouverte au viewer.
 _add(

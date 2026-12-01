@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import { auth, authMessage, type Me, type Profile } from "./api";
 import { useAuth } from "./AuthProvider";
+import { ScopeEditor } from "./ScopeEditor";
 
 const PROFILE_LABEL: Record<Profile, string> = { admin: "Administrateur", viewer: "Lecteur", superadmin: "Superadmin" };
 const when = (iso: string | null) => (iso ? new Date(iso + "Z").toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : "Jamais");
@@ -54,6 +55,7 @@ export function Accounts() {
   const [error, setError] = useState<string | null>(null);
   const [temp, setTemp] = useState<{ username: string; password: string } | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
+  const [scoping, setScoping] = useState<number | null>(null); // compte dont on règle le périmètre
   const [confirm, setConfirm] = useState<{ id: number; what: "delete" | "reset" } | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -101,7 +103,8 @@ export function Accounts() {
                 setEditing(null);
               })} />
             ) : (
-              <tr key={u.id}>
+              <Fragment key={u.id}>
+              <tr>
                 <td>
                   <div className="who">{u.name || u.username}</div>
                   {u.name && <div className="hint">{u.username}</div>}
@@ -122,6 +125,7 @@ export function Accounts() {
                     </>
                   ) : (
                     <>
+                      {full && u.profile === "viewer" && <button className="btn small" onClick={() => setScoping(scoping === u.id ? null : u.id)}>Périmètre</button>}
                       {full && <button className="btn small" onClick={() => setEditing(u.id)}>Modifier</button>}
                       <button className="btn small" onClick={() => setConfirm({ id: u.id, what: "reset" })}>Réinitialiser</button>
                       {full && u.id !== me.id && <button className="btn small danger" onClick={() => setConfirm({ id: u.id, what: "delete" })}>Supprimer</button>}
@@ -129,6 +133,10 @@ export function Accounts() {
                   )}
                 </td>
               </tr>
+              {scoping === u.id && (
+                <tr><td colSpan={5}><ScopeEditor user={u} onClose={() => setScoping(null)} onSaved={() => {}} /></td></tr>
+              )}
+              </Fragment>
             ),
           )}
           {users && users.length === 0 && (

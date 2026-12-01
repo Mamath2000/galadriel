@@ -27,6 +27,8 @@ from .library.api import create_router as library_router
 from .library.job import ScanJob
 from .library.ops import LibraryOps
 from .library.ops_api import create_router as ops_router
+from .library.scope import Scopes
+from .library.scope_api import create_router as scope_router
 from .metadata import exiftool_available
 
 
@@ -69,11 +71,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if settings.library.is_dir():
         ops.recover()
         ops.maybe_purge()
+    scopes = Scopes(db)
+    app.state.scopes = scopes
     app.include_router(
         library_router(
-            db, settings.library, settings.thumbs, settings.data / "library-previews", scan_job, journal=ops.journal
+            db,
+            settings.library,
+            settings.thumbs,
+            settings.data / "library-previews",
+            scan_job,
+            journal=ops.journal,
+            scopes=scopes,
         )
     )
+    app.include_router(scope_router(db, scopes))
     app.state.ops = ops
     app.include_router(ops_router(ops))
 
@@ -103,8 +114,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return scan_job.status()
 
     @app.get("/api/library/scan")
-    def scan_status():
-        return scan_job.status()
+    def scan_status(request: Request):
+        status = scan_job.status()
+        user = getattr(request.state, "user", None)
+        if user is None or user.profile.value != "admin":  # un viewer ne voit pas les chiffres de la bibliothèque
+            return {"running": status.get("running", False)}
+        return status
 
     static = os.environ.get("GALADRIEL_STATIC")
     if static and Path(static).is_dir():

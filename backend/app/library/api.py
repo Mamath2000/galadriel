@@ -27,12 +27,13 @@ from ..db.models import Album, AlbumMatch, DatePrecision, Favorite, Folder, Phot
 from ..images import load_image
 from . import search, thumbs, writer
 from .job import ScanJob
+from .scope import Scope, Scopes
 
 COVERS_PER_YEAR = 4
 COVERS_PER_MONTH = 3
 SUGGESTIONS = 8
 # Miniatures et images changent seulement quand le fichier change (rescan) : un jour de cache, puis revalidation (ETag).
-CACHE = "public, max-age=86400"
+CACHE = "private, max-age=86400"  # jamais « public » : l'accès dépend du compte ou du partage
 # Formats affichés tels quels par les navigateurs ; les autres (RAW, TIFF) sont développés une fois en JPEG.
 BROWSER_EXTS = {".jpg", ".jpeg", ".png", ".webp"}
 PREVIEW_SIDE = 2560
@@ -213,26 +214,31 @@ def _rule(s: Session, rule: AlbumRule):
     return queries.rule_condition(ids, len(ids), rule.match, *_period(rule))
 
 
-def _stats(s: Session, cond, covers: int) -> dict:
+def _stats(s: Session, cond, covers: int, vis: list | None = None) -> dict:
+    vis = vis or []
     count, first, last, folders = s.execute(
         select(
             func.count(), func.min(Photo.year), func.max(Photo.year), func.count(func.distinct(Photo.folder_id))
-        ).where(cond)
+        ).where(cond, *vis)
     ).one()
-    cover = list(s.scalars(select(Photo.uid).where(cond).order_by(Photo.uid).limit(covers)))
+    cover = list(s.scalars(select(Photo.uid).where(cond, *vis).order_by(Photo.uid).limit(covers)))
     return {"count": count, "cover": cover, "first_year": first, "last_year": last, "folders": folders}
 
 
-def _album_out(s: Session, a: Album) -> dict:
+def _album_out(s: Session, a: Album, vis: list | None = None) -> dict:
+    tags = a.tags
+    if vis:  # compte restreint : seuls les tags de ses propres photos sont nommés
+        seen = set(s.scalars(select(PhotoTag.tag_id).join(Photo, Photo.id == PhotoTag.photo_id).where(*vis)))
+        tags = [t for t in a.tags if t.id in seen]
     return {
         "id": a.id,
         "name": a.name,
         "match": a.match.value,
         "year_from": a.date_from.year if a.date_from else None,
         "year_to": a.date_to.year if a.date_to else None,
-        "tags": [{"id": t.id, "name": t.name, "category": t.category.value} for t in a.tags],
+        "tags": [{"id": t.id, "name": t.name, "category": t.category.value} for t in tags],
         "created_at": a.created_at.isoformat() if a.created_at else None,
-        **_stats(s, queries.album_condition(a), 3),
+        **_stats(s, queries.album_condition(a), 3, vis),
     }
 
 
@@ -242,9 +248,12 @@ def _photo_item_date(p: Photo | None) -> dict | None:
     return {"taken_at": p.taken_at.isoformat(), "precision": p.date_precision.value if p.date_precision else None}
 
 
-def _folder_counts(s: Session):
-    """Dossiers, photos directes, photos sous-dossiers compris et nombre de sous-dossiers, en deux requêtes."""
-    direct = dict(s.execute(select(Photo.folder_id, func.count()).group_by(Photo.folder_id)).all())
+def _folder_counts(s: Session, vis: list | None = None):
+    """Dossiers, photos directes, photos sous-dossiers compris et nombre de sous-dossiers, en deux requêtes.
+
+    `vis` : conditions de visibilité ; ne sont alors rendus que les dossiers qui contiennent une photo visible."""
+    vis = vis or []
+    direct = dict(s.execute(select(Photo.folder_id, func.count()).where(*vis).group_by(Photo.folder_id)).all())
     rows = s.execute(select(Folder.id, Folder.parent_id, Folder.rel_path, Folder.name)).all()
     total = dict.fromkeys((f.id for f in rows), 0)
     parent_of = {f.id: f.parent_id for f in rows}
@@ -252,9 +261,11 @@ def _folder_counts(s: Session):
         while fid is not None:  # remonte jusqu'à la racine
             total[fid] += n
             fid = parent_of.get(fid)
+    if vis:
+        rows = [f for f in rows if total[f.id] > 0]
     children = dict.fromkeys((f.id for f in rows), 0)
     for f in rows:
-        if f.parent_id is not None:
+        if f.parent_id is not None and f.parent_id in children:
             children[f.parent_id] += 1
     return rows, direct, total, children
 
@@ -266,11 +277,20 @@ def create_router(
     previews: Path,
     scan_job: ScanJob | None = None,
     journal: Callable[[str | None, str], writer.Journal] | None = None,
+    scopes: Scopes | None = None,
 ) -> APIRouter:
     """`journal(utilisateur, résumé)` : inscrit les modifications de métadonnées au journal des opérations, pour
     pouvoir les annuler (library.ops, homelab#423)."""
     r = APIRouter(prefix="/api/library", tags=["bibliothèque"])
     preview_lock = threading.Lock()
+    scopes = scopes or Scopes(db)
+
+    def scope_of(request: Request) -> Scope:
+        return scopes.for_request(request)
+
+    def vis(request: Request, s: Session) -> list:
+        """Conditions de visibilité du compte (ou du partage) pour `.where(*vis(request, s))`."""
+        return scope_of(request).where(s)
 
     def journal_for(request: Request, summary: str) -> writer.Journal | None:
         if journal is None:
@@ -278,8 +298,10 @@ def create_router(
         user = getattr(request.state, "user", None)
         return journal(user.username if user else None, summary)
 
-    def get_photo(s: Session, uid: str) -> Photo:
-        p = s.scalar(select(Photo).where(Photo.uid == uid)) if uid.isalnum() and len(uid) == 16 else None
+    def get_photo(s: Session, uid: str, request: Request | None = None) -> Photo:
+        """La photo, ou 404 : une photo hors périmètre n'existe pas pour ce compte."""
+        cond = vis(request, s) if request is not None else []
+        p = s.scalar(select(Photo).where(Photo.uid == uid, *cond)) if uid.isalnum() and len(uid) == 16 else None
         if p is None:
             raise HTTPException(404, "photo introuvable")
         return p
@@ -291,13 +313,23 @@ def create_router(
         return path
 
     @r.get("/summary")
-    def summary():
+    def summary(request: Request):
         with db.session() as s:
-            total = s.scalar(select(func.count()).select_from(Photo)) or 0
-            no_date = s.scalar(select(func.count()).select_from(Photo).where(Photo.year.is_(None))) or 0
-            favorites = s.scalar(select(func.count()).select_from(Favorite)) or 0
-            years = s.execute(select(func.min(Photo.year), func.max(Photo.year))).one()
-            albums = [{"id": a.id, "name": a.name} for a in s.scalars(select(Album).order_by(Album.name))]
+            v = vis(request, s)
+            total = s.scalar(select(func.count()).select_from(Photo).where(*v)) or 0
+            no_date = s.scalar(select(func.count()).select_from(Photo).where(Photo.year.is_(None), *v)) or 0
+            favorites = (
+                s.scalar(
+                    select(func.count()).select_from(Favorite).join(Photo, Photo.id == Favorite.photo_id).where(*v)
+                )
+                or 0
+            )
+            years = s.execute(select(func.min(Photo.year), func.max(Photo.year)).where(*v)).one()
+            albums = [
+                {"id": a.id, "name": a.name}
+                for a in s.scalars(select(Album).order_by(Album.name))
+                if not v or s.scalar(select(Photo.id).where(queries.album_condition(a), *v).limit(1)) is not None
+            ]
         return {
             "total": total,
             "no_date": no_date,
@@ -308,15 +340,16 @@ def create_router(
         }
 
     @r.get("/years")
-    def years():
+    def years(request: Request):
         """Années avec leur nombre de photos, la répartition par mois (frise) et 4 photos de couverture."""
         with db.session() as s:
+            v = vis(request, s)
             rows = s.execute(
                 select(Photo.year, Photo.month, func.count())
-                .where(Photo.year.is_not(None))
+                .where(Photo.year.is_not(None), *v)
                 .group_by(Photo.year, Photo.month)
             ).all()
-            covers = _covers(s, Photo.year, Photo.year.is_not(None), COVERS_PER_YEAR)
+            covers = _covers(s, Photo.year, and_(Photo.year.is_not(None), *v), COVERS_PER_YEAR)
         by_year: dict[int, dict] = {}
         for year, month, n in rows:
             y = by_year.setdefault(year, {"year": year, "count": 0, "months": [0] * 12, "undated_month": 0})
@@ -328,14 +361,15 @@ def create_router(
         return [{**by_year[y], "cover": covers.get(y, [])} for y in sorted(by_year)]
 
     @r.get("/years/{year}")
-    def year_detail(year: int, place: bool = False, imprecise: bool = False, favorites: bool = False):
+    def year_detail(request: Request, year: int, place: bool = False, imprecise: bool = False, favorites: bool = False):
         """Les 12 mois d'une année (nombre et 3 photos de couverture) et les photos datées de l'année seulement.
 
         Les filtres de la chronologie (`place`, `imprecise`, `favorites`) s'appliquent aux comptes et aux couvertures.
         """
-        where = and_(Photo.year == year, *_view_filters(place, imprecise, favorites))
         with db.session() as s:
-            if s.scalar(select(Photo.id).where(Photo.year == year).limit(1)) is None:
+            v = vis(request, s)
+            where = and_(Photo.year == year, *_view_filters(place, imprecise, favorites), *v)
+            if s.scalar(select(Photo.id).where(Photo.year == year, *v).limit(1)) is None:
                 raise HTTPException(404, "aucune photo cette année")
             month = func.coalesce(Photo.month, 0)
             rows = dict(s.execute(select(month, func.count()).where(where).group_by(month)).all())
@@ -349,6 +383,7 @@ def create_router(
 
     @r.get("/photos")
     def photos(
+        request: Request,
         year: int | None = None,
         month: int | None = Query(None, ge=0, le=12, description="0 = photos datées de l'année seulement"),
         folder: int | None = None,
@@ -364,7 +399,9 @@ def create_router(
         limit: int = Query(200, ge=1, le=500),
     ):
         """Photos par pages (curseur opaque `next`), dans l'ordre chronologique ou par nom (`sort=name`)."""
-        q = select(Photo).where(*_view_filters(place, imprecise, favorites))
+        with db.session() as s0:
+            v0 = vis(request, s0)
+        q = select(Photo).where(*_view_filters(place, imprecise, favorites), *v0)
         if undated:
             q = q.where(Photo.year.is_(None))
         if year is not None:
@@ -374,6 +411,8 @@ def create_router(
         if tag is not None:
             q = q.where(exists().where(PhotoTag.photo_id == Photo.id, PhotoTag.tag_id == tag))
         with db.session() as s:
+            if folder is not None and not scope_of(request).sees_folder(s, folder):
+                raise HTTPException(404, "dossier introuvable")
             if folder is not None and direct:
                 if s.get(Folder, folder) is None:
                     raise HTTPException(404, "dossier introuvable")
@@ -388,10 +427,13 @@ def create_router(
             return _page(s, q, cursor, limit, sort)
 
     @r.get("/folders")
-    def folders(parent: int | None = Query(None, description="seulement les sous-dossiers directs de ce dossier")):
+    def folders(
+        request: Request,
+        parent: int | None = Query(None, description="seulement les sous-dossiers directs de ce dossier"),
+    ):
         """Dossiers avec leur nombre de photos : `count` (directes) et `total` (sous-dossiers compris)."""
         with db.session() as s:
-            rows, direct, total, children = _folder_counts(s)
+            rows, direct, total, children = _folder_counts(s, vis(request, s))
         out = [
             {
                 "id": f.id,
@@ -409,14 +451,15 @@ def create_router(
         return out
 
     @r.get("/folders/{folder_id}")
-    def folder_detail(folder_id: int):
+    def folder_detail(request: Request, folder_id: int):
         """Un dossier : fil d'Ariane, sous-dossiers (total, 4 photos de couverture), tags et dates de ses photos
         (sous-dossiers compris)."""
         with db.session() as s:
             f = s.get(Folder, folder_id)
-            if f is None:
+            v = vis(request, s)
+            if f is None or not scope_of(request).sees_folder(s, folder_id):
                 raise HTTPException(404, "dossier introuvable")
-            rows, direct, total, children = _folder_counts(s)
+            rows, direct, total, children = _folder_counts(s, v)
             by_id = {r.id: r for r in rows}
             crumbs, cur = [], f.parent_id
             while cur is not None:
@@ -425,12 +468,12 @@ def create_router(
             subs = []
             for c in sorted((r for r in rows if r.parent_id == f.id), key=lambda r: r.name):
                 cond = _in_folder(s, c.id)
-                cover = list(s.scalars(select(Photo.uid).where(cond).order_by(Photo.uid).limit(4)))
+                cover = list(s.scalars(select(Photo.uid).where(cond, *v).order_by(Photo.uid).limit(4)))
                 subs.append(
                     {"id": c.id, "name": c.name, "total": total[c.id], "children": children[c.id], "cover": cover}
                 )
             scope = _in_folder(s, f.id)
-            where = [scope] if scope is not None else []
+            where = ([scope] if scope is not None else []) + v
             n = func.count(PhotoTag.photo_id)
             tag_rows = s.execute(
                 select(Tag, n)
@@ -617,10 +660,13 @@ def create_router(
         return {**done.as_dict(), "skipped": skipped, "op_ids": op_ids}
 
     @r.get("/albums")
-    def albums(sort: Literal["name", "count", "recent"] = "name"):
+    def albums(request: Request, sort: Literal["name", "count", "recent"] = "name"):
         """Albums avec leur règle, leur nombre de photos, 3 photos de couverture et leur période réelle."""
         with db.session() as s:
-            out = [_album_out(s, a) for a in s.scalars(select(Album).options(selectinload(Album.tags)))]
+            v = vis(request, s)
+            out = [_album_out(s, a, v) for a in s.scalars(select(Album).options(selectinload(Album.tags)))]
+            if v:
+                out = [a for a in out if a["count"] > 0]  # compte restreint : seulement les albums qu'il peut voir
         key = {
             "name": lambda a: a["name"].lower(),
             "count": lambda a: -a["count"],
@@ -629,12 +675,14 @@ def create_router(
         return sorted(out, key=key, reverse=sort == "recent")
 
     @r.get("/albums/{album_id}")
-    def album(album_id: int):
+    def album(request: Request, album_id: int):
         with db.session() as s:
             a = s.get(Album, album_id)
-            if a is None:
+            v = vis(request, s)
+            out = _album_out(s, a, v) if a is not None else None
+            if out is None or (v and out["count"] == 0):
                 raise HTTPException(404, "album introuvable")
-            return _album_out(s, a)
+            return out
 
     @r.post("/albums/preview")
     def album_preview(rule: AlbumRule):
@@ -680,18 +728,29 @@ def create_router(
             s.delete(a)
 
     @r.get("/tags")
-    def tags(category: TagCategory | None = None):
+    def tags(request: Request, category: TagCategory | None = None):
         """Tags avec leur nombre de photos, par catégorie puis par nom."""
         n = func.count(PhotoTag.photo_id)
-        q = select(Tag, n).outerjoin(PhotoTag, PhotoTag.tag_id == Tag.id).group_by(Tag.id)
-        if category:
-            q = q.where(Tag.category == category)
         with db.session() as s:
+            v = vis(request, s)
+            if v:  # compte restreint : seulement les tags de ses photos, comptés sur ses photos
+                q = (
+                    select(Tag, n)
+                    .join(PhotoTag, PhotoTag.tag_id == Tag.id)
+                    .join(Photo, Photo.id == PhotoTag.photo_id)
+                    .where(*v)
+                    .group_by(Tag.id)
+                )
+            else:
+                q = select(Tag, n).outerjoin(PhotoTag, PhotoTag.tag_id == Tag.id).group_by(Tag.id)
+            if category:
+                q = q.where(Tag.category == category)
             rows = s.execute(q.order_by(Tag.category, Tag.name)).all()
         return [{"id": t.id, "name": t.name, "category": t.category.value, "count": c} for t, c in rows]
 
     @r.get("/search")
     def search_photos(
+        request: Request,
         q: str = Query(..., min_length=1, max_length=200),
         cursor: str | None = None,
         limit: int = Query(200, ge=1, le=500),
@@ -711,16 +770,19 @@ def create_router(
         for w in parsed.words:
             stmt = stmt.where(Photo.search_text.like(f"%{_escape(w)}%", escape="\\"))
         with db.session() as s:
+            v = vis(request, s)
+            stmt = stmt.where(*v)
             page = _page(s, stmt, cursor, limit)
             if cursor is None:
-                page["suggestions"] = _suggestions(s, stmt, parsed)
+                page["suggestions"] = _suggestions(s, stmt, parsed, v)
         return {"query": parsed.as_dict(), **page}
 
     @r.get("/photos/{uid}")
-    def photo_detail(uid: str):
+    def photo_detail(request: Request, uid: str):
         """Tout ce qu'on sait d'une photo : métadonnées, date (précision, source), dossier, tags, albums, fichiers."""
+        hide_gps = scope_of(request).hide_gps
         with db.session() as s:
-            p = get_photo(s, uid)
+            p = get_photo(s, uid, request)
             albums = [
                 {"id": a.id, "name": a.name}
                 for a in s.scalars(select(Album).options(selectinload(Album.tags)).order_by(Album.name))
@@ -740,8 +802,8 @@ def create_router(
                 "date_source": p.date_source.value,
                 "description": p.description,
                 "place": p.place,
-                "lat": p.lat,
-                "lon": p.lon,
+                "lat": None if hide_gps else p.lat,
+                "lon": None if hide_gps else p.lon,
                 "tags": [{"id": t.id, "name": t.name, "category": t.category.value} for t in p.tags],
                 "favorite": p.favorite is not None,
                 "albums": albums,
@@ -774,7 +836,7 @@ def create_router(
             raise HTTPException(409, str(e)) from None
         if result.failed:
             raise HTTPException(500, result.failed[0]["error"])
-        return photo_detail(uid)
+        return photo_detail(request, uid)
 
     @r.put("/photos/{uid}/favorite", status_code=204)
     def add_favorite(uid: str):
@@ -796,6 +858,8 @@ def create_router(
     def thumb(uid: str, size: int, request: Request):
         if size not in thumbs.SIZES or not uid.isalnum() or len(uid) != 16:
             raise HTTPException(404, "miniature inconnue")
+        with db.session() as s:
+            get_photo(s, uid, request)  # 404 hors périmètre, avant tout accès au fichier
         path = thumbs.thumb_path(thumbs_root, uid, size)
         if not path.is_file():
             raise HTTPException(404, "miniature absente (scan en cours ?)")
@@ -806,7 +870,7 @@ def create_router(
         """Image complète affichable : le fichier lui-même s'il est lisible par un navigateur, sinon un JPEG développé
         une fois puis gardé (RAW, TIFF)."""
         with db.session() as s:
-            src = source_of(get_photo(s, uid))
+            src = source_of(get_photo(s, uid, request))
         if src.suffix.lower() in BROWSER_EXTS:
             return _file(src, request)
         out = previews / uid[:2] / f"{uid}.jpg"
@@ -842,7 +906,7 @@ def _escape(word: str) -> str:
     return word.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
-def _suggestions(s: Session, stmt: Select, parsed: search.Query) -> dict:
+def _suggestions(s: Session, stmt: Select, parsed: search.Query, vis: list | None = None) -> dict:
     """Années des photos trouvées, et dossiers / tags dont le nom contient tous les mots cherchés."""
     ids = stmt.with_only_columns(Photo.id).subquery()
     years = s.execute(
@@ -857,17 +921,25 @@ def _suggestions(s: Session, stmt: Select, parsed: search.Query) -> dict:
         n = search.normalize(name)
         return bool(parsed.words) and all(w in n for w in parsed.words)
 
+    shown = {f.id for f in _folder_counts(s, vis)[0]} if vis else None  # compte restreint : ses dossiers seulement
     folders = [
         {"id": f.id, "rel_path": f.rel_path, "name": f.name}
         for f in s.scalars(select(Folder).where(Folder.rel_path != "").order_by(Folder.rel_path))
-        if matches(f.name)
+        if matches(f.name) and (shown is None or f.id in shown)
     ][:SUGGESTIONS]
-    counts = dict(s.execute(select(PhotoTag.tag_id, func.count()).group_by(PhotoTag.tag_id)).all())
+    counts = dict(
+        s.execute(
+            select(PhotoTag.tag_id, func.count())
+            .join(Photo, Photo.id == PhotoTag.photo_id)
+            .where(*(vis or []))
+            .group_by(PhotoTag.tag_id)
+        ).all()
+    )
     tags = sorted(
         (
             {"id": t.id, "name": t.name, "category": t.category.value, "count": counts.get(t.id, 0)}
             for t in s.scalars(select(Tag))
-            if matches(t.name)
+            if matches(t.name) and (not vis or counts.get(t.id, 0) > 0)
         ),
         key=lambda t: -t["count"],
     )[:SUGGESTIONS]

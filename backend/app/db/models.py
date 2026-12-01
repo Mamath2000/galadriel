@@ -285,6 +285,41 @@ class User(Base):
     sessions: Mapped[list[AuthSession]] = relationship(back_populates="user", passive_deletes=True)
 
 
+class UserScope(Base):
+    """Périmètre de visibilité d'un compte `viewer` (homelab#417) : un dossier (sous-dossiers compris) ou un tag.
+
+    Un viewer voit les photos de ses dossiers **et** celles de ses tags ; sans aucune ligne, il ne voit rien.
+    Disparaît avec le compte, le dossier ou le tag : le périmètre ne s'élargit jamais tout seul.
+    """
+
+    __tablename__ = "user_scope"
+    __table_args__ = (
+        CheckConstraint("(folder_id IS NULL) <> (tag_id IS NULL)", name="folder_xor_tag"),
+        UniqueConstraint("user_id", "folder_id", name="uq_user_scope_user_folder"),
+        UniqueConstraint("user_id", "tag_id", name="uq_user_scope_user_tag"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"), index=True)
+    folder_id: Mapped[int | None] = mapped_column(ForeignKey("folder.id", ondelete="CASCADE"))
+    tag_id: Mapped[int | None] = mapped_column(ForeignKey("tag.id", ondelete="CASCADE"))
+
+
+class AuditEvent(Base):
+    """Événement d'audit : qui a fait quoi et quand. Sans secret (ni mot de passe, ni jeton de partage)."""
+
+    __tablename__ = "audit_event"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    username: Mapped[str | None] = mapped_column(String(64))
+    kind: Mapped[str] = mapped_column(String(24))  # account, share, access
+    summary: Mapped[str] = mapped_column(String(500))
+    share_id: Mapped[int | None] = mapped_column(
+        Integer, index=True
+    )  # pas de clé étrangère : l'audit survit au partage
+
+
 class AuthSession(Base):
     """Session d'un navigateur. L'identifiant est l'empreinte du jeton du cookie : il ne permet pas de la rejouer."""
 
