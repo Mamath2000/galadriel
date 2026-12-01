@@ -1,0 +1,137 @@
+"""Droits par profil, décidés sur le motif de la route (`/api/library/photos/{uid}`), jamais sur l'adresse brute.
+
+**Tout ce qui n'est pas classé ici est refusé, administrateur compris** : une nouvelle route doit recevoir un niveau
+explicite, et `tests/test_auth_policy.py` échoue tant qu'une route de l'API n'est pas classée.
+
+Niveaux :
+  public    sans session : santé, connexion, état de l'authentification
+  session   tout compte connecté (le superadmin aussi) : son compte, son mot de passe, ses sessions
+  viewer    lecture de la bibliothèque : `viewer` et `admin` (jamais le superadmin)
+  accounts  gestion des comptes : `admin` et `superadmin`
+  admin     tout le reste : `admin` seulement (écritures, atelier, originaux, modification et suppression de comptes)
+
+Profils :
+  admin       tout ce qui est classé
+  viewer      lecture seule de la bibliothèque (consultation), ni atelier ni originaux ni comptes
+  superadmin  compte du premier démarrage : liste, création et réinitialisation des comptes seulement
+"""
+
+from __future__ import annotations
+
+from typing import Literal
+
+Level = Literal["public", "session", "viewer", "accounts", "admin"]
+
+# (méthode, motif de route) -> niveau
+ROUTES: dict[tuple[str, str], Level] = {}
+
+
+def _add(level: Level, methods: str, *patterns: str) -> None:
+    for pattern in patterns:
+        for method in methods.split(","):
+            ROUTES[(method, pattern)] = level
+
+
+_add("public", "GET", "/api/health", "/api/auth/status")
+_add("public", "POST", "/api/auth/login")
+
+_add("session", "POST", "/api/auth/logout", "/api/account/password")
+_add("session", "GET", "/api/auth/me", "/api/account/sessions")
+_add("session", "DELETE", "/api/account/sessions/{session_id}")
+
+_add("accounts", "GET,POST", "/api/users")
+_add("accounts", "POST", "/api/users/{user_id}/reset-password")
+_add("admin", "PATCH,DELETE", "/api/users/{user_id}")
+
+# Consultation : lecture seule, ouverte au viewer.
+_add(
+    "viewer",
+    "GET",
+    "/api/library/albums",
+    "/api/library/albums/{album_id}",
+    "/api/library/folders",
+    "/api/library/folders/{folder_id}",
+    "/api/library/photos",
+    "/api/library/photos/{uid}",
+    "/api/library/photos/{uid}/image",
+    "/api/library/photos/{uid}/thumb/{size}",
+    "/api/library/scan",
+    "/api/library/search",
+    "/api/library/summary",
+    "/api/library/tags",
+    "/api/library/years",
+    "/api/library/years/{year}",
+)
+
+# Écritures de la bibliothèque et fichiers d'origine : admin.
+_add("admin", "GET", "/api/library/photos/{uid}/original")
+_add(
+    "admin",
+    "POST",
+    "/api/library/albums",
+    "/api/library/albums/preview",
+    "/api/library/scan",
+    "/api/library/tags/apply",
+)
+_add("admin", "PUT,DELETE", "/api/library/albums/{album_id}")
+_add("admin", "PATCH", "/api/library/photos/{uid}")
+_add("admin", "PUT,DELETE", "/api/library/photos/{uid}/favorite")
+
+# Atelier d'import : admin (il manipule les fichiers bruts de la boîte d'arrivée).
+_add(
+    "admin",
+    "GET",
+    "/api/atelier/execute",
+    "/api/atelier/execute/preview",
+    "/api/atelier/groups/{gid}",
+    "/api/atelier/inbox",
+    "/api/atelier/lots",
+    "/api/atelier/lots/{lid}",
+    "/api/atelier/photos",
+    "/api/atelier/photos/{uid}",
+    "/api/atelier/photos/{uid}/image",
+    "/api/atelier/photos/{uid}/thumb",
+    "/api/atelier/places",
+    "/api/atelier/plan",
+    "/api/atelier/tags",
+)
+_add(
+    "admin",
+    "POST",
+    "/api/atelier/execute",
+    "/api/atelier/groups",
+    "/api/atelier/groups/{gid}/photos",
+    "/api/atelier/groups/{gid}/photos/remove",
+    "/api/atelier/inbox/{lot_id}/open",
+    "/api/atelier/lots/{lid}/check",
+    "/api/atelier/photos/{uid}/detect",
+)
+_add("admin", "PATCH", "/api/atelier/groups/{gid}", "/api/atelier/photos/{uid}")
+_add("admin", "DELETE", "/api/atelier/groups/{gid}")
+_add("admin", "PUT", "/api/atelier/groups/{gid}/order", "/api/atelier/lots/{lid}/order")
+
+# Ce qu'un compte au mot de passe temporaire peut faire avant de le remplacer.
+ALLOWED_BEFORE_PASSWORD_CHANGE = {
+    ("POST", "/api/auth/logout"),
+    ("GET", "/api/auth/me"),
+    ("POST", "/api/account/password"),
+}
+
+
+def level_of(method: str, route: str) -> Level | None:
+    """Niveau d'une route, ou None si elle n'est pas classée (donc refusée à tous). HEAD suit GET."""
+    method = "GET" if method == "HEAD" else method
+    return ROUTES.get((method, route))
+
+
+def authorize(profile: str, method: str, route: str) -> bool:
+    level = level_of(method, route)
+    if level is None:
+        return False
+    if level in ("public", "session"):
+        return True
+    if level == "accounts":
+        return profile in ("admin", "superadmin")
+    if level == "viewer":
+        return profile in ("admin", "viewer")
+    return profile == "admin"

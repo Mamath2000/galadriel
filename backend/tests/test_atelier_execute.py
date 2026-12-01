@@ -2,8 +2,7 @@ import json
 import subprocess
 
 import pytest
-from conftest import make_scan, make_slide
-from fastapi.testclient import TestClient
+from conftest import authed, make_scan, make_slide
 from PIL import Image
 from sqlalchemy import select
 
@@ -236,7 +235,7 @@ def test_refusals(client, settings):
 
 
 def test_status_before_any_run(settings):
-    client = TestClient(create_app(settings))
+    client = authed(create_app(settings))
     assert client.get("/api/atelier/execute").json() == {"running": False, "status": None}
 
 

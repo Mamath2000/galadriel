@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { href } from "../router";
 import { CATEGORIES, formatDate, library, type PhotoDetail, type PhotoItem, type YearDetail } from "./api";
+import { useAuth } from "../auth/AuthProvider";
 import { TagPicker } from "./TagPicker";
 
 /** Liste parcourue par la visionneuse : les photos de l'écran d'où on l'ouvre (une page chargée, plus la suite). */
@@ -95,6 +96,7 @@ export function ViewerProvider({ children, onChanged }: { children: React.ReactN
 }
 
 function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) => void; onClose: () => void; onChanged: () => void }) {
+  const { canEdit } = useAuth(); // lecteur : consultation seule, ni modification ni fichiers d'origine
   const [list, setList] = useState<PhotoItem[]>(p.source?.items ?? []);
   const [ended, setEnded] = useState(!p.source?.more);
   const [detail, setDetail] = useState<PhotoDetail | null>(null);
@@ -174,11 +176,11 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
   }, [prev, next]);
 
   const toggleFavorite = useCallback(async () => {
-    if (!detail) return;
+    if (!detail || !canEdit) return;
     await library.favorite(detail.uid, !detail.favorite);
     p.onChanged();
     reload();
-  }, [detail, p, reload]);
+  }, [detail, p, reload, canEdit]);
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -255,6 +257,8 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
             <span className="s">{[when, position].filter(Boolean).join(" · ")}</span>
           </div>
           <div className="vw-actions">
+            {canEdit && (
+            <>
             <button className={`icon-btn ${detail?.favorite ? "fav" : ""}`} aria-pressed={!!detail?.favorite} aria-label={detail?.favorite ? "Retirer des favoris (F)" : "Ajouter aux favoris (F)"} onClick={toggleFavorite} disabled={!detail}>
               <svg width="18" height="18" viewBox="0 0 24 24" fill={detail?.favorite ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true">
                 <path d="M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8-4.3-4.1 5.9-.9z" />
@@ -271,6 +275,8 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
                 <path d="M12 4v11M7 11l5 5 5-5M5 20h14" />
               </svg>
             </a>
+            </>
+            )}
           </div>
         </header>
 
@@ -323,15 +329,15 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
         {error && <p className="error" role="alert">{error}</p>}
         {detail && (
           <>
-            <EditableDate detail={detail} when={when} busy={busy} onSave={(v) => save({ date: v })} />
-            <EditableText label="Lieu" value={detail.place} placeholder="Ville, région…" busy={busy} onSave={(v) => save({ place: v })}>
+            <EditableDate detail={detail} when={when} busy={busy} readOnly={!canEdit} onSave={(v) => save({ date: v })} />
+            <EditableText label="Lieu" value={detail.place} placeholder="Ville, région…" busy={busy} readOnly={!canEdit} onSave={(v) => save({ place: v })}>
               {detail.lat !== null && detail.lon !== null && (
                 <a className="vw-gps" href={`https://www.openstreetmap.org/?mlat=${detail.lat}&mlon=${detail.lon}#map=14/${detail.lat}/${detail.lon}`} target="_blank" rel="noreferrer">
                   GPS {detail.lat.toFixed(4)}, {detail.lon.toFixed(4)} · voir sur la carte
                 </a>
               )}
             </EditableText>
-            <EditableText label="Description" value={detail.description} placeholder="Ajouter une description" multiline busy={busy} onSave={(v) => save({ description: v })} />
+            <EditableText label="Description" value={detail.description} placeholder="Ajouter une description" multiline busy={busy} readOnly={!canEdit} onSave={(v) => save({ description: v })} />
 
             <div className="vw-block">
               <span className="lbl">Tags</span>
@@ -341,14 +347,18 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
                     <a href={href({ name: "tag", id: t.id })} onClick={p.onClose}>
                       {t.name}
                     </a>
-                    <button aria-label={`Retirer le tag ${t.name}`} disabled={busy} onClick={() => tag([], [{ name: t.name, category: t.category }])}>
-                      ×
-                    </button>
+                    {canEdit && (
+                      <button aria-label={`Retirer le tag ${t.name}`} disabled={busy} onClick={() => tag([], [{ name: t.name, category: t.category }])}>
+                        ×
+                      </button>
+                    )}
                   </span>
                 ))}
-                <button className="tag add" onClick={() => setTagging(true)} disabled={busy}>
-                  + tag
-                </button>
+                {canEdit && (
+                  <button className="tag add" onClick={() => setTagging(true)} disabled={busy}>
+                    + tag
+                  </button>
+                )}
               </div>
             </div>
 
@@ -362,9 +372,13 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
             <dl className="vw-file">
               <dt>Fichier</dt>
               <dd>
-                <a href={library.original(detail.uid)} download>
-                  {detail.file_name}
-                </a>
+                {canEdit ? (
+                  <a href={library.original(detail.uid)} download>
+                    {detail.file_name}
+                  </a>
+                ) : (
+                  detail.file_name
+                )}
               </dd>
               {detail.width && detail.height && (
                 <>
@@ -377,9 +391,13 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
               <dt>Original</dt>
               <dd>
                 {detail.raw_path ? (
-                  <a href={library.original(detail.uid, true)} download>
-                    RAW conservé ({detail.raw_path.split("/").pop()})
-                  </a>
+                  canEdit ? (
+                    <a href={library.original(detail.uid, true)} download>
+                      RAW conservé ({detail.raw_path.split("/").pop()})
+                    </a>
+                  ) : (
+                    "RAW conservé"
+                  )
                 ) : (
                   "Pas de RAW"
                 )}
@@ -402,7 +420,7 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
   );
 }
 
-function EditableDate(p: { detail: PhotoDetail; when: string; busy: boolean; onSave: (v: string | null) => Promise<boolean> }) {
+function EditableDate(p: { detail: PhotoDetail; when: string; busy: boolean; readOnly?: boolean; onSave: (v: string | null) => Promise<boolean> }) {
   const [editing, setEditing] = useState(false);
   const [value, setValue] = useState("");
   const d = p.detail;
@@ -415,7 +433,7 @@ function EditableDate(p: { detail: PhotoDetail; when: string; busy: boolean; onS
     <div className="vw-block">
       <div className="vw-row">
         <span className="lbl">Date</span>
-        {!editing && (
+        {!editing && !p.readOnly && (
           <button className="mini" onClick={start} disabled={p.busy}>
             Modifier
           </button>
@@ -460,6 +478,7 @@ function EditableText(p: {
   placeholder: string;
   multiline?: boolean;
   busy: boolean;
+  readOnly?: boolean;
   onSave: (v: string | null) => Promise<boolean>;
   children?: React.ReactNode;
 }) {
@@ -483,7 +502,8 @@ function EditableText(p: {
         id={id}
         className="vw-input"
         value={value}
-        placeholder={p.placeholder}
+        readOnly={p.readOnly}
+        placeholder={p.readOnly ? "" : p.placeholder}
         rows={p.multiline ? 2 : undefined}
         onChange={(e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setValue(e.target.value)}
         onKeyDown={(e: React.KeyboardEvent) => {

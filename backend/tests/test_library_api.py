@@ -6,7 +6,7 @@ from pathlib import PurePosixPath
 from unittest.mock import ANY
 
 import pytest
-from fastapi.testclient import TestClient
+from conftest import authed
 from PIL import Image
 from sqlalchemy import select
 
@@ -44,7 +44,7 @@ def app_client(settings):
         fav = add("1985/b.jpg", datetime(1985, 12, 25), DatePrecision.DAY)
         s.flush()
         s.add(Favorite(photo_id=fav.id))
-    return TestClient(app), settings
+    return authed(app), settings
 
 
 def test_summary(app_client):
@@ -162,7 +162,7 @@ def scanned(settings):
         s.add(Album(name="Paul", match=AlbumMatch.ANY, tags=[paul]))
         s.add(Album(name="Paul en 1985", match=AlbumMatch.ANY, tags=[paul], date_from=date(1985, 1, 1)))
         s.add(Favorite(photo_id=s.scalar(select(Photo.id).where(Photo.rel_path == "1985/d.jpg"))))
-    return TestClient(app)
+    return authed(app)
 
 
 def uid_of(client, rel):

@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -15,6 +15,9 @@ from .atelier.api import create_router as atelier_router
 from .atelier.execute import PlanRun
 from .atelier.inbox import Inbox
 from .atelier.previews import Previews
+from .auth.api import create_router as auth_router
+from .auth.api import guard
+from .auth.service import AuthService
 from .config import Settings
 from .db import Database
 from .errors import readable
@@ -30,8 +33,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Index de la bibliothèque : migrations appliquées au démarrage (une seule instance de l'API).
     db = Database(settings.database_url)
     db.upgrade()
-    app = FastAPI(title="Galadriel", version="0.1.0")
+    auth = AuthService(db, idle_hours=settings.session_idle_hours, max_days=settings.session_max_days)
+    # Garde globale : chaque route de l'API est classée dans auth/policy.py, tout le reste est refusé.
+    app = FastAPI(title="Galadriel", version="0.1.0", dependencies=[Depends(guard(auth, settings))])
     app.state.db = db
+    app.state.auth = auth
+    app.include_router(auth_router(auth, settings))
+    auth.purge_expired()
+    # Premier démarrage (aucun compte) : mot de passe à usage unique du superadmin, écrit dans les journaux.
+    auth.bootstrap_superadmin(reset=settings.reset_superadmin)
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_: Request, exc: RequestValidationError):

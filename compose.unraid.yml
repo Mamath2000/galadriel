@@ -17,6 +17,9 @@
 # ATTENTION : l'application écrit dans la bibliothèque (tags, dates, renommages, exports). Pointer
 # GALADRIEL_LIBRARY_DIR sur une COPIE de la base de photos tant que l'on teste, jamais sur l'original.
 #
+# Premier démarrage : aucun compte n'existe. Le mot de passe à usage unique du compte `superadmin` est écrit dans les
+# journaux (`docker compose logs galadriel`) ; il sert à créer les comptes (docs/comptes.md).
+#
 # Première indexation, une fois le conteneur démarré :
 #   docker compose exec galadriel python -m app.library scan
 services:

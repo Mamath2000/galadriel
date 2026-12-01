@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Account } from "./auth/Account";
+import { Accounts } from "./auth/Accounts";
+import { useAuth } from "./auth/AuthProvider";
 import { Export } from "./atelier/Export";
 import { GroupReview } from "./atelier/GroupReview";
 import { Lots } from "./atelier/Lots";
@@ -22,9 +25,13 @@ const VIEWS: { label: string; route: Route; match: Route["name"][] }[] = [
   { label: "Albums", route: { name: "albums" }, match: ["albums", "album"] },
   { label: "Atelier", route: { name: "atelier" }, match: ["atelier", "atelier-lot", "atelier-edit", "atelier-group", "atelier-review", "atelier-export"] },
 ];
+const ADMIN_VIEW = { label: "Administration", route: { name: "accounts" } as Route, match: ["accounts"] as Route["name"][] };
 
 export default function App() {
   const route = useRoute();
+  const { user, canEdit, logout } = useAuth();
+  // l'Atelier et l'Administration sont réservés aux administrateurs (le serveur le vérifie aussi)
+  const views = canEdit ? [...VIEWS, ADMIN_VIEW] : VIEWS.filter((v) => v.label !== "Atelier");
   const [summary, setSummary] = useState<Summary | null>(null);
   const [scan, setScan] = useState<ScanStatus | null>(null);
   const [version, setVersion] = useState(0); // incrémenté après un scan : les vues rechargent leurs données
@@ -84,7 +91,7 @@ export default function App() {
           Galadriel
         </a>
         <nav className="views" aria-label="Vues">
-          {VIEWS.map((v) => (
+          {views.map((v) => (
             <a key={v.label} href={href(v.route)} aria-current={v.match.includes(route.name) ? "page" : undefined}>
               {v.label}
             </a>
@@ -113,9 +120,36 @@ export default function App() {
             />
           </label>
         </form>
+        <div className="user-menu">
+          <a className="who" href={href({ name: "account" })} title="Mon compte" aria-current={route.name === "account" ? "page" : undefined}>
+            {user.name || user.username}
+          </a>
+          <button className="btn small" onClick={logout}>
+            Déconnexion
+          </button>
+        </div>
       </header>
 
-      {route.name === "atelier" ? (
+      {!canEdit && (route.name.startsWith("atelier") || route.name === "accounts") ? (
+        <main className="page">
+          <div className="notice">Cette page est réservée aux administrateurs.</div>
+        </main>
+      ) : route.name === "account" ? (
+        <main className="page auth-page">
+          <Account />
+        </main>
+      ) : route.name === "accounts" ? (
+        <main className="page auth-page wide">
+          <div className="page-head">
+            <div>
+              <div className="crumb">Administration</div>
+              <h1>Comptes</h1>
+              <div className="sub">Les lecteurs consultent la bibliothèque sans pouvoir la modifier. Les administrateurs peuvent tout faire.</div>
+            </div>
+          </div>
+          <Accounts />
+        </main>
+      ) : route.name === "atelier" ? (
         <Lots />
       ) : route.name === "atelier-lot" ? (
         <Sort key={route.id} id={route.id} />
@@ -135,7 +169,7 @@ export default function App() {
         <Folders id={route.name === "folder" ? route.id : undefined} version={version} />
       ) : (
         <div className="body">
-          <Sidebar route={route} summary={summary} scan={scan} onScan={startScan} />
+          <Sidebar route={route} summary={summary} scan={scan} onScan={startScan} canEdit={canEdit} />
           <main className="page">
             {error && <p className="error">{error}</p>}
             <Page route={route} version={version} onScan={startScan} />
@@ -177,7 +211,7 @@ function Page({ route, version, onScan }: { route: Route; version: number; onSca
   }
 }
 
-function Sidebar({ route, summary, scan, onScan }: { route: Route; summary: Summary | null; scan: ScanStatus | null; onScan: () => void }) {
+function Sidebar({ route, summary, scan, onScan, canEdit }: { route: Route; summary: Summary | null; scan: ScanStatus | null; onScan: () => void; canEdit: boolean }) {
   const running = scan?.running ?? false;
   const st = scan?.stats;
   return (
@@ -228,9 +262,11 @@ function Sidebar({ route, summary, scan, onScan }: { route: Route; summary: Summ
         ) : scan?.error ? (
           <span className="error">{scan.error}</span>
         ) : null}
-        <button className="btn small" onClick={onScan} disabled={running}>
-          Mettre à jour l'index
-        </button>
+        {canEdit && (
+          <button className="btn small" onClick={onScan} disabled={running}>
+            Mettre à jour l'index
+          </button>
+        )}
       </div>
     </aside>
   );

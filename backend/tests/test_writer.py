@@ -4,7 +4,7 @@ import json
 import subprocess
 
 import pytest
-from fastapi.testclient import TestClient
+from conftest import authed
 from PIL import Image
 from sqlalchemy import select
 
@@ -148,13 +148,13 @@ def uid(app, rel):
 
 
 def folder_id(app, rel):
-    c = TestClient(app)
+    c = authed(app)
     return next(f["id"] for f in c.get("/api/library/folders").json() if f["rel_path"] == rel)
 
 
 def test_api_apply_to_selection_and_folder(lib):
     app, root = lib
-    c = TestClient(app)
+    c = authed(app)
     r = c.post(
         "/api/library/tags/apply",
         json={"uids": [uid(app, "1980/d.jpg")], "add": [{"name": "Paul", "category": "person"}]},
@@ -178,7 +178,7 @@ def test_api_apply_to_selection_and_folder(lib):
 
 def test_api_folder_detail(lib):
     app, root = lib
-    c = TestClient(app)
+    c = authed(app)
     noel = folder_id(app, "1977/1977 - Noël")
     c.post("/api/library/tags/apply", json={"folder": noel, "add": [{"name": "Famille"}]})
     d = c.get(f"/api/library/folders/{noel}").json()
@@ -193,7 +193,7 @@ def test_api_folder_detail(lib):
 
 def test_sort_by_name_paginates(lib):
     app, _ = lib
-    c = TestClient(app)
+    c = authed(app)
     seen, cursor = [], None
     while True:
         page = c.get(
@@ -236,7 +236,7 @@ def file_fields(path):
 
 def test_edit_fields_in_file(lib):
     app, root = lib
-    c = TestClient(app)
+    c = authed(app)
     u = uid(app, "1980/d.jpg")
     r = c.patch(f"/api/library/photos/{u}", json={"date": "1979-07", "place": "Saint-Malo", "description": "Plage"})
     assert r.status_code == 200, r.text
@@ -264,7 +264,7 @@ def test_edit_fields_in_file(lib):
 
 def test_edit_raw_goes_to_sidecar(lib):
     app, root = lib
-    c = TestClient(app)
+    c = authed(app)
     before = (root / "1980/f.dng").read_bytes()
     d = c.patch(f"/api/library/photos/{uid(app, '1980/f.dng')}", json={"date": "1981-05-14", "place": "Brest"}).json()
     assert (d["taken_at"], d["precision"], d["place"]) == ("1981-05-14T00:00:00", "day", "Brest")
@@ -277,12 +277,12 @@ def test_edit_raw_goes_to_sidecar(lib):
 )
 def test_edit_rejects_bad_input(lib, body):
     app, _ = lib
-    assert TestClient(app).patch(f"/api/library/photos/{uid(app, '1980/d.jpg')}", json=body).status_code == 422
+    assert authed(app).patch(f"/api/library/photos/{uid(app, '1980/d.jpg')}", json=body).status_code == 422
 
 
 def test_favorite(lib):
     app, _ = lib
-    c = TestClient(app)
+    c = authed(app)
     u = uid(app, "1980/d.jpg")
     assert c.put(f"/api/library/photos/{u}/favorite").status_code == 204
     assert c.put(f"/api/library/photos/{u}/favorite").status_code == 204  # idempotent

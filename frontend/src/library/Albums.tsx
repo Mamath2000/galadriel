@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useAuth } from "../auth/AuthProvider";
 import { href } from "../router";
 import { library, photos, type AlbumInfo, type AlbumPreview, type TagInfo } from "./api";
 import { PhotoGrid } from "./PhotoGrid";
@@ -27,6 +28,7 @@ function period(a: { year_from: number | null; year_to: number | null; first_yea
 
 /** Écran 5 : tags groupés (à gauche), albums en cartes, panneau de création ou de modification d'un album. */
 export function Albums({ edit, version, onChanged }: { edit?: number | "new"; version: number; onChanged: () => void }) {
+  const { canEdit } = useAuth(); // un lecteur consulte les albums sans les créer ni les modifier
   const [albums, setAlbums] = useState<AlbumInfo[] | null>(null);
   const [tags, setTags] = useState<TagInfo[]>([]);
   const [sort, setSort] = useState<(typeof SORTS)[number]["value"]>("name");
@@ -83,15 +85,17 @@ export function Albums({ edit, version, onChanged }: { edit?: number | "new"; ve
               </div>
             </a>
           ))}
-          <a className="album new" href={href({ name: "albums", edit: "new" })}>
-            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-            Nouvel album
-          </a>
+          {canEdit && (
+            <a className="album new" href={href({ name: "albums", edit: "new" })}>
+              <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                <path d="M12 5v14M5 12h14" />
+              </svg>
+              Nouvel album
+            </a>
+          )}
         </div>
       </main>
-      {(edit === "new" || editing) && (
+      {canEdit && (edit === "new" || editing) && (
         <AlbumEditor
           key={edit}
           album={editing ?? null}
@@ -373,6 +377,7 @@ function AlbumEditor(p: {
 
 /** Page d'un album : sa règle, puis ses photos. */
 export function AlbumPage({ id, version }: { id: number; version: number }) {
+  const { canEdit } = useAuth();
   const [a, setA] = useState<AlbumInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
@@ -395,7 +400,7 @@ export function AlbumPage({ id, version }: { id: number; version: number }) {
           <div className="sub">{a ? photos(a.count) : " "}</div>
           {a && <Rule album={a} />}
         </div>
-        {a && (
+        {a && canEdit && (
           <a className="btn" href={href({ name: "albums", edit: a.id })}>
             Modifier la règle
           </a>

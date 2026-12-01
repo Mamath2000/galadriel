@@ -12,6 +12,8 @@ export type Route =
   | { name: "folders" }
   | { name: "albums"; edit?: number | "new" }
   | { name: "album"; id: number }
+  | { name: "account" } // mon compte : mot de passe, sessions
+  | { name: "accounts" } // administration des comptes
   | { name: "atelier" }
   | { name: "atelier-lot"; id: string } // trier : mosaïque du lot (sens, ordre, mise de côté)
   | { name: "atelier-edit"; id: string; n?: number } // retoucher, n : rang de la photo dans le lot (0, 1…)
@@ -36,6 +38,10 @@ export function parse(hash: string): Route {
       const f = new URLSearchParams(query).get("filtre") as TimelineFilter | null;
       return { name: "timeline", year: num(a), month: num(b), filter: f && FILTERS.includes(f) ? f : undefined };
     }
+    case "compte":
+      return { name: "account" };
+    case "administration":
+      return { name: "accounts" };
     case "a-dater":
       return { name: "undated" };
     case "recherche":
@@ -96,6 +102,10 @@ export function href(r: Route): string {
       return r.edit === undefined ? "#/albums" : `#/albums?modifier=${r.edit === "new" ? "nouveau" : r.edit}`;
     case "album":
       return `#/album/${r.id}`;
+    case "account":
+      return "#/compte";
+    case "accounts":
+      return "#/administration/comptes";
     case "atelier":
       return "#/atelier";
     case "atelier-lot":

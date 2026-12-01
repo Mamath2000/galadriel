@@ -26,6 +26,7 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    false,
     func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
@@ -253,3 +254,50 @@ class GeoName(Base):
 
     key: Mapped[str] = mapped_column(String(200), primary_key=True)
     place_id: Mapped[int] = mapped_column(ForeignKey("geoplace.id", ondelete="CASCADE"), primary_key=True, index=True)
+
+
+class UserProfile(enum.StrEnum):
+    ADMIN = "admin"
+    VIEWER = "viewer"
+    # Compte intégré du premier démarrage et de la récupération : il ne gère que les comptes.
+    SUPERADMIN = "superadmin"
+
+
+class User(Base):
+    """Compte. Contrairement au reste de l'index, ces tables ne se reconstruisent pas depuis les fichiers."""
+
+    __tablename__ = "user"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    # Identifiant de connexion, toujours en minuscules.
+    username: Mapped[str] = mapped_column(String(64), unique=True)
+    name: Mapped[str | None] = mapped_column(String(120))
+    profile: Mapped[UserProfile] = mapped_column(_enum(UserProfile, "user_profile"))
+    # `scrypt$N$r$p$sel$empreinte` ; vide = compte sans mot de passe (ne peut pas se connecter).
+    password_hash: Mapped[str | None] = mapped_column(String(255))
+    # Mot de passe à usage unique du superadmin : valable jusqu'à cette date.
+    password_expires_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # Mot de passe temporaire : à remplacer avant tout autre usage.
+    must_change_password: Mapped[bool] = mapped_column(default=False, server_default=false())
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+    sessions: Mapped[list[AuthSession]] = relationship(back_populates="user", passive_deletes=True)
+
+
+class AuthSession(Base):
+    """Session d'un navigateur. L'identifiant est l'empreinte du jeton du cookie : il ne permet pas de la rejouer."""
+
+    __tablename__ = "auth_session"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime)
+    # Fin effective : la fin absolue ou le délai d'inactivité depuis la dernière utilisation, le premier des deux.
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    ends_at: Mapped[datetime] = mapped_column(DateTime)
+    ip: Mapped[str | None] = mapped_column(String(64))
+    user_agent: Mapped[str | None] = mapped_column(String(256))
+
+    user: Mapped[User] = relationship(back_populates="sessions")

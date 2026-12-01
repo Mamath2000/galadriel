@@ -24,6 +24,9 @@ docker compose up -d --build
 | `./data/atelier:/data/atelier` | [Atelier d'import](atelier.md) : lots ouverts, JSON par photo, `plan.json` |
 | `./data/archive:/data/archive` | Originaux, RAW et JSON après export |
 
+**Premier démarrage** : aucun compte n'existe. Le mot de passe à usage unique du compte `superadmin` est écrit dans les
+journaux (`docker compose logs galadriel`) ; on s'en sert pour créer les comptes (voir [Comptes](comptes.md)).
+
 Les migrations de la base sont appliquées au démarrage du conteneur. L'indexation de la bibliothèque se lance à la
 demande : `docker compose exec galadriel python -m app.library scan` (voir [Bibliothèque et scan](bibliotheque.md)).
 

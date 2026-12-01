@@ -39,7 +39,7 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .views a { padding: 8px 14px; border-radius: 8px; font-size: 14px; font-weight: 500; color: var(--muted); }
 .views a:hover { color: var(--text); }
 .views a[aria-current="page"] { font-weight: 600; background: var(--active); color: var(--text); }
-.search { flex: 1; display: flex; justify-content: center; }
+.search { flex: 1 1 140px; min-width: 140px; display: flex; justify-content: center; }
 .search label {
   display: flex; align-items: center; gap: 10px; width: 100%; max-width: 520px; height: 38px; padding: 0 14px;
   border-radius: var(--radius); background: var(--field); border: 1px solid var(--line-2);

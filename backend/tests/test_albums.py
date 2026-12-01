@@ -4,7 +4,7 @@ from datetime import datetime
 from pathlib import PurePosixPath
 
 import pytest
-from fastapi.testclient import TestClient
+from conftest import authed
 from sqlalchemy import select
 
 from app.db.models import DatePrecision, DateSource, Folder, Photo, Tag, TagCategory
@@ -37,7 +37,7 @@ def client(settings):
         add("a/2.jpg", a, 1978, [noel])
         add("b/3.jpg", b, 1990, [noel, paul])
         add("b/4.jpg", b, 1990, [mer])
-    return TestClient(app)
+    return authed(app)
 
 
 def tag_ids(client, *names):

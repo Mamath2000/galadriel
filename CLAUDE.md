@@ -17,6 +17,9 @@ Back **FastAPI** (`backend/`), front **React + Vite + TypeScript** (`frontend/`)
 - **Atelier d'import = fichiers, pas de tables** (`app/atelier/`, `GALADRIEL_ATELIER`) : un JSON à côté de chaque photo,
   `plan.json` pour les groupes ; un JSON illisible est signalé, jamais écrasé ; écriture atomique. La base reste un index
   reconstructible de la bibliothèque. Groupe = `<YYYY>/<YYYY-MM-DD - Label>` (`xx` si mois / jour inconnu, année obligatoire).
+- **Toute route de l'API est classée dans `backend/app/auth/policy.py`** (public, session, viewer, accounts, admin) :
+  une route non classée est refusée à tout le monde, administrateur compris, et `tests/test_auth_policy.py` échoue. Les droits
+  sont vérifiés par le serveur ; l'interface ne fait que masquer. Les tests créent leur client avec `authed(app)` (`conftest.py`).
 - Les photos sont identifiées par un hash de leur chemin relatif, jamais par un chemin fourni par le client.
 
 ## Commandes

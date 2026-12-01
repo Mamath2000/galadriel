@@ -3,8 +3,32 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
 
+from app.auth.api import COOKIE
+from app.auth.passwords import hash_password
 from app.config import Settings
+from app.db.models import User, UserProfile
 from app.main import create_app
+
+PASSWORD = "correct horse battery staple"
+
+
+def authed(app, profile: str = "admin", username: str | None = None) -> TestClient:
+    """Client de test connecté : compte créé en base (sans mot de passe temporaire), cookie de session posé."""
+    username = username or f"test-{profile}"
+    with app.state.db.session() as s:
+        user = s.query(User).filter(User.username == username).one_or_none()
+        if user is None:
+            user = User(
+                username=username,
+                profile=UserProfile(profile),
+                password_hash=hash_password(PASSWORD),
+                must_change_password=False,
+            )
+            s.add(user)
+            s.flush()
+    client = TestClient(app)
+    client.cookies.set(COOKIE, app.state.auth.open_session(user, "testclient", "pytest"))
+    return client
 
 
 @pytest.fixture
@@ -20,7 +44,7 @@ def settings(tmp_path):
 
 @pytest.fixture
 def client(settings):
-    return TestClient(create_app(settings))
+    return authed(create_app(settings))
 
 
 def make_scan(path, size=(1200, 900)):

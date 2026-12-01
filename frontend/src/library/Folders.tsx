@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useAuth } from "../auth/AuthProvider";
 import { href } from "../router";
 import {
   CATEGORIES,
@@ -37,6 +38,7 @@ const CAT_LABEL = Object.fromEntries(CATEGORIES.map((c) => [c.value, c.label]));
 
 /** Écran 4 : arborescence, dossier courant (sous-dossiers, tags, photos) et sélection pour taguer. */
 export function Folders({ id, version }: { id?: number; version: number }) {
+  const { canEdit } = useAuth(); // un lecteur ne tague ni ne sélectionne
   const [folders, setFolders] = useState<FolderInfo[] | null>(null);
   const [detail, setDetail] = useState<FolderDetail | null>(null);
   const [refresh, setRefresh] = useState(0); // après une écriture de tags
@@ -146,14 +148,18 @@ export function Folders({ id, version }: { id?: number; version: number }) {
                     <span key={t.id} className="tag" title={`${CAT_LABEL[t.category]} · ${t.count} photo(s) du dossier`}>
                       <a href={href({ name: "tag", id: t.id })}>{t.name}</a>
                       <span className="n">{t.count}</span>
-                      <button aria-label={`Retirer ${t.name} de tout le dossier`} onClick={() => removeFolderTag(t)} disabled={busy}>
-                        ×
-                      </button>
+                      {canEdit && (
+                        <button aria-label={`Retirer ${t.name} de tout le dossier`} onClick={() => removeFolderTag(t)} disabled={busy}>
+                          ×
+                        </button>
+                      )}
                     </span>
                   ))}
-                  <button className="tag add" onClick={() => setPicker("folder")} disabled={busy || detail.total === 0}>
-                    + tag
-                  </button>
+                  {canEdit && (
+                    <button className="tag add" onClick={() => setPicker("folder")} disabled={busy || detail.total === 0}>
+                      + tag
+                    </button>
+                  )}
                 </div>
               </div>
               <div className="fd-tools">
@@ -230,7 +236,7 @@ export function Folders({ id, version }: { id?: number; version: number }) {
         )}
       </main>
 
-      {selected.size > 0 && (
+      {canEdit && selected.size > 0 && (
         <div className="selbar" role="toolbar" aria-label="Actions sur la sélection">
           <span className="count">
             {selected.size} sélectionnée{selected.size > 1 ? "s" : ""}
@@ -346,6 +352,7 @@ function SelectableGrid(p: {
 }) {
   const sentinel = useRef<HTMLDivElement>(null);
   const viewer = useViewer();
+  const { canEdit } = useAuth();
   const { items, next, loadMore, started } = usePager(
     (cursor) => library.photos({ folder: p.folder, sort: p.sort }, cursor, 200),
     `${p.folder}-${p.sort}`,
@@ -366,18 +373,15 @@ function SelectableGrid(p: {
           return (
             <div key={it.uid} className={`sel-cell ${on ? "on" : ""}`} style={it.width && it.height && it.width / it.height > 1.3 ? { gridColumn: "span 2" } : undefined}>
               <Tile uid={it.uid} label={`Ouvrir la photo ${i + 1} (${formatDate(it)})`} onOpen={() => viewer.open(it.uid, { items, more: loadMore })} />
-              <button
-                className="sel-box"
-                aria-pressed={on}
-                aria-label={label}
-                onClick={(e) => p.onToggle(it.uid, i, e.shiftKey)}
-              >
-                {on && (
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M5 12.5l4.5 4.5L19 7.5" />
-                  </svg>
-                )}
-              </button>
+              {canEdit && (
+                <button className="sel-box" aria-pressed={on} aria-label={label} onClick={(e) => p.onToggle(it.uid, i, e.shiftKey)}>
+                  {on && (
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M5 12.5l4.5 4.5L19 7.5" />
+                    </svg>
+                  )}
+                </button>
+              )}
               {selecting && <button className="sel-hit" tabIndex={-1} aria-hidden="true" onClick={(e) => p.onToggle(it.uid, i, e.shiftKey)} />}
             </div>
           );

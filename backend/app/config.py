@@ -7,6 +7,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+def _tri(value: str | None) -> bool | None:
+    """`true` / `false` forcent, vide ou absent = laisser décider."""
+    if value is None or value.strip() == "":
+        return None
+    return value.strip().lower() == "true"
+
+
 @dataclass(frozen=True)
 class Settings:
     inbox: Path
@@ -19,6 +26,15 @@ class Settings:
     archive: Path = Path("./data/archive")
     # URL SQLAlchemy ; vide = SQLite dans `data/galadriel.db`. Ex. : postgresql+psycopg://user@host/galadriel
     db_url: str = ""
+    # Sessions : fin après ce délai sans utilisation, et dans tous les cas ce nombre de jours après la connexion.
+    session_idle_hours: float = 12
+    session_max_days: float = 7
+    # Attribut Secure du cookie : True / False forcent ; None = selon la requête (https, ou proxy de confiance).
+    cookie_secure: bool | None = None
+    # Adresse EXACTE du proxy inverse devant l'API : seul lui peut dicter l'adresse (X-Forwarded-For) et le schéma.
+    trust_proxy: str = ""
+    # Émet un nouveau mot de passe superadmin au démarrage (récupération), valable 15 min.
+    reset_superadmin: bool = False
 
     @property
     def thumbs(self) -> Path:
@@ -37,4 +53,9 @@ class Settings:
             atelier=Path(os.environ.get("GALADRIEL_ATELIER", "./data/atelier")).resolve(),
             archive=Path(os.environ.get("GALADRIEL_ARCHIVE", "./data/archive")).resolve(),
             db_url=os.environ.get("GALADRIEL_DB_URL", ""),
+            session_idle_hours=float(os.environ.get("GALADRIEL_SESSION_IDLE_HOURS", "12")),
+            session_max_days=float(os.environ.get("GALADRIEL_SESSION_DAYS", "7")),
+            cookie_secure=_tri(os.environ.get("GALADRIEL_COOKIE_SECURE")),
+            trust_proxy=os.environ.get("GALADRIEL_TRUST_PROXY", "").strip(),
+            reset_superadmin=os.environ.get("GALADRIEL_RESET_SUPERADMIN", "").lower() == "true",
         )

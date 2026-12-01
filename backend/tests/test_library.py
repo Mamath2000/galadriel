@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 import pytest
+from conftest import authed
 from PIL import Image
 from sqlalchemy import func, select
 
@@ -310,12 +311,11 @@ def test_missing_library(db, tmp_path):
 
 @needs_exiftool
 def test_scan_api(settings, library):
-    from fastapi.testclient import TestClient
 
     from app.main import create_app
 
     settings = type(settings)(**{**settings.__dict__, "library": library})
-    client = TestClient(create_app(settings))
+    client = authed(create_app(settings))
     r = client.post("/api/library/scan")
     assert r.status_code == 202
     client.app.state.scan_job.wait(30)

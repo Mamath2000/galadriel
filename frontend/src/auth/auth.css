@@ -1,0 +1,42 @@
+/* --- connexion, comptes (homelab#389) --- */
+.auth-screen { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; color: var(--muted); }
+.auth-card { width: 100%; max-width: 380px; padding: 28px; border: 1px solid var(--line-2); border-radius: 14px; background: var(--card); display: flex; flex-direction: column; gap: 14px; color: var(--text); }
+.auth-brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 16px; }
+.auth-card h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
+.auth-card label, .auth-form label, .acc-new label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; color: var(--text-2); }
+.auth-card input, .auth-form input, .acc-new input, .acc-table input {
+  height: 40px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line-3); background: var(--field); color: var(--text); font: inherit; font-size: 14px;
+}
+.auth-card input:focus-visible, .auth-form input:focus-visible, .acc-new input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.auth-card .btn.wide { width: 100%; justify-content: center; height: 42px; }
+.auth-card .notice { margin: 0; font-size: 13px; padding: 12px 14px; }
+.auth-card code { background: var(--field); padding: 1px 6px; border-radius: 5px; }
+.auth-form { display: flex; flex-direction: column; gap: 14px; max-width: 420px; }
+.auth-form .hint, .acc-table .hint, .temp-pw .hint, .sessions .hint { font-size: 12px; color: var(--muted); line-height: 1.4; font-weight: 400; }
+.auth-page { max-width: 760px; }
+.auth-page.wide { max-width: 1000px; }
+.auth-page .sub { color: var(--muted); font-size: 14px; line-height: 1.5; max-width: 640px; margin: 0 0 18px; }
+.acc-block { margin: 0 0 28px; }
+.acc-block h2 { margin: 0 0 12px; font-size: 18px; }
+.sessions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-width: 640px; }
+.sessions li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 14px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--card); font-size: 14px; }
+.accounts { display: flex; flex-direction: column; gap: 18px; }
+.acc-new { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; padding: 16px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--card); }
+.acc-new label { flex: 1 1 180px; }
+.acc-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.acc-table th { text-align: left; padding: 8px 10px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+.acc-table td { padding: 10px; border-top: 1px solid var(--line); vertical-align: middle; }
+.acc-table .who { font-weight: 600; }
+.acc-table .acts { text-align: right; white-space: nowrap; display: table-cell; }
+.acc-table .acts .btn { margin-left: 6px; }
+.acc-table tr.editing input { width: 100%; margin-bottom: 6px; box-sizing: border-box; }
+.acc-badge { display: inline-block; padding: 2px 9px; border-radius: 10px; background: var(--active); font-size: 12px; color: var(--text-2); }
+.acc-badge.is-admin { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+.acc-badge.is-warn { background: #3a2a1a; color: #f0b27a; }
+.temp-pw { padding: 14px 16px; border: 1px solid var(--accent); border-radius: 12px; background: var(--accent-bg); display: flex; flex-direction: column; gap: 8px; font-size: 14px; }
+.temp-pw code { margin-left: 8px; padding: 3px 9px; border-radius: 6px; background: var(--bg); font-size: 15px; letter-spacing: .03em; user-select: all; }
+.temp-pw .row { display: flex; gap: 8px; }
+.user-menu { display: flex; align-items: center; gap: 8px; flex: none; font-size: 13px; }
+.user-menu .who { color: var(--text-2); max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-menu .who:hover { color: var(--accent); }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

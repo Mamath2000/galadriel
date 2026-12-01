@@ -256,7 +256,8 @@ export const library = {
       body: JSON.stringify({ ...target, add, remove }),
     }),
   scan: () => call<ScanStatus>("/api/library/scan", { method: "POST" }),
-  scanStatus: () => call<ScanStatus>("/api/library/scan"),
+  // sondage de fond : il ne repousse pas le délai d'inactivité de la session
+  scanStatus: () => call<ScanStatus>("/api/library/scan", { headers: { "X-Galadriel-Background": "1" } }),
   thumb: (uid: string, size: 320 | 1280 = 320) => `/api/library/photos/${uid}/thumb/${size}`,
 };
 
