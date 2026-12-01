@@ -1,0 +1,5 @@
+# Faux positifs du scan de secrets (empreintes gitleaks) : mots de passe fictifs des tests des comptes
+# (backend/tests/test_auth.py, homelab#389), pas des identifiants réels.
+6dfa9047ba3818adfcbd3f6bcd769402031f5b4f:backend/tests/test_auth.py:generic-api-key:155
+6dfa9047ba3818adfcbd3f6bcd769402031f5b4f:backend/tests/test_auth.py:generic-api-key:321
+6dfa9047ba3818adfcbd3f6bcd769402031f5b4f:backend/tests/test_auth.py:generic-api-key:460
