@@ -233,6 +233,7 @@ def test_delete_folder_goes_to_the_trash_and_undo_restores_with_favorites(lib, s
     op = ops(lib).run(Request("delete_folder", folder=folder_id(lib, PLAGE)), "alice")
     assert not (settings.library / PLAGE).exists()
     trashed = [f for f in files(settings.library) if f.startswith(TRASH + "/")]
+    assert (settings.library / ".galadriel" / ".ppignore").read_text() == "*\n"  # PhotoPrism ignore la corbeille
     assert any(f.endswith("1987-07-14 - Plage - 001.dng") for f in trashed)
     assert not any(r.startswith(PLAGE) for r in index(lib)) and fav_paths(lib) == set()
     assert op["trash_until"] is not None and op["photos"] == 4  # 001, 002, IMG_9 et Sous/s1
@@ -276,7 +277,10 @@ def test_reorder_renumbers_in_the_given_order_and_undo_restores_the_names(lib, s
         uid(lib, f"{PLAGE}/1987-07-14 - Plage - 002.jpg"),
         uid(lib, f"{PLAGE}/1987-07-14 - Plage - 001.jpg"),
     ]
+    preview = ops(lib).preview(Request("reorder", folder=folder_id(lib, PLAGE), uids=direct))
+    assert preview["files"] == 5  # IMG_9 et sa vidéo, 001 avec son RAW et son XMP : une fois chacun
     op = ops(lib).run(Request("reorder", folder=folder_id(lib, PLAGE), uids=direct), "alice")
+    assert op["files"] == 5
     on_disk = files(settings.library)
     assert {
         f"{PLAGE}/1987-07-14 - Plage - 001.jpg",

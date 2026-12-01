@@ -150,6 +150,51 @@ Tags : ce sont les champs que relit le scan ([Tags, description, lieu](#tags-des
 de 200 fichiers avec un seul processus (~280 fichiers/s mesurés). Un tag retiré de sa dernière photo, et qu'aucun album
 n'utilise, disparaît de l'index. Pas d'écriture pendant un scan, ni de scan pendant une écriture.
 
+## Organiser la bibliothèque
+
+Depuis le menu **Dossier ▾** de l'écran Dossiers et la barre de sélection (admin seulement). Chaque opération passe
+par une fenêtre qui montre un **aperçu** (fichiers touchés, photos renommées, collisions) ; rien n'est modifié tant
+qu'on n'a pas confirmé, et l'exécution est refusée s'il y a la moindre collision.
+
+| Opération | Effet sur les fichiers |
+|---|---|
+| Nouveau sous-dossier | Dossier créé sur disque (il reste affiché, même vide) |
+| Renommer | Dossier renommé ; ses photos nommées d'après lui (`<ancien nom> - 001.jpg`) sont renommées avec lui |
+| Déplacer | Dossier déplacé avec son contenu, sous le même nom |
+| Fusionner dans… | Photos, sous-dossiers et autres fichiers passent dans le dossier choisi, puis le dossier disparaît ; les photos nommées d'après lui sont renumérotées après le plus grand numéro du dossier d'arrivée |
+| Changer l'ordre des photos | Glisser-déposer (ou les flèches de chaque photo), puis les photos du dossier (sans ses sous-dossiers) sont renumérotées `<nom du dossier> - 001…` dans cet ordre |
+| Déplacer vers… (sélection) | Photos déplacées ; celles nommées d'après leur dossier sont renumérotées à la suite dans le dossier d'arrivée |
+| Supprimer (dossier ou sélection) | Fichiers déplacés dans la **corbeille** |
+
+Une photo voyage avec ses fichiers du même nom : RAW, XMP annexe, vidéo d'une photo animée (`IMG_1.MOV`), `.aae`.
+Les fichiers qui ne suivent pas la convention de nom (`IMG_9.jpg`) gardent leur nom, sauf pour l'ordre, qui renumérote
+tout le dossier. L'index est mis à jour sur place : les tags et métadonnées (dans les fichiers) restent, les favoris
+suivent, les miniatures sont renommées.
+
+**Sûreté.** Rien n'est jamais écrasé (un fichier est déplacé par lien dur puis suppression, refusé si le nom est pris).
+Chaque pas est inscrit au journal *avant* d'être fait : une erreur au milieu remet tous les fichiers en place, et une
+opération interrompue par un arrêt de l'application est défaite au démarrage suivant. Une seule opération à la fois,
+jamais pendant un scan, une écriture de métadonnées ou l'exécution du plan de l'atelier.
+
+## Historique, annulation et corbeille
+
+**Bibliothèque › Historique et corbeille** (et **Historique du dossier**, **Modifications de cette photo** dans la
+visionneuse) liste les opérations sur les fichiers et les modifications de date, de lieu, de description et de tags, la
+plus récente d'abord, avec qui les a faites.
+
+- **Annuler** une opération la défait, tant que ses fichiers n'ont pas changé depuis : l'annulation est simulée avant
+  d'être jouée, et refusée avec la liste des problèmes sinon (fichier modifié, nom repris, opération suivante à annuler
+  d'abord). Juste après une opération, la notification propose aussi **Annuler**.
+- Une modification de métadonnées s'annule tant que les champs qu'elle a écrits ont encore la valeur qu'elle leur a
+  donnée : les valeurs d'avant sont rétablies dans le fichier, puis relues.
+- La **corbeille** est le dossier caché `.galadriel/corbeille/` à la racine de la bibliothèque (même disque :
+  déplacement instantané ; ignoré par le scan). **Restaurer** une suppression remet les fichiers en place, les réindexe
+  et rétablit leurs favoris. La corbeille d'une suppression est vidée après `GALADRIEL_TRASH_DAYS` jours (30 par
+  défaut) ; elle ne se restaure plus ensuite.
+
+Les connecteurs (PhotoPrism, Nextcloud) devront réindexer après une opération : les chemins ont changé. Ils seront
+prévenus par le moteur quand ils existeront (homelab#402, homelab#403).
+
 ## Temps de réponse
 
 `make bench [PHOTOS=50000]` mesure l'API sur une bibliothèque fictive (index seul, base SQLite jetable : 50 000 photos,

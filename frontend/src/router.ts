@@ -12,6 +12,7 @@ export type Route =
   | { name: "folders" }
   | { name: "albums"; edit?: number | "new" }
   | { name: "album"; id: number }
+  | { name: "history"; folder?: number; photo?: string } // historique des opérations, annulation, corbeille
   | { name: "account" } // mon compte : mot de passe, sessions
   | { name: "accounts" } // administration des comptes
   | { name: "atelier" }
@@ -37,6 +38,11 @@ export function parse(hash: string): Route {
     case "chronologie": {
       const f = new URLSearchParams(query).get("filtre") as TimelineFilter | null;
       return { name: "timeline", year: num(a), month: num(b), filter: f && FILTERS.includes(f) ? f : undefined };
+    }
+    case "historique": {
+      const q = new URLSearchParams(query);
+      const photo = q.get("photo");
+      return { name: "history", folder: num(q.get("dossier") ?? undefined), photo: photo && /^[0-9a-f]{16}$/.test(photo) ? photo : undefined };
     }
     case "compte":
       return { name: "account" };
@@ -102,6 +108,13 @@ export function href(r: Route): string {
       return r.edit === undefined ? "#/albums" : `#/albums?modifier=${r.edit === "new" ? "nouveau" : r.edit}`;
     case "album":
       return `#/album/${r.id}`;
+    case "history": {
+      const q = new URLSearchParams();
+      if (r.folder !== undefined) q.set("dossier", String(r.folder));
+      if (r.photo) q.set("photo", r.photo);
+      const s = q.toString();
+      return `#/historique${s ? `?${s}` : ""}`;
+    }
     case "account":
       return "#/compte";
     case "accounts":

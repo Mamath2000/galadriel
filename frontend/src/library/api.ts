@@ -32,6 +32,7 @@ export interface YearDetail {
 
 export interface PhotoItem {
   uid: string;
+  name?: string; // nom du fichier
   taken_at: string | null;
   precision: "year" | "month" | "day" | "time" | null;
   width: number | null;
@@ -194,6 +195,7 @@ export interface PhotoFilter {
   imprecise?: boolean; // date à l'année ou au mois seulement
   favorites?: boolean;
   sort?: "date" | "name";
+  direct?: boolean; // avec `folder` : ce dossier seulement, sans ses sous-dossiers
 }
 
 function filterParams(f: PhotoFilter, q: URLSearchParams) {
@@ -207,6 +209,7 @@ function filterParams(f: PhotoFilter, q: URLSearchParams) {
   if (f.imprecise) q.set("imprecise", "true");
   if (f.favorites) q.set("favorites", "true");
   if (f.sort === "name") q.set("sort", "name");
+  if (f.direct) q.set("direct", "true");
   return q;
 }
 

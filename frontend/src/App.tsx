@@ -13,6 +13,7 @@ import { YearsView, YearView } from "./library/Explorer";
 import { PhotoGrid } from "./library/PhotoGrid";
 import { AlbumPage, Albums } from "./library/Albums";
 import { Folders } from "./library/Folders";
+import { History } from "./library/History";
 import { SearchPage, TagPage } from "./library/Results";
 import { Timeline } from "./library/Timeline";
 import { ViewerProvider } from "./library/viewer";
@@ -130,9 +131,13 @@ export default function App() {
         </div>
       </header>
 
-      {!canEdit && (route.name.startsWith("atelier") || route.name === "accounts") ? (
+      {!canEdit && (route.name.startsWith("atelier") || route.name === "accounts" || route.name === "history") ? (
         <main className="page">
           <div className="notice">Cette page est réservée aux administrateurs.</div>
+        </main>
+      ) : route.name === "history" ? (
+        <main className="page">
+          <History key={`${route.folder}-${route.photo}`} folder={route.folder} photo={route.photo} version={version} onChanged={changed} />
         </main>
       ) : route.name === "account" ? (
         <main className="page auth-page">
@@ -230,6 +235,11 @@ function Sidebar({ route, summary, scan, onScan, canEdit }: { route: Route; summ
           <span>Date à préciser</span>
           <span className="n">{summary ? fmt(summary.no_date) : "…"}</span>
         </a>
+        {canEdit && (
+          <a className="side-item" href={href({ name: "history" })}>
+            Historique et corbeille
+          </a>
+        )}
       </div>
       <div className="side-list">
         <h2>Albums</h2>

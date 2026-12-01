@@ -1,0 +1,57 @@
+/* --- opérations sur les fichiers, ordre, historique (homelab#421-423) --- */
+.op-dialog { max-width: 560px; }
+.op-preview { min-height: 44px; display: flex; flex-direction: column; gap: 6px; font-size: 13px; padding: 10px 12px; border-radius: 10px; background: var(--card); border: 1px solid var(--line-2); }
+.op-preview .error { margin: 0; }
+.op-counts { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--text-2); }
+.op-warning { margin: 0; color: #f0c27a; }
+.op-sample { margin: 4px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 3px; max-height: 180px; overflow: auto; }
+.op-sample li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.op-sample .from { color: var(--muted); }
+.op-sample .to { color: var(--text); }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+
+.fd-menu { position: relative; }
+.fd-menu > summary { list-style: none; }
+.fd-menu > summary::-webkit-details-marker { display: none; }
+.fd-menu-list { position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; min-width: 230px; padding: 6px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line-3); box-shadow: 0 16px 40px rgba(0, 0, 0, .5); display: flex; flex-direction: column; }
+.fd-menu-list button, .fd-menu-list a { display: block; width: 100%; text-align: left; padding: 9px 12px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; font-size: 14px; cursor: pointer; }
+.fd-menu-list button:hover, .fd-menu-list a:hover { background: var(--active); }
+.fd-menu-list .danger { color: #f0a58a; }
+.fd-menu-list hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+
+.toast .undo { margin-left: 0; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--accent); color: var(--accent); font-size: 13px; }
+
+.reorder { display: flex; flex-direction: column; gap: 12px; }
+.reorder-bar { position: sticky; top: 60px; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--accent); font-size: 13px; }
+.reorder-bar .grow { flex: 1; }
+.reorder-check { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 10px; background: var(--accent-bg); border: 1px solid var(--accent); font-size: 14px; }
+.reorder-check.bad { background: none; border-color: #7a3b2e; }
+.reorder-grid { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.reorder-item { position: relative; border-radius: 8px; overflow: hidden; background: var(--card); border: 1px solid var(--line-2); cursor: grab; }
+.reorder-item.dragging { opacity: .4; }
+.reorder-item img { display: block; width: 100%; object-fit: cover; }
+.ro-meta { display: flex; gap: 6px; align-items: baseline; padding: 4px 6px; font-size: 11px; }
+.ro-meta .n { font-weight: 700; color: var(--accent); }
+.ro-meta .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.ro-moves { position: absolute; top: 4px; right: 4px; display: flex; gap: 4px; opacity: 0; transition: opacity .15s; }
+.reorder-item:hover .ro-moves, .reorder-item:focus-within .ro-moves { opacity: 1; }
+.ro-moves button { width: 28px; height: 28px; border-radius: 7px; border: 1px solid var(--line-3); background: rgba(10, 11, 13, .8); color: var(--text); cursor: pointer; }
+.ro-moves button:disabled { opacity: .35; cursor: default; }
+
+.history { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; max-width: 980px; }
+.hist-item { display: flex; gap: 16px; justify-content: space-between; padding: 12px 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--line-2); }
+.hist-item.st-undone, .hist-item.st-failed { opacity: .75; }
+.hist-main { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.hist-top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px; font-size: 13px; }
+.hist-kind { font-weight: 600; }
+.hist-status { padding: 1px 8px; border-radius: 10px; font-size: 12px; background: var(--active); color: var(--text-2); }
+.hist-status.st-done { background: var(--accent-bg); color: var(--accent); }
+.hist-status.st-failed { background: #3a1f1a; color: #f0a58a; }
+.hist-summary { font-size: 14px; overflow-wrap: anywhere; }
+.hist-problems { font-size: 13px; color: #f0a58a; }
+.hist-problems ul { margin: 4px 0 0; padding-left: 18px; }
+.hist-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+@media (max-width: 700px) {
+  .hist-item { flex-direction: column; }
+}

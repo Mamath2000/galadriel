@@ -41,8 +41,9 @@ La colonne de gauche donne le nombre de photos, de favoris et de photos sans dat
 - **Sous-dossiers** en cartes (4 photos), puis les **photos** du dossier, sous-dossiers compris : taille réglable
   (5 crans), tri par date ou par nom, réglages mémorisés dans le navigateur.
 - **Sélection** : case en haut à gauche de chaque photo (Maj+clic : toute la plage), puis barre d'actions :
-  **Ajouter un tag**, Tout sélectionner, Désélectionner. « Modifier la date et le lieu » arrive avec la
-  modification par lot.
+  **Ajouter un tag**, **Déplacer vers…**, **Supprimer…** (corbeille), Tout sélectionner, Désélectionner.
+- **Dossier ▾** (admin) : nouveau sous-dossier, renommer, déplacer, fusionner, changer l'ordre des photos, historique du
+  dossier, supprimer. Voir [Organiser la bibliothèque](bibliotheque.md#organiser-la-bibliothèque).
 
 Un tag a un nom et une catégorie (thème, personne, lieu) ; un tag existant proposé à la saisie reprend sa catégorie.
 **Les tags sont écrits dans les fichiers** : voir [Écriture dans les fichiers](bibliotheque.md#écriture-dans-les-fichiers).

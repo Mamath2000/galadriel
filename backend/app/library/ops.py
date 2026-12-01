@@ -143,7 +143,7 @@ class Plan:
             "ok": not self.errors,
             "errors": self.errors,
             "warnings": self.warnings,
-            "files": sum(1 for st in self.steps if st.kind == "file"),
+            "files": sum(1 for st in self.steps if st.kind == "file" and ".galadriel-ordre-" not in (st.src or "")),
             "folders": len(self.index["folders"]) + len(self.index["created"]),
             "photos": len(photos) + len(deleted.get("photos", [])),
             "renamed": len(renamed),
@@ -553,6 +553,10 @@ class Executor:
         d = self.path(dst)
         if dst.startswith(TRASH + "/"):
             d.parent.mkdir(parents=True, exist_ok=True)  # arborescence de la corbeille
+            # PhotoPrism n'indexe pas un dossier qui contient `.ppignore` avec `*` (en plus d'ignorer les dossiers cachés)
+            marker = self.root / ".galadriel" / ".ppignore"
+            if not marker.exists():
+                marker.write_text("*\n")
         if kind == "file":
             _move_file(self.path(src), d)
             st = d.stat()
@@ -1136,7 +1140,10 @@ class LibraryOps:
             "undo_of": op.undo_of,
             "undone_by": op.undone_by,
             "error": op.error,
-            "files": sum(1 for it in op.items if it.kind == "file"),
+            # fichiers touchés, sans compter les noms provisoires de l'ordre (deux pas par fichier)
+            "files": sum(
+                1 for it in op.items if it.kind in ("file", "meta") and ".galadriel-ordre-" not in (it.src or "")
+            ),
             "photos": len(data.get("photos", [])) + len(deleted.get("photos", [])),
             "undoable": undoable,
             "purged": op.purged,

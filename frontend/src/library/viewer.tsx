@@ -408,6 +408,16 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
                   {detail.folder.rel_path || "Bibliothèque"}
                 </a>
               </dd>
+              {canEdit && (
+                <>
+                  <dt>Historique</dt>
+                  <dd>
+                    <a href={href({ name: "history", photo: detail.uid })} onClick={p.onClose}>
+                      Modifications de cette photo
+                    </a>
+                  </dd>
+                </>
+              )}
             </dl>
           </>
         )}

@@ -12,7 +12,11 @@ import {
   type TagRef,
   type TagResult,
 } from "./api";
+import { OpDialog } from "./OpDialog";
+import { ops, type OpInfo, type OpKind } from "./ops";
+import "./ops.css";
 import { useInfinite, usePager } from "./pager";
+import { Reorder } from "./Reorder";
 import { TagPicker } from "./TagPicker";
 import { Tile } from "./Tile";
 import { useViewer } from "./viewer";
@@ -49,7 +53,10 @@ export function Folders({ id, version }: { id?: number; version: number }) {
   const [items, setItems] = useState<PhotoItem[]>([]);
   const [picker, setPicker] = useState<null | "selection" | "folder">(null);
   const [busy, setBusy] = useState(false);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ text: string; undo?: number } | null>(null);
+  const [dialog, setDialog] = useState<Exclude<OpKind, "reorder"> | null>(null);
+  const [reordering, setReordering] = useState(false);
+  const menu = useRef<HTMLDetailsElement>(null);
   const anchor = useRef<number | null>(null);
 
   useEffect(() => {
@@ -88,7 +95,7 @@ export function Folders({ id, version }: { id?: number; version: number }) {
 
   const report = (r: TagResult, what: string) => {
     const fail = r.failed.length ? ` ; ${r.failed.length} échec(s) : ${r.failed[0].error}` : "";
-    setToast(`${what} : ${photos(r.updated).toLowerCase()} mises à jour${fail}.`);
+    setToast({ text: `${what} : ${photos(r.updated).toLowerCase()} mises à jour${fail}.` });
   };
 
   const apply = async (target: { uids: string[] } | { folder: number }, add: TagRef[], remove: TagRef[], what: string) => {
@@ -99,10 +106,53 @@ export function Folders({ id, version }: { id?: number; version: number }) {
       setSelected(new Set());
       setRefresh((n) => n + 1);
     } catch (e) {
-      setToast((e as Error).message);
+      setToast({ text: (e as Error).message });
     } finally {
       setBusy(false);
     }
+  };
+
+  // Après une opération sur les fichiers : notification avec « Annuler », puis le dossier où elle mène.
+  const done = (op: OpInfo) => {
+    setDialog(null);
+    setReordering(false);
+    setSelected(new Set());
+    setToast({ text: `${op.summary} : fait.`, undo: op.undoable ? op.id : undefined });
+    setRefresh((n) => n + 1);
+    if (op.kind === "delete_folder" && detail) location.hash = href({ name: "folder", id: detail.parent_id ?? root?.id ?? detail.id });
+    else if (op.target_id && op.target_id !== current) location.hash = href({ name: "folder", id: op.target_id });
+  };
+
+  const undoLast = async (id: number) => {
+    setBusy(true);
+    try {
+      await ops.undo(id);
+      setToast({ text: "Opération annulée." });
+      setRefresh((n) => n + 1);
+    } catch (e) {
+      setToast({ text: (e as Error).message });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Menu « Dossier ▾ » : fermé par un clic ailleurs ou Échap.
+  useEffect(() => {
+    const close = (e: Event) => {
+      const m = menu.current;
+      if (m?.open && (e instanceof KeyboardEvent ? e.key === "Escape" : !m.contains(e.target as Node))) m.open = false;
+    };
+    addEventListener("mousedown", close);
+    addEventListener("keydown", close);
+    return () => {
+      removeEventListener("mousedown", close);
+      removeEventListener("keydown", close);
+    };
+  }, []);
+
+  const open = (kind: Exclude<OpKind, "reorder">) => {
+    if (menu.current) menu.current.open = false;
+    setDialog(kind);
   };
 
   const removeFolderTag = (t: FolderDetail["tags"][number]) => {
@@ -190,21 +240,85 @@ export function Folders({ id, version }: { id?: number; version: number }) {
                     <option value="name">Tri : nom</option>
                   </select>
                 </label>
-                <button className="btn primary" onClick={() => setPicker("folder")} disabled={busy || detail.total === 0}>
-                  Taguer tout le dossier
-                </button>
+                {canEdit && (
+                  <button className="btn primary" onClick={() => setPicker("folder")} disabled={busy || detail.total === 0}>
+                    Taguer tout le dossier
+                  </button>
+                )}
+                {canEdit && (
+                  <details className="fd-menu" ref={menu}>
+                    <summary className="btn" aria-label="Actions sur le dossier">
+                      Dossier ▾
+                    </summary>
+                    <div className="fd-menu-list" role="menu">
+                      <button role="menuitem" onClick={() => open("create_folder")}>
+                        Nouveau sous-dossier…
+                      </button>
+                      {detail.rel_path !== "" && (
+                        <>
+                          <button role="menuitem" onClick={() => open("rename_folder")}>
+                            Renommer…
+                          </button>
+                          <button role="menuitem" onClick={() => open("move_folder")}>
+                            Déplacer…
+                          </button>
+                          <button role="menuitem" onClick={() => open("merge_folders")}>
+                            Fusionner dans un autre dossier…
+                          </button>
+                        </>
+                      )}
+                      {detail.rel_path !== "" && detail.count > 1 && (
+                        <button
+                          role="menuitem"
+                          onClick={() => {
+                            if (menu.current) menu.current.open = false;
+                            setReordering(true);
+                          }}
+                        >
+                          Changer l'ordre des photos…
+                        </button>
+                      )}
+                      <a role="menuitem" href={href({ name: "history", folder: detail.id })}>
+                        Historique du dossier
+                      </a>
+                      {detail.rel_path !== "" && (
+                        <>
+                          <hr />
+                          <button role="menuitem" className="danger" onClick={() => open("delete_folder")}>
+                            Supprimer le dossier…
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </details>
+                )}
               </div>
             </div>
 
             {toast && (
               <div className="toast" role="status">
-                {toast}
+                {toast.text}
+                {toast.undo !== undefined && (
+                  <button className="undo" onClick={() => undoLast(toast.undo!)} disabled={busy}>
+                    Annuler
+                  </button>
+                )}
                 <button aria-label="Fermer" onClick={() => setToast(null)}>
                   ×
                 </button>
               </div>
             )}
 
+            {reordering ? (
+              <Reorder
+                folder={detail.id}
+                name={detail.name}
+                tile={SIZES[size] ?? SIZES[2]}
+                onDone={done}
+                onCancel={() => setReordering(false)}
+              />
+            ) : (
+            <>
             {detail.children.length > 0 && (
               <div className="subfolders">
                 {detail.children.map((c) => (
@@ -232,9 +346,15 @@ export function Folders({ id, version }: { id?: number; version: number }) {
               onItems={setItems}
               onToggle={toggle}
             />
+            </>
+            )}
           </>
         )}
       </main>
+
+      {dialog && detail && folders && (
+        <OpDialog kind={dialog} folder={detail} folders={folders} uids={[...selected]} onDone={done} onClose={() => setDialog(null)} />
+      )}
 
       {canEdit && selected.size > 0 && (
         <div className="selbar" role="toolbar" aria-label="Actions sur la sélection">
@@ -244,8 +364,11 @@ export function Folders({ id, version }: { id?: number; version: number }) {
           <button className="btn primary" onClick={() => setPicker("selection")} disabled={busy}>
             Ajouter un tag
           </button>
-          <button className="btn" disabled title="Modification par lot de la date et du lieu : homelab#400">
-            Modifier la date et le lieu
+          <button className="btn" onClick={() => setDialog("move_photos")} disabled={busy}>
+            Déplacer vers…
+          </button>
+          <button className="btn danger" onClick={() => setDialog("delete_photos")} disabled={busy}>
+            Supprimer…
           </button>
           <button className="btn" onClick={() => setSelected(new Set(items.map((i) => i.uid)))}>
             Tout sélectionner
