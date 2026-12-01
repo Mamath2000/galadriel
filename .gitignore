@@ -10,3 +10,5 @@ data/
 .env.local
 .ruff_cache/
 data-images/
+build/
+dist/
