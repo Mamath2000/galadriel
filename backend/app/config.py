@@ -33,6 +33,8 @@ class Settings:
     cookie_secure: bool | None = None
     # Adresse EXACTE du proxy inverse devant l'API : seul lui peut dicter l'adresse (X-Forwarded-For) et le schéma.
     trust_proxy: str = ""
+    # Corbeille de la bibliothèque : une suppression reste restaurable ce nombre de jours (homelab#423).
+    trash_days: float = 30
     # Émet un nouveau mot de passe superadmin au démarrage (récupération), valable 15 min.
     reset_superadmin: bool = False
 
@@ -58,4 +60,5 @@ class Settings:
             cookie_secure=_tri(os.environ.get("GALADRIEL_COOKIE_SECURE")),
             trust_proxy=os.environ.get("GALADRIEL_TRUST_PROXY", "").strip(),
             reset_superadmin=os.environ.get("GALADRIEL_RESET_SUPERADMIN", "").lower() == "true",
+            trash_days=float(os.environ.get("GALADRIEL_TRASH_DAYS", "30")),
         )

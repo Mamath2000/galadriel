@@ -16,10 +16,12 @@ le substitue. Après écriture, chaque fichier est relu et la photo recalculée 
 from __future__ import annotations
 
 import os
+import re
 import threading
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path, PurePosixPath
+from typing import Protocol
 
 from sqlalchemy import exists, select
 
@@ -247,8 +249,16 @@ def plan(library: Path, photos: list[Photo]) -> list[Target]:
     return out
 
 
-def write(db: Database, library: Path, photo_ids: list[int], change: Change, exiftool: str = "exiftool") -> WriteResult:
-    """Écrit `change` dans les fichiers des photos, les relit, puis met l'index à jour."""
+def write(
+    db: Database,
+    library: Path,
+    photo_ids: list[int],
+    change: Change,
+    exiftool: str = "exiftool",
+    journal: Journal | None = None,
+) -> WriteResult:
+    """Écrit `change` dans les fichiers des photos, les relit, puis met l'index à jour. `journal` : relève les valeurs
+    d'avant (champs touchés seulement) pour pouvoir annuler, puis inscrit l'opération (library.ops, homelab#423)."""
     change = change.normalized()
     if change.empty():
         raise WriteError("rien à modifier")
@@ -263,8 +273,11 @@ def write(db: Database, library: Path, photo_ids: list[int], change: Change, exi
         with db.session() as s:
             targets = plan(library, list(s.scalars(select(Photo).where(Photo.id.in_(photo_ids)))))
         with ExifTool(exiftool) as et:
+            before = journal.snapshot(et, library, targets, change) if journal else None
             for i in range(0, len(targets), BATCH):
                 _batch(db, library, et, targets[i : i + BATCH], change, result)
+            if journal and before is not None:
+                journal.record(et, library, targets, before, change, result)
         with db.session() as s:
             _drop_orphans(s, [n for _, n in change.remove])
     finally:
@@ -279,8 +292,62 @@ def apply_tags(
     add: list[tuple[TagCategory, str]],
     remove: list[tuple[TagCategory, str]],
     exiftool: str = "exiftool",
+    journal: Journal | None = None,
 ) -> WriteResult:
-    return write(db, library, photo_ids, Change(add=add, remove=remove), exiftool)
+    return write(db, library, photo_ids, Change(add=add, remove=remove), exiftool, journal)
+
+
+class Journal(Protocol):
+    """Journal des modifications (library.ops.EditJournal)."""
+
+    def snapshot(self, et: ExifTool, library: Path, targets: list[Target], change: Change) -> dict: ...
+
+    def record(
+        self, et: ExifTool, library: Path, targets: list[Target], before: dict, change: Change, result: WriteResult
+    ) -> None: ...
+
+
+_TAG_ARG = re.compile(r"^-([A-Za-z][A-Za-z0-9-]*(?::[A-Za-z][A-Za-z0-9-]*)?)[-+]?=")
+
+
+def touched_tags(change: Change, in_file: bool) -> list[str]:
+    """Champs exiftool que `change` écrit (pour relever leur valeur avant écriture, et les rétablir)."""
+    names = []
+    for arg in change.args(in_file):
+        m = _TAG_ARG.match(arg)
+        if m and m.group(1).lower() != "codedcharacterset":
+            names.append(m.group(1))
+    return list(dict.fromkeys(names))
+
+
+def refresh(db: Database, library: Path, photo_ids: list[int], et: ExifTool) -> None:
+    """Relit les fichiers des photos et recalcule leur entrée dans l'index, comme le scan."""
+    with db.session() as s:
+        targets = plan(library, list(s.scalars(select(Photo).where(Photo.id.in_(photo_ids)))))
+    targets = [t for t in targets if t.src.is_file()]
+    metas = et.read([t.src for t in targets])
+    side_paths = [t.sidecar for t in targets if t.sidecar is not None and t.sidecar.is_file()]
+    sides = dict(zip(side_paths, et.read(side_paths), strict=True))
+    refresher = Scanner(db, library, library, make_thumbs=False)
+    with db.session() as s:
+        folders: dict = {}
+        tags: dict = {}
+        for t, meta in zip(targets, metas, strict=True):
+            side = t.sidecar if t.sidecar in sides else None
+            p = s.get(Photo, t.photo_id)
+            st = t.src.stat()
+            side_st = side.stat() if side else None
+            entry = Entry(
+                rel=PurePosixPath(p.rel_path),
+                path=t.src,
+                size=st.st_size,
+                mtime_ns=st.st_mtime_ns,
+                raw_rel=p.raw_path,
+                sidecar=side,
+                sidecar_mtime_ns=side_st.st_mtime_ns if side_st else None,
+            )
+            with s.no_autoflush:
+                refresher.fill(s, p, entry, merge_sidecar(meta, sides.get(side, {}) if side else {}), folders, tags)
 
 
 def _batch(db: Database, library: Path, et: ExifTool, targets: list[Target], change: Change, result: WriteResult):

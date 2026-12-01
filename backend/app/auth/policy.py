@@ -77,6 +77,11 @@ _add("admin", "PUT,DELETE", "/api/library/albums/{album_id}")
 _add("admin", "PATCH", "/api/library/photos/{uid}")
 _add("admin", "PUT,DELETE", "/api/library/photos/{uid}/favorite")
 
+# Opérations sur les fichiers (dossiers, ordre, corbeille, annulation) et leur journal : admin (homelab#421-423).
+_add("admin", "GET", "/api/library/ops")
+_add("admin", "POST", "/api/library/ops", "/api/library/ops/preview")
+_add("admin", "POST", "/api/library/ops/{op_id}/undo", "/api/library/ops/{op_id}/undo/preview")
+
 # Atelier d'import : admin (il manipule les fichiers bruts de la boîte d'arrivée).
 _add(
     "admin",

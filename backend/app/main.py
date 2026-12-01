@@ -25,6 +25,8 @@ from .geo.recent import RecentPlaces
 from .library import Scanner
 from .library.api import create_router as library_router
 from .library.job import ScanJob
+from .library.ops import LibraryOps
+from .library.ops_api import create_router as ops_router
 from .metadata import exiftool_available
 
 
@@ -54,9 +56,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     scan_job = ScanJob(lambda: Scanner(db, settings.library, settings.thumbs))
     app.state.scan_job = scan_job
-    app.include_router(
-        library_router(db, settings.library, settings.thumbs, settings.data / "library-previews", scan_job)
+
+    # Opérations sur les fichiers (homelab#421-423) : une opération interrompue par un arrêt est défaite au démarrage.
+    ops = LibraryOps(
+        db,
+        settings.library,
+        settings.thumbs,
+        settings.data / "library-previews",
+        trash_days=settings.trash_days,
+        reindex=lambda rels: Scanner(db, settings.library, settings.thumbs).index_files(rels),
     )
+    if settings.library.is_dir():
+        ops.recover()
+        ops.maybe_purge()
+    app.include_router(
+        library_router(
+            db, settings.library, settings.thumbs, settings.data / "library-previews", scan_job, journal=ops.journal
+        )
+    )
+    app.state.ops = ops
+    app.include_router(ops_router(ops))
 
     atelier = Atelier(settings.atelier)
     previews = Previews(settings.data / "atelier-previews")

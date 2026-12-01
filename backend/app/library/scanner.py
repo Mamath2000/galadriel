@@ -83,10 +83,11 @@ def _skip_dir(name: str) -> bool:
     return name.startswith(".") or name in _SKIP_DIRS
 
 
-def walk(root: Path) -> Iterator[Entry]:
-    """Photos de la bibliothèque, dossier par dossier, en ordre stable."""
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if not _skip_dir(d))
+def walk(root: Path, start: Path | None = None, recursive: bool = True) -> Iterator[Entry]:
+    """Photos de la bibliothèque, dossier par dossier, en ordre stable. `start` : sous-dossier de `root` à parcourir
+    (chemins toujours relatifs à `root`) ; `recursive=False` : ce dossier seulement."""
+    for dirpath, dirnames, filenames in os.walk(start or root):
+        dirnames[:] = sorted(d for d in dirnames if not _skip_dir(d)) if recursive else []
         here = Path(dirpath)
         files = {f.lower(): f for f in filenames if not f.startswith(".") and "\n" not in f}
         groups: dict[str, list[str]] = {}
@@ -302,6 +303,37 @@ class Scanner:
             progress(stats)
         return stats
 
+    def index_files(self, rels: list[str]) -> ScanStats:
+        """(Ré)indexe des photos précises, par exemple remises en place depuis la corbeille (library.ops).
+
+        Les miniatures manquantes sont refaites tout de suite jusqu'à 200 photos ; au-delà, par le prochain scan.
+        """
+        stats = ScanStats()
+        wanted = set(rels)
+        entries: list[Entry] = []
+        for folder in sorted({str(PurePosixPath(r).parent) for r in wanted}):
+            start = self.library if folder in ("", ".") else self.library / folder
+            entries += [e for e in walk(self.library, start, recursive=False) if e.rel.as_posix() in wanted]
+        with self.db.session() as s:
+            known = set(
+                s.scalars(select(Photo.rel_path).where(Photo.rel_path.in_([e.rel.as_posix() for e in entries])))
+            )
+        jobs: list[tuple[Path, str]] = []
+        with ExifTool(self.exiftool) as et:
+            for i in range(0, len(entries), self.batch):
+                jobs += self._index_batch(et, entries[i : i + self.batch], dict.fromkeys(known), stats)
+        missing = [(src, uid) for src, uid in jobs if not thumbs.has_thumbs(self.thumbs_root, uid)]
+        if len(missing) <= 200:
+            for src, uid in missing:
+                try:
+                    thumbs.make_thumbs(src, self.thumbs_root, uid)
+                    stats.thumbs += 1
+                except Exception as e:  # noqa: BLE001 - miniature refaite au prochain scan
+                    stats.error(f"miniature impossible : {src} ({e})")
+        stats.complete = True
+        stats.finished_at = datetime.now().replace(microsecond=0).isoformat()
+        return stats
+
     # --- lots ---
 
     def _index_batch(self, et: ExifTool, entries: list[Entry], known: dict, stats: ScanStats) -> list[tuple[Path, str]]:
@@ -395,15 +427,16 @@ class Scanner:
                 for uid in s.scalars(select(Photo.uid).where(Photo.rel_path.in_(chunk))):
                     thumbs.remove_thumbs(self.thumbs_root, uid)
                 removed += s.execute(delete(Photo).where(Photo.rel_path.in_(chunk))).rowcount or 0
-            # Dossiers devenus vides (sans photo ni sous-dossier), en remontant l'arborescence.
+            # Dossiers devenus vides (sans photo ni sous-dossier), en remontant l'arborescence ; un dossier vide qui
+            # existe encore sur disque (créé depuis l'interface, library.ops) reste dans l'index.
             while True:
                 child = aliased(Folder)
-                empty = select(Folder.id).where(
+                empty = select(Folder.id, Folder.rel_path).where(
                     Folder.rel_path != "",
                     ~exists().where(Photo.folder_id == Folder.id),
                     ~exists().where(child.parent_id == Folder.id),
                 )
-                ids = list(s.scalars(empty))
+                ids = [fid for fid, rel in s.execute(empty) if not (self.library / rel).is_dir()]
                 if not ids:
                     break
                 s.execute(delete(Folder).where(Folder.id.in_(ids)))

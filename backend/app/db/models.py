@@ -301,3 +301,63 @@ class AuthSession(Base):
     user_agent: Mapped[str | None] = mapped_column(String(256))
 
     user: Mapped[User] = relationship(back_populates="sessions")
+
+
+class OpStatus(enum.StrEnum):
+    RUNNING = "running"  # en cours (ou interrompue : annulée au démarrage suivant)
+    DONE = "done"
+    FAILED = "failed"  # échouée, revenue à l'état précédent
+    UNDONE = "undone"  # annulée par une opération `undo`
+
+
+class LibraryOp(Base):
+    """Opération sur les fichiers de la bibliothèque (homelab#421, #422, #423) : journal, annulation, corbeille.
+
+    Comme les comptes, ce journal n'existe que dans la base : il ne se reconstruit pas depuis les fichiers.
+    `data` (JSON) garde ce qu'il faut pour annuler : correspondance des chemins dans l'index, photos supprimées et leurs
+    favoris, valeurs des métadonnées avant une modification.
+    """
+
+    __tablename__ = "library_op"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(32))
+    status: Mapped[OpStatus] = mapped_column(_enum(OpStatus, "op_status"))
+    summary: Mapped[str] = mapped_column(String(500))
+    username: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # Annulation : l'opération `undo` qui a annulé celle-ci, et pour une `undo`, l'opération annulée.
+    undone_by: Mapped[int | None] = mapped_column(ForeignKey("library_op.id", ondelete="SET NULL"))
+    undo_of: Mapped[int | None] = mapped_column(ForeignKey("library_op.id", ondelete="SET NULL"))
+    # Corbeille vidée (délai de conservation dépassé) : l'opération ne peut plus être annulée.
+    purged: Mapped[bool] = mapped_column(default=False, server_default=false())
+    error: Mapped[str | None] = mapped_column(Text)
+    data: Mapped[str] = mapped_column(Text, default="{}")
+
+    items: Mapped[list[LibraryOpItem]] = relationship(
+        back_populates="op", order_by="LibraryOpItem.seq", passive_deletes=True
+    )
+
+
+class LibraryOpItem(Base):
+    """Un pas d'une opération, dans l'ordre d'exécution. Chemins relatifs à la bibliothèque, séparateur `/`.
+
+    `file` / `dir` : déplacement ou renommage de `src` vers `dst` ; `mkdir` / `rmdir` : création / retrait de `dst` ;
+    `meta` : métadonnées écrites dans le fichier `dst`. `size` / `mtime_ns` : état du fichier après l'opération, vérifié
+    avant une annulation (un fichier modifié depuis n'est pas touché).
+    """
+
+    __tablename__ = "library_op_item"
+    __table_args__ = (Index("ix_library_op_item_src", "src"), Index("ix_library_op_item_dst", "dst"))
+
+    op_id: Mapped[int] = mapped_column(ForeignKey("library_op.id", ondelete="CASCADE"), primary_key=True)
+    seq: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(8))
+    src: Mapped[str | None] = mapped_column(String(1024))
+    dst: Mapped[str] = mapped_column(String(1024))
+    size: Mapped[int | None] = mapped_column(BigInteger)
+    mtime_ns: Mapped[int | None] = mapped_column(BigInteger)
+    done: Mapped[bool] = mapped_column(default=False, server_default=false())
+
+    op: Mapped[LibraryOp] = relationship(back_populates="items")

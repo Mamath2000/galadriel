@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import os
 import threading
+from collections.abc import Callable
 from datetime import date, datetime
 from pathlib import Path
 from typing import Literal
@@ -63,6 +64,7 @@ def _cursor_decode(cursor: str) -> tuple[str, int]:
 def _photo_item(p: Photo) -> dict:
     return {
         "uid": p.uid,
+        "name": p.rel_path.rsplit("/", 1)[-1],  # nom du fichier (ordre d'un dossier, homelab#422)
         "taken_at": p.taken_at.isoformat() if p.taken_at else None,
         "precision": p.date_precision.value if p.date_precision else None,
         "width": p.width,
@@ -237,10 +239,23 @@ def _folder_counts(s: Session):
 
 
 def create_router(
-    db: Database, library: Path, thumbs_root: Path, previews: Path, scan_job: ScanJob | None = None
+    db: Database,
+    library: Path,
+    thumbs_root: Path,
+    previews: Path,
+    scan_job: ScanJob | None = None,
+    journal: Callable[[str | None, str], writer.Journal] | None = None,
 ) -> APIRouter:
+    """`journal(utilisateur, résumé)` : inscrit les modifications de métadonnées au journal des opérations, pour
+    pouvoir les annuler (library.ops, homelab#423)."""
     r = APIRouter(prefix="/api/library", tags=["bibliothèque"])
     preview_lock = threading.Lock()
+
+    def journal_for(request: Request, summary: str) -> writer.Journal | None:
+        if journal is None:
+            return None
+        user = getattr(request.state, "user", None)
+        return journal(user.username if user else None, summary)
 
     def get_photo(s: Session, uid: str) -> Photo:
         p = s.scalar(select(Photo).where(Photo.uid == uid)) if uid.isalnum() and len(uid) == 16 else None
@@ -323,6 +338,7 @@ def create_router(
         place: bool = False,
         imprecise: bool = False,
         sort: Literal["date", "name"] = "date",
+        direct: bool = Query(False, description="avec `folder` : ce dossier seulement, sans ses sous-dossiers"),
         cursor: str | None = None,
         limit: int = Query(200, ge=1, le=500),
     ):
@@ -337,7 +353,11 @@ def create_router(
         if tag is not None:
             q = q.where(exists().where(PhotoTag.photo_id == Photo.id, PhotoTag.tag_id == tag))
         with db.session() as s:
-            if folder is not None and (cond := _in_folder(s, folder)) is not None:
+            if folder is not None and direct:
+                if s.get(Folder, folder) is None:
+                    raise HTTPException(404, "dossier introuvable")
+                q = q.where(Photo.folder_id == folder)
+            elif folder is not None and (cond := _in_folder(s, folder)) is not None:
                 q = q.where(cond)
             if album is not None:
                 a = s.get(Album, album)
@@ -418,7 +438,7 @@ def create_router(
         }
 
     @r.post("/tags/apply")
-    def apply(req: TagRequest):
+    def apply(req: TagRequest, request: Request):
         """Ajoute et retire des tags sur des photos (identifiants) ou sur tout un dossier (sous-dossiers compris).
 
         Les tags sont écrits dans les fichiers (XMP), relus, puis repris par l'index.
@@ -431,10 +451,14 @@ def create_router(
             if req.folder is not None:
                 cond = _in_folder(s, req.folder)
                 ids = list(s.scalars(select(Photo.id).where(*([cond] if cond is not None else []))))
+                where = f"du dossier « {s.get(Folder, req.folder).rel_path or 'racine'} »"
             else:
                 ids = list(s.scalars(select(Photo.id).where(Photo.uid.in_(req.uids))))
                 if len(ids) != len(set(req.uids)):
                     raise HTTPException(404, "photo introuvable")
+                where = ""
+        changes = [f"+{t.name}" for t in req.add] + [f"−{t.name}" for t in req.remove]
+        summary = f"Tags {', '.join(changes)} sur {len(ids)} photo{'s' if len(ids) > 1 else ''} {where}".strip()
         try:
             result = writer.apply_tags(
                 db,
@@ -442,6 +466,7 @@ def create_router(
                 ids,
                 add=[(t.category, t.name) for t in req.add],
                 remove=[(t.category, t.name) for t in req.remove],
+                journal=journal_for(request, summary),
             )
         except writer.WriteError as e:
             raise HTTPException(422, str(e)) from None
@@ -582,7 +607,7 @@ def create_router(
             }
 
     @r.patch("/photos/{uid}")
-    def edit_photo(uid: str, req: PhotoEdit):
+    def edit_photo(uid: str, req: PhotoEdit, request: Request):
         """Modifie la date, le lieu ou la description d'une photo : écrit dans le fichier (XMP), relu, puis indexé."""
         if scan_job is not None and scan_job.running:
             raise HTTPException(409, "un scan est en cours")
@@ -593,9 +618,14 @@ def create_router(
             description=req.description if "description" in given else writer.UNSET,
         )
         with db.session() as s:
-            pid = get_photo(s, uid).id
+            photo = get_photo(s, uid)
+            pid, name = photo.id, photo.rel_path.rsplit("/", 1)[-1]
+        fields = {"date": "la date", "place": "le lieu", "description": "la description"}
+        what = ", ".join(v for k, v in fields.items() if k in given)
         try:
-            result = writer.write(db, library, [pid], change)
+            result = writer.write(
+                db, library, [pid], change, journal=journal_for(request, f"Modification de {what} : {name}")
+            )
         except writer.WriteError as e:
             raise HTTPException(422, str(e)) from None
         except BlockingIOError as e:

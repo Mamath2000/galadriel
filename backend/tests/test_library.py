@@ -253,6 +253,9 @@ def test_incremental_rescan(db, library, tmp_path):
     with db.session() as s:
         gone_uid = photo(s, "2005/2005 - Noël/IMG_1.jpg").uid
     gone.unlink()
+    # dossier vidé puis retiré du disque : il quitte l'index (vide mais présent sur disque, il resterait affiché)
+    gone.parent.rmdir()
+    gone.parent.parent.rmdir()
 
     st = sc.scan()
     assert (st.added, st.updated, st.unchanged, st.removed, st.thumbs) == (1, 2, 4, 1, 4)
