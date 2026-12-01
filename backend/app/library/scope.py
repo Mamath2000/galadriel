@@ -33,6 +33,7 @@ class Scope:
     folder_ids: tuple[int, ...] = ()
     tag_ids: tuple[int, ...] = ()
     hide_gps: bool = False  # partage : ni coordonnées GPS dans les réponses, ni dans les fichiers servis
+    allow_download: bool = False  # partage : téléchargement des JPEG autorisé (jamais les RAW ni les originaux)
 
     @property
     def empty(self) -> bool:

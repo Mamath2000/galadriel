@@ -52,6 +52,35 @@ changement est inscrit à l'audit (table `audit_event`).
 | `GET` / `PUT /api/users/{id}/scope` (admin) | Lire / remplacer le périmètre d'un viewer : `{"folders": [ids], "tags": [ids]}` ; la réponse donne le nombre de photos visibles ; `409` pour un administrateur |
 | `GET /api/account/scope` | Pour l'interface : le compte est-il restreint, et combien de photos voit-il |
 
+## Partages
+
+Un **partage** ouvre des dossiers (sous-dossiers compris) et / ou des tags **en lecture seule** à des comptes `viewer` nommés
+et, en option, à qui connaît un **lien secret** (Partages, menu du haut, administrateur seulement).
+
+| Réglage | Effet |
+|---|---|
+| Périmètre | dossiers **et** tags, au moins un ; aperçu du nombre de photos avant création |
+| Personnes | comptes `viewer` nommés ; chacun ne voit que ses partages (`GET /api/shares/mine`) |
+| Lien secret | facultatif, jeton long ; mot de passe (6 caractères au moins) et date d'expiration facultatifs |
+| Téléchargement | JPEG en pleine taille ; jamais les RAW ni les originaux ; refusé par défaut |
+| Lieu exact | « masqué » : plus de coordonnées GPS, ni dans les réponses ni dans les fichiers servis (copie sans GPS) |
+| Expiration, actif | un partage expiré ou désactivé ne s'ouvre plus ; l'administrateur peut toujours le consulter (aperçu) |
+| Révoquer | supprime le partage, ses accès, son lien et les ouvertures en cours, tout de suite |
+
+- **Le périmètre d'un partage ouvre ses photos quel que soit le périmètre de compte de la personne** : un viewer sans
+  périmètre propre voit quand même ses partages.
+- **Le jeton du lien n'est jamais gardé** (seulement son empreinte), n'est montré qu'à la création ou au
+  renouvellement, et n'apparaît ni dans les journaux ni dans l'audit : le lien est `/#/partage/<jeton>`, et la partie
+  après `#` n'est jamais envoyée au serveur ; l'ouverture (`POST /api/shared/open`) le reçoit dans le corps.
+  Un nouveau lien ou une suppression du lien ferme les ouvertures en cours. Les essais ratés sont limités par adresse.
+- La consultation d'un partage (`/api/shared/{id}/…`) est la même que celle de la bibliothèque, **sans ses routes d'écriture**,
+  sans albums ni favoris, limitée au périmètre du partage (`404` hors périmètre). Accès : administrateur, compte nommé,
+  ou cookie d'un lien secret encore valable, contrôlés à chaque requête.
+- Audit (table `audit_event`) : création, modification, révocation, lien, et accès (au plus un par heure et par partage).
+
+L'écran de la galerie vue par le destinataire (`#/partage/<jeton>`, « Mes partages ») n'est pas encore fait : il est prévu
+avec la galerie de partage et le mode présentation.
+
 ## Premier démarrage
 
 Sur une base sans compte, l'application crée le compte `superadmin` et écrit son mot de passe **à usage unique** dans ses

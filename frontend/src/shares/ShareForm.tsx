@@ -1,0 +1,279 @@
+import { useEffect, useMemo, useState } from "react";
+import type { Me } from "../auth/api";
+import { fmt, library, photos, type FolderInfo, type TagInfo } from "../library/api";
+import { Tile } from "../library/Tile";
+import { href } from "../router";
+import { shares, type ScopePreview, type Share } from "./api";
+import { LinkReveal } from "./Shares";
+import "./shares.css";
+
+/** Créer ou modifier un partage : périmètre (dossiers, tags), nom, personnes, lien secret, options, aperçu. */
+export function ShareForm({ id, folder }: { id?: number; folder?: number }) {
+  const [folders, setFolders] = useState<FolderInfo[]>([]);
+  const [tags, setTags] = useState<TagInfo[]>([]);
+  const [viewers, setViewers] = useState<Me[]>([]);
+  const [loaded, setLoaded] = useState(id === undefined);
+  const [existing, setExisting] = useState<Share | null>(null);
+
+  const [name, setName] = useState("");
+  const [description, setDescription] = useState("");
+  const [pickedFolders, setPickedFolders] = useState<number[]>(folder !== undefined ? [folder] : []);
+  const [pickedTags, setPickedTags] = useState<number[]>([]);
+  const [users, setUsers] = useState<number[]>([]);
+  const [expiresOn, setExpiresOn] = useState("");
+  const [active, setActive] = useState(true);
+  const [allowDownload, setAllowDownload] = useState(false);
+  const [hideGps, setHideGps] = useState(false);
+  const [secretOn, setSecretOn] = useState(false);
+  const [password, setPassword] = useState("");
+  const [secretExpires, setSecretExpires] = useState("");
+
+  const [preview, setPreview] = useState<ScopePreview | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [token, setToken] = useState<string | null>(null); // lien secret, montré une fois
+  const [done, setDone] = useState(false);
+
+  useEffect(() => {
+    Promise.all([library.folders(), library.tags(), shares.viewers(), id !== undefined ? shares.get(id) : Promise.resolve(null)])
+      .then(([f, t, v, s]) => {
+        setFolders(f);
+        setTags(t);
+        setViewers(v);
+        if (s) {
+          setExisting(s);
+          setName(s.name);
+          setDescription(s.description ?? "");
+          setPickedFolders(s.folders.map((x) => x.id));
+          setPickedTags(s.tags.map((x) => x.id));
+          setUsers(s.people.map((x) => x.id));
+          setExpiresOn(s.expires_on ?? "");
+          setActive(s.active);
+          setAllowDownload(s.allow_download);
+          setHideGps(s.hide_gps);
+        } else if (folder !== undefined) {
+          const f0 = f.find((x) => x.id === folder);
+          if (f0) setName(f0.name || "Archives");
+        }
+        setLoaded(true);
+      })
+      .catch((e) => setError((e as Error).message));
+  }, [id, folder]);
+
+  // Aperçu du périmètre, recalculé quand il change.
+  useEffect(() => {
+    setPreview(null);
+    if (pickedFolders.length === 0 && pickedTags.length === 0) return;
+    let live = true;
+    const t = window.setTimeout(() => {
+      shares.preview(pickedFolders, pickedTags).then((p) => live && setPreview(p)).catch((e) => live && setError((e as Error).message));
+    }, 250);
+    return () => {
+      live = false;
+      window.clearTimeout(t);
+    };
+  }, [pickedFolders, pickedTags]);
+
+  const folderById = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders]);
+  const tagById = useMemo(() => new Map(tags.map((t) => [t.id, t])), [tags]);
+  const valid = name.trim() !== "" && (pickedFolders.length > 0 || pickedTags.length > 0);
+
+  const save = async () => {
+    if (!valid) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const body = {
+        name,
+        description: description.trim() || null,
+        folders: pickedFolders,
+        tags: pickedTags,
+        users,
+        expires_on: expiresOn || null,
+        active,
+        allow_download: allowDownload,
+        hide_gps: hideGps,
+      };
+      if (id === undefined) {
+        const r = await shares.create({ ...body, secret: secretOn ? { password: password || null, expires_on: secretExpires || null } : null });
+        if (r.link_token) setToken(r.link_token);
+        else location.hash = href({ name: "shares" });
+        setDone(true);
+      } else {
+        await shares.update(id, body);
+        location.hash = href({ name: "shares" });
+      }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const secretNow = async (fn: () => Promise<string | null>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const t = await fn();
+      if (t) setToken(t);
+      if (id !== undefined) setExisting(await shares.get(id));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const flabel = (f: FolderInfo) => f.rel_path || "Archives (toute la bibliothèque)";
+  if (!loaded) return <main className="page shares-page">{error && <p className="error">{error}</p>}</main>;
+  return (
+    <main className="page shares-page">
+      <nav className="breadcrumb" aria-label="Fil d'Ariane">
+        <a href={href({ name: "shares" })}>Partages</a> <span aria-hidden="true">›</span> <span aria-current="page">{id === undefined ? "Nouveau partage" : existing?.name}</span>
+      </nav>
+      <div className="page-head"><div><h1>{id === undefined ? "Nouveau partage" : "Modifier le partage"}</h1></div></div>
+      {error && <p className="error" role="alert">{error}</p>}
+      {token && <LinkReveal token={token} onClose={() => { setToken(null); if (done) location.hash = href({ name: "shares" }); }} />}
+
+      <div className="share-layout">
+        <form className="share-form" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+          <fieldset>
+            <legend>1 · Périmètre</legend>
+            <p className="hint">Les photos des dossiers (sous-dossiers compris) <strong>et</strong> celles qui portent l'un des tags. Une photo n'est comptée qu'une fois.</p>
+            <div className="scope-chips">
+              {pickedFolders.map((fid) => (
+                <span key={`f${fid}`} className="scope-chip"><span className="kind">Dossier</span> {folderById.get(fid) ? flabel(folderById.get(fid)!) : fid}
+                  <button type="button" aria-label={`Retirer ${folderById.get(fid)?.rel_path ?? fid}`} onClick={() => setPickedFolders(pickedFolders.filter((x) => x !== fid))}>×</button></span>
+              ))}
+              {pickedTags.map((tid) => (
+                <span key={`t${tid}`} className="scope-chip"><span className="kind">Tag</span> {tagById.get(tid)?.name ?? tid}
+                  <button type="button" aria-label={`Retirer ${tagById.get(tid)?.name ?? tid}`} onClick={() => setPickedTags(pickedTags.filter((x) => x !== tid))}>×</button></span>
+              ))}
+              {pickedFolders.length + pickedTags.length === 0 && <span className="hint">Rien pour l'instant : ajoutez un dossier ou un tag.</span>}
+            </div>
+            <div className="share-fields">
+              <label>Ajouter un dossier
+                <select value="" onChange={(e) => e.target.value && setPickedFolders([...pickedFolders, Number(e.target.value)])}>
+                  <option value="">Choisir un dossier…</option>
+                  {folders.filter((f) => !pickedFolders.includes(f.id) && f.total > 0).sort((a, b) => a.rel_path.localeCompare(b.rel_path, "fr")).map((f) => (
+                    <option key={f.id} value={f.id}>{flabel(f)} ({fmt(f.total)})</option>
+                  ))}
+                </select>
+              </label>
+              <label>Ajouter un tag
+                <select value="" onChange={(e) => e.target.value && setPickedTags([...pickedTags, Number(e.target.value)])}>
+                  <option value="">Choisir un tag…</option>
+                  {tags.filter((t) => !pickedTags.includes(t.id) && t.count > 0).map((t) => (
+                    <option key={t.id} value={t.id}>{t.name} ({fmt(t.count)})</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          </fieldset>
+
+          <fieldset>
+            <legend>2 · Nom</legend>
+            <label>Nom du partage<input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} required /></label>
+            <label>Description (vue par les personnes qui reçoivent le partage)
+              <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} />
+            </label>
+          </fieldset>
+
+          <fieldset>
+            <legend>3 · Qui peut voir</legend>
+            <div className="share-people-pick">
+              <span className="scope-label">Personnes (comptes « lecteur »)</span>
+              <div className="scope-chips">
+                {users.map((uid) => {
+                  const u = viewers.find((v) => v.id === uid);
+                  return (
+                    <span key={uid} className="scope-chip">{u ? u.name || u.username : `compte ${uid}`}
+                      <button type="button" aria-label={`Retirer ${u?.username ?? uid}`} onClick={() => setUsers(users.filter((x) => x !== uid))}>×</button></span>
+                  );
+                })}
+                {users.length === 0 && <span className="hint">Personne</span>}
+              </div>
+              <select aria-label="Ajouter une personne" value="" onChange={(e) => e.target.value && setUsers([...users, Number(e.target.value)])}>
+                <option value="">+ ajouter une personne…</option>
+                {viewers.filter((v) => !users.includes(v.id)).map((v) => <option key={v.id} value={v.id}>{v.name || v.username}</option>)}
+              </select>
+              <span className="hint">Chaque personne se connecte avec son compte et ne voit que ses partages. Les comptes se créent dans Administration.</span>
+            </div>
+
+            {id === undefined ? (
+              <div className="share-secret-pick">
+                <label className="check"><input type="checkbox" checked={secretOn} onChange={(e) => setSecretOn(e.target.checked)} /> Ajouter un lien secret</label>
+                <span className="hint">Pour quelqu'un qui n'a pas de compte. Le lien est long et impossible à deviner ; il n'est affiché qu'une fois, après la création.</span>
+                {secretOn && (
+                  <div className="share-fields">
+                    <label>Mot de passe (facultatif)<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" /></label>
+                    <label>Le lien expire le (facultatif)<input type="date" value={secretExpires} onChange={(e) => setSecretExpires(e.target.value)} /></label>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="share-secret-pick">
+                <span className="scope-label">Lien secret</span>
+                {existing?.secret.enabled ? (
+                  <>
+                    <span className="hint">Actif{existing.secret.password ? ", protégé par un mot de passe" : ""}{existing.secret.expires_on ? `, valable jusqu'au ${existing.secret.expires_on}` : ""}. Il ne peut pas être relu : créez-en un nouveau pour le retrouver.</span>
+                    <div className="row">
+                      <button type="button" className="btn small" disabled={busy} onClick={() => secretNow(async () => (await shares.rotateSecret(id, {})).link_token)}>Nouveau lien</button>
+                      <button type="button" className="btn small danger" disabled={busy} onClick={() => secretNow(async () => { await shares.dropSecret(id); return null; })}>Supprimer le lien</button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <span className="hint">Aucun lien secret.</span>
+                    <div className="share-fields">
+                      <label>Mot de passe (facultatif)<input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" /></label>
+                      <label>Expire le (facultatif)<input type="date" value={secretExpires} onChange={(e) => setSecretExpires(e.target.value)} /></label>
+                    </div>
+                    <div className="row">
+                      <button type="button" className="btn small" disabled={busy} onClick={() => secretNow(async () => (await shares.rotateSecret(id, { password: password || null, expires_on: secretExpires || null })).link_token)}>Créer un lien secret</button>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+          </fieldset>
+
+          <fieldset>
+            <legend>4 · Options</legend>
+            <label className="check"><input type="checkbox" checked={allowDownload} onChange={(e) => setAllowDownload(e.target.checked)} />
+              <span><strong>Autoriser le téléchargement</strong><span className="hint">Les JPEG en pleine taille ; jamais les RAW ni les originaux.</span></span></label>
+            <label className="check"><input type="checkbox" checked={hideGps} onChange={(e) => setHideGps(e.target.checked)} />
+              <span><strong>Ne pas montrer le lieu exact</strong><span className="hint">Le nom du lieu reste affiché, mais pas les coordonnées GPS (ni à l'écran, ni dans les fichiers servis).</span></span></label>
+            <label className="check"><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} />
+              <span><strong>Partage actif</strong><span className="hint">Décoché : plus personne n'y accède, sans le supprimer.</span></span></label>
+            <label className="narrow">Le partage expire le (facultatif)<input type="date" value={expiresOn} onChange={(e) => setExpiresOn(e.target.value)} /></label>
+          </fieldset>
+
+          <div className="share-actions">
+            <a className="btn" href={href({ name: "shares" })}>Annuler</a>
+            <button className="btn primary" type="submit" disabled={!valid || busy || done}>{id === undefined ? "Créer le partage" : "Enregistrer"}</button>
+          </div>
+        </form>
+
+        <aside className="share-preview" aria-label="Aperçu du périmètre">
+          <h2>Ce qui sera partagé</h2>
+          {preview ? (
+            <>
+              <div className="big">{fmt(preview.photos)} <span>{preview.photos > 1 ? "photos" : "photo"}</span></div>
+              <div className="share-covers">{preview.cover.map((u) => <Tile key={u} uid={u} />)}</div>
+              <dl>
+                {preview.first_year !== null && <><dt>de {preview.first_year} à {preview.last_year}</dt><dd /></>}
+                <dt>avec un lieu</dt><dd>{fmt(preview.with_place)}</dd>
+                <dt>avec des coordonnées GPS</dt><dd>{fmt(preview.with_gps)}</dd>
+                <dt>sans date</dt><dd className={preview.undated ? "warn" : ""}>{fmt(preview.undated)}</dd>
+              </dl>
+              {preview.undated > 0 && <p className="hint">{photos(preview.undated)} sans date : rangées à la fin de la galerie.</p>}
+            </>
+          ) : (
+            <p className="hint">{pickedFolders.length + pickedTags.length ? "Calcul…" : "Choisissez un dossier ou un tag."}</p>
+          )}
+        </aside>
+      </div>
+    </main>
+  );
+}

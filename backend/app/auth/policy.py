@@ -6,6 +6,7 @@ explicite, et `tests/test_auth_policy.py` échoue tant qu'une route de l'API n'e
 Niveaux :
   public    sans session : santé, connexion, état de l'authentification
   session   tout compte connecté (le superadmin aussi) : son compte, son mot de passe, ses sessions
+  shared    un partage : la garde du partage décide (compte nommé, administrateur ou cookie d'un lien secret)
   viewer    lecture de la bibliothèque : `viewer` et `admin` (jamais le superadmin)
   accounts  gestion des comptes : `admin` et `superadmin`
   admin     tout le reste : `admin` seulement (écritures, atelier, originaux, modification et suppression de comptes)
@@ -20,7 +21,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-Level = Literal["public", "session", "viewer", "accounts", "admin"]
+Level = Literal["public", "session", "shared", "viewer", "accounts", "admin"]
 
 # (méthode, motif de route) -> niveau
 ROUTES: dict[tuple[str, str], Level] = {}
@@ -40,6 +41,38 @@ _add("session", "GET", "/api/auth/me", "/api/account/sessions")
 _add("session", "DELETE", "/api/account/sessions/{session_id}")
 
 _add("session", "GET", "/api/account/scope")
+
+# Partages (homelab#426, #427). L'ouverture d'un lien secret est publique : le jeton est dans le corps, le mot de passe
+# et la limitation des essais sont contrôlés par la route. Les routes `/api/shared/{id}/*` laissent la garde du
+# partage décider (compte nommé, administrateur, cookie d'un lien) ; elles ne font que lire.
+_add("public", "POST", "/api/shared/open")
+_add(
+    "shared",
+    "GET",
+    *(
+        f"/api/shared/{{share_id}}/{part}"
+        for part in (
+            "info",
+            "summary",
+            "years",
+            "years/{year}",
+            "photos",
+            "photos/{uid}",
+            "photos/{uid}/thumb/{size}",
+            "photos/{uid}/image",
+            "photos/{uid}/download",
+            "folders",
+            "folders/{folder_id}",
+            "tags",
+            "search",
+        )
+    ),
+)
+_add("viewer", "GET", "/api/shares/mine")
+_add("admin", "GET,POST", "/api/shares")
+_add("admin", "POST", "/api/shares/preview")
+_add("admin", "GET,PATCH,DELETE", "/api/shares/{share_id}")
+_add("admin", "POST,DELETE", "/api/shares/{share_id}/secret")
 
 _add("accounts", "GET,POST", "/api/users")
 _add("accounts", "POST", "/api/users/{user_id}/reset-password")
@@ -141,7 +174,7 @@ def authorize(profile: str, method: str, route: str) -> bool:
     level = level_of(method, route)
     if level is None:
         return False
-    if level in ("public", "session"):
+    if level in ("public", "session", "shared"):
         return True
     if level == "accounts":
         return profile in ("admin", "superadmin")

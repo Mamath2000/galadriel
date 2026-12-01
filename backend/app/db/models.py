@@ -28,6 +28,7 @@ from sqlalchemy import (
     UniqueConstraint,
     false,
     func,
+    true,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -303,6 +304,65 @@ class UserScope(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"), index=True)
     folder_id: Mapped[int | None] = mapped_column(ForeignKey("folder.id", ondelete="CASCADE"))
     tag_id: Mapped[int | None] = mapped_column(ForeignKey("tag.id", ondelete="CASCADE"))
+
+
+class Share(Base):
+    """Partage (homelab#426, #427) : des dossiers et / ou des tags ouverts, en lecture seule, à des comptes nommés
+    et, en option, à qui connaît un lien secret. Le jeton du lien n'est jamais gardé : seulement son empreinte."""
+
+    __tablename__ = "share"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    name: Mapped[str] = mapped_column(String(120))
+    description: Mapped[str | None] = mapped_column(Text)
+    created_by: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    # Fin de validité (exclusive, UTC) ; vide = sans expiration.
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime)
+    active: Mapped[bool] = mapped_column(default=True, server_default=true())
+    allow_download: Mapped[bool] = mapped_column(default=False, server_default=false())
+    hide_gps: Mapped[bool] = mapped_column(default=False, server_default=false())
+    # Lien secret facultatif : empreinte SHA-256 du jeton, mot de passe (scrypt) et fin de validité facultatifs.
+    secret_hash: Mapped[str | None] = mapped_column(String(64), index=True)
+    secret_password_hash: Mapped[str | None] = mapped_column(String(255))
+    secret_expires_at: Mapped[datetime | None] = mapped_column(DateTime)
+    last_access_at: Mapped[datetime | None] = mapped_column(DateTime)
+    access_count: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+
+    scope: Mapped[list[ShareScope]] = relationship(cascade="all, delete-orphan", passive_deletes=True)
+    people: Mapped[list[ShareUser]] = relationship(cascade="all, delete-orphan", passive_deletes=True)
+
+
+class ShareScope(Base):
+    """Périmètre d'un partage : un dossier (sous-dossiers compris) ou un tag."""
+
+    __tablename__ = "share_scope"
+    __table_args__ = (CheckConstraint("(folder_id IS NULL) <> (tag_id IS NULL)", name="folder_xor_tag"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    share_id: Mapped[int] = mapped_column(ForeignKey("share.id", ondelete="CASCADE"), index=True)
+    folder_id: Mapped[int | None] = mapped_column(ForeignKey("folder.id", ondelete="CASCADE"))
+    tag_id: Mapped[int | None] = mapped_column(ForeignKey("tag.id", ondelete="CASCADE"))
+
+
+class ShareUser(Base):
+    """Compte nommé qui a accès à un partage."""
+
+    __tablename__ = "share_user"
+
+    share_id: Mapped[int] = mapped_column(ForeignKey("share.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"), primary_key=True)
+
+
+class ShareGrant(Base):
+    """Accès ouvert avec un lien secret : l'identifiant est l'empreinte du jeton du cookie."""
+
+    __tablename__ = "share_grant"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    share_id: Mapped[int] = mapped_column(ForeignKey("share.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
 
 
 class AuditEvent(Base):

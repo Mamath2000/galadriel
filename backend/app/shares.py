@@ -1,0 +1,492 @@
+"""Partages (homelab#426, #427) : des dossiers et / ou des tags ouverts en lecture seule à des comptes nommés et, en
+option, à qui connaît un lien secret.
+
+- `/api/shares/*` (admin) : créer, modifier, lister avec statut, révoquer, lien secret ;
+- `/api/shares/mine` : les partages ouverts au compte connecté ;
+- `/api/shared/open` : ouvre un lien secret (jeton et mot de passe dans le **corps** de la requête, jamais dans une
+  adresse : le lien est `/#/partage/<jeton>`, la partie après `#` n'est jamais envoyée au serveur ni journalisée) ;
+- `/api/shared/{id}/*` : la consultation (`library.api` en lecture seule) limitée au périmètre du partage.
+
+Accès à un partage = administrateur (aperçu), ou compte nommé du partage, ou cookie d'un lien secret encore valable.
+Un partage désactivé, expiré ou supprimé coupe tout de suite : les contrôles se font à chaque requête.
+Le jeton du lien n'est jamais gardé (seulement son empreinte) et n'apparaît ni dans les journaux ni dans l'audit.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+from datetime import UTC, date, datetime, timedelta
+
+from fastapi import APIRouter, HTTPException, Request, Response
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
+
+from .audit import record
+from .auth.api import client_ip, cookie_secure
+from .auth.limits import FailureLimiter, ip_key
+from .auth.passwords import hash_password, random_token, verify_password
+from .config import Settings
+from .db import Database
+from .db.models import (
+    Folder,
+    Photo,
+    PhotoTag,
+    Share,
+    ShareGrant,
+    ShareScope,
+    ShareUser,
+    Tag,
+    User,
+    UserProfile,
+)
+from .library.scope import Scope
+
+GRANT_HOURS = 12  # durée d'une ouverture par lien secret (cookie), sauf fin de validité plus proche
+TOUCH_EVERY = timedelta(hours=1)  # « dernier accès » et audit d'un accès nommé : au plus une fois par heure
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
+def _sha256(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def cookie_name(share_id: int) -> str:
+    return f"galadriel_share_{share_id}"
+
+
+def status_of(share: Share, now: datetime) -> str:
+    if not share.active:
+        return "disabled"
+    if share.expires_at is not None and share.expires_at <= now:
+        return "expired"
+    return "active"
+
+
+def _end_of_day(day: date | None) -> datetime | None:
+    """Fin de validité (exclusive) d'un partage qui expire « le » jour donné : jusqu'à la fin de ce jour, UTC."""
+    return datetime(day.year, day.month, day.day) + timedelta(days=1) if day else None
+
+
+def _parse_day(value: str | None, what: str) -> date | None:
+    if value is None or not value.strip():
+        return None
+    try:
+        return date.fromisoformat(value.strip())
+    except ValueError:
+        raise HTTPException(422, f"{what} : date au format AAAA-MM-JJ") from None
+
+
+def _on(expires: datetime | None) -> str | None:
+    return (expires - timedelta(days=1)).date().isoformat() if expires else None
+
+
+class SecretBody(BaseModel):
+    password: str | None = Field(default=None, max_length=200)
+    expires_on: str | None = None
+
+
+class ShareBody(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=2000)
+    folders: list[int] = Field(default=[], max_length=500)
+    tags: list[int] = Field(default=[], max_length=500)
+    users: list[int] = Field(default=[], max_length=500)
+    expires_on: str | None = None
+    active: bool = True
+    allow_download: bool = False
+    hide_gps: bool = False
+    secret: SecretBody | None = None  # création seulement ; ensuite POST /api/shares/{id}/secret
+
+
+class SharePatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=120)
+    description: str | None = Field(default=None, max_length=2000)
+    folders: list[int] | None = Field(default=None, max_length=500)
+    tags: list[int] | None = Field(default=None, max_length=500)
+    users: list[int] | None = Field(default=None, max_length=500)
+    expires_on: str | None = None
+    active: bool | None = None
+    allow_download: bool | None = None
+    hide_gps: bool | None = None
+
+
+class PreviewBody(BaseModel):
+    folders: list[int] = Field(default=[], max_length=500)
+    tags: list[int] = Field(default=[], max_length=500)
+
+
+class OpenBody(BaseModel):
+    token: str = Field(max_length=300)
+    password: str | None = Field(default=None, max_length=200)
+
+
+def _scope(share: Share) -> Scope:
+    return Scope(
+        restricted=True,
+        folder_ids=tuple(sorted(r.folder_id for r in share.scope if r.folder_id is not None)),
+        tag_ids=tuple(sorted(r.tag_id for r in share.scope if r.tag_id is not None)),
+        hide_gps=share.hide_gps,
+        allow_download=share.allow_download,
+    )
+
+
+class Shares:
+    def __init__(self, db: Database, settings: Settings):
+        self.db = db
+        self.settings = settings
+        # Échecs d'ouverture d'un lien : même limitation que la connexion, par adresse.
+        self.limiter = FailureLimiter(free=5, base_delay=2.0, max_delay=300.0, window=900.0)
+
+    # --- accès ----------------------------------------------------------------------------------------------------
+    def guard(self, request: Request, share_id: int) -> None:
+        """Dépendance des routes `/api/shared/{share_id}/*` : vérifie l'accès et pose le périmètre de la requête."""
+        now = utcnow()
+        user: User | None = getattr(request.state, "user", None)
+        admin = user is not None and user.profile is UserProfile.ADMIN
+        audit: tuple[str, str, int] | None = None
+        with self.db.session() as s:
+            share = s.get(Share, share_id)
+            if share is None:
+                raise HTTPException(404, "partage introuvable")
+            if not admin:
+                if status_of(share, now) != "active":
+                    raise HTTPException(404, "partage introuvable")
+                allowed = user is not None and s.get(ShareUser, (share_id, user.id)) is not None
+                via_link = False
+                if not allowed:
+                    via_link = self._grant_ok(s, share, request.cookies.get(cookie_name(share_id)), now)
+                if not (allowed or via_link):
+                    raise HTTPException(
+                        404 if user is not None else 401, "partage introuvable" if user else "unauthorized"
+                    )
+                if share.last_access_at is None or now - share.last_access_at >= TOUCH_EVERY:
+                    audit = self._touch(share, now, user.username if allowed and user else None)
+            request.state.scope = _scope(share)
+            request.state.share = {"id": share.id, "name": share.name, "admin_preview": admin}
+        if audit:  # hors de la session : l'audit écrit dans sa propre transaction
+            record(self.db, audit[0], "access", audit[1], audit[2])
+
+    @staticmethod
+    def _touch(share: Share, now: datetime, username: str | None) -> tuple[str, str, int]:
+        """Date du dernier accès et nombre d'accès ; rend de quoi l'inscrire à l'audit une fois la session fermée."""
+        share.last_access_at = now
+        share.access_count = (share.access_count or 0) + 1
+        return username or "(lien secret)", f"Accès au partage « {share.name} »", share.id
+
+    @staticmethod
+    def _grant_ok(s, share: Share, token: str | None, now: datetime) -> bool:
+        if not token or share.secret_hash is None:
+            return False
+        if share.secret_expires_at is not None and share.secret_expires_at <= now:
+            return False
+        grant = s.get(ShareGrant, _sha256(token))
+        return grant is not None and grant.share_id == share.id and grant.expires_at > now
+
+    def open_link(self, request: Request, response: Response, body: OpenBody) -> dict:
+        """Ouvre un lien secret : cookie d'accès au partage, renvoie ce qu'il faut pour afficher la galerie."""
+        ip = ip_key(client_ip(request, self.settings))
+        wait = self.limiter.check(ip)
+        if wait > 0:
+            raise HTTPException(429, "too_many_attempts", headers={"Retry-After": str(int(wait) + 1)})
+        now = utcnow()
+        digest = _sha256(body.token.strip())
+        with self.db.session() as s:
+            share = s.scalar(select(Share).where(Share.secret_hash == digest))
+            # comparaison à temps constant de l'empreinte trouvée (défense en profondeur)
+            if share is None or not hmac.compare_digest(share.secret_hash or "", digest):
+                self.limiter.fail(ip)
+                raise HTTPException(403, "invalid_link")
+            if status_of(share, now) != "active" or (share.secret_expires_at and share.secret_expires_at <= now):
+                self.limiter.fail(ip)
+                raise HTTPException(403, "invalid_link")
+            if share.secret_password_hash:
+                if not body.password:
+                    raise HTTPException(401, "password_required")
+                if not verify_password(body.password, share.secret_password_hash):
+                    self.limiter.fail(ip)
+                    raise HTTPException(403, "invalid_link")
+            self.limiter.reset(ip)
+            token = random_token()
+            ends = now + timedelta(hours=GRANT_HOURS)
+            if share.secret_expires_at is not None:
+                ends = min(ends, share.secret_expires_at)
+            if share.expires_at is not None:
+                ends = min(ends, share.expires_at)
+            s.add(ShareGrant(id=_sha256(token), share_id=share.id, created_at=now, expires_at=ends))
+            for old in s.scalars(select(ShareGrant).where(ShareGrant.expires_at <= now)):
+                s.delete(old)  # ménage des ouvertures périmées
+            audit = self._touch(share, now, None)
+            out = self.public_info(share)
+            share_id = share.id
+        record(self.db, audit[0], "access", audit[1], audit[2])
+        response.set_cookie(
+            cookie_name(share_id),
+            token,
+            httponly=True,
+            samesite="strict",
+            secure=cookie_secure(request, self.settings),
+            path=f"/api/shared/{share_id}",
+            expires=ends.replace(tzinfo=UTC),
+        )
+        return out
+
+    @staticmethod
+    def public_info(share: Share) -> dict:
+        """Ce que voit la personne qui reçoit le partage (jamais le créateur du lien, ni le périmètre exact)."""
+        return {
+            "id": share.id,
+            "name": share.name,
+            "description": share.description,
+            "allow_download": share.allow_download,
+            "hide_gps": share.hide_gps,
+            "expires_on": _on(share.expires_at),
+        }
+
+    # --- description pour l'administration --------------------------------------------------------------------------
+    def describe(self, s, share: Share, now: datetime) -> dict:
+        scope = _scope(share)
+        cond = scope.where(s)
+        photos = s.scalar(select(func.count()).select_from(Photo).where(*cond)) or 0
+        folders = []
+        for f in s.scalars(select(Folder).where(Folder.id.in_(scope.folder_ids)).order_by(Folder.rel_path)):
+            n = s.scalar(select(func.count()).select_from(Photo).where(*Scope(True, (f.id,)).where(s))) or 0
+            folders.append({"id": f.id, "rel_path": f.rel_path, "name": f.name or "Archives", "count": n})
+        tags = []
+        for t in s.scalars(select(Tag).where(Tag.id.in_(scope.tag_ids)).order_by(Tag.category, Tag.name)):
+            n = s.scalar(select(func.count()).select_from(PhotoTag).where(PhotoTag.tag_id == t.id)) or 0
+            tags.append({"id": t.id, "name": t.name, "category": t.category.value, "count": n})
+        people = [
+            {"id": u.id, "username": u.username, "name": u.name}
+            for u in s.scalars(
+                select(User).join(ShareUser, ShareUser.user_id == User.id).where(ShareUser.share_id == share.id)
+            )
+        ]
+        return {
+            "id": share.id,
+            "name": share.name,
+            "description": share.description,
+            "created_by": share.created_by,
+            "created_at": share.created_at.isoformat(),
+            "status": status_of(share, now),
+            "active": share.active,
+            "expires_on": _on(share.expires_at),
+            "allow_download": share.allow_download,
+            "hide_gps": share.hide_gps,
+            "photos": photos,
+            "folders": folders,
+            "tags": tags,
+            "people": people,
+            "secret": {
+                "enabled": share.secret_hash is not None,
+                "password": share.secret_password_hash is not None,
+                "expires_on": _on(share.secret_expires_at),
+            },
+            "last_access_at": share.last_access_at.isoformat() if share.last_access_at else None,
+            "access_count": share.access_count or 0,
+        }
+
+
+def create_router(shares: Shares) -> tuple[APIRouter, APIRouter, APIRouter]:
+    """Trois routeurs : administration (`/api/shares`), ouverture d'un lien (`/api/shared/open`) et ce que voit le
+    destinataire (`/api/shared/{id}/info`, protégé par `shares.guard`)."""
+    db = shares.db
+    admin = APIRouter(tags=["partages"])
+    public = APIRouter(tags=["partages"])
+    shared = APIRouter(tags=["partages"])
+
+    def actor(request: Request) -> str | None:
+        user = getattr(request.state, "user", None)
+        return user.username if user else None
+
+    def load(s, share_id: int) -> Share:
+        share = s.get(Share, share_id)
+        if share is None:
+            raise HTTPException(404, "partage introuvable")
+        return share
+
+    def check_ids(s, body_folders: list[int], body_tags: list[int], body_users: list[int]) -> None:
+        folders, tags, users = sorted(set(body_folders)), sorted(set(body_tags)), sorted(set(body_users))
+        if set(s.scalars(select(Folder.id).where(Folder.id.in_(folders)))) != set(folders):
+            raise HTTPException(422, "dossier inconnu")
+        if set(s.scalars(select(Tag.id).where(Tag.id.in_(tags)))) != set(tags):
+            raise HTTPException(422, "tag inconnu")
+        ok = set(s.scalars(select(User.id).where(User.id.in_(users), User.profile == UserProfile.VIEWER)))
+        if ok != set(users):
+            raise HTTPException(422, "seuls les comptes viewer peuvent recevoir un partage")
+
+    def set_scope(share: Share, folders: list[int], tags: list[int], users: list[int]) -> None:
+        if not folders and not tags:
+            raise HTTPException(422, "un partage ouvre au moins un dossier ou un tag")
+        share.scope = [ShareScope(folder_id=f) for f in sorted(set(folders))] + [
+            ShareScope(tag_id=t) for t in sorted(set(tags))
+        ]
+        share.people = [ShareUser(user_id=u) for u in sorted(set(users))]
+
+    def new_secret(share: Share, body: SecretBody) -> str:
+        if body.password is not None and body.password != "" and len(body.password) < 6:
+            raise HTTPException(422, "mot de passe du lien : 6 caractères au moins")
+        token = random_token(32)
+        share.secret_hash = _sha256(token)
+        share.secret_password_hash = hash_password(body.password) if body.password else None
+        share.secret_expires_at = _end_of_day(_parse_day(body.expires_on, "expiration du lien"))
+        return token
+
+    @admin.get("/api/shares")
+    def list_shares():
+        now = utcnow()
+        with db.session() as s:
+            rows = list(s.scalars(select(Share).order_by(Share.created_at.desc(), Share.id.desc())))
+            return [shares.describe(s, x, now) for x in rows]
+
+    @admin.get("/api/shares/mine")
+    def mine(request: Request):
+        """Les partages ouverts à ce compte (actifs, non expirés), pour sa page d'accueil de partage."""
+        user = request.state.user
+        now = utcnow()
+        out = []
+        with db.session() as s:
+            q = select(Share).join(ShareUser, ShareUser.share_id == Share.id).where(ShareUser.user_id == user.id)
+            for x in s.scalars(q.order_by(Share.name)):
+                if status_of(x, now) != "active":
+                    continue
+                photos = s.scalar(select(func.count()).select_from(Photo).where(*_scope(x).where(s))) or 0
+                out.append({**shares.public_info(x), "photos": photos})
+        return out
+
+    @admin.post("/api/shares/preview")
+    def preview(body: PreviewBody):
+        """Ce qu'ouvrirait ce périmètre : nombre de photos, couvertures, lieux et coordonnées, sans date."""
+        scope = Scope(
+            restricted=True, folder_ids=tuple(sorted(set(body.folders))), tag_ids=tuple(sorted(set(body.tags)))
+        )
+        with db.session() as s:
+            check_ids(s, body.folders, body.tags, [])
+            cond = scope.where(s)
+            n = lambda *extra: s.scalar(select(func.count()).select_from(Photo).where(*cond, *extra)) or 0  # noqa: E731
+            lo, hi = s.execute(select(func.min(Photo.year), func.max(Photo.year)).where(*cond)).one()
+            covers = list(s.scalars(select(Photo.uid).where(*cond).order_by(Photo.uid).limit(6)))
+            return {
+                "photos": n(),
+                "cover": covers,
+                "first_year": lo,
+                "last_year": hi,
+                "with_place": n(Photo.place.is_not(None)),
+                "with_gps": n(Photo.lat.is_not(None)),
+                "undated": n(Photo.year.is_(None)),
+            }
+
+    @admin.post("/api/shares", status_code=201)
+    def create(body: ShareBody, request: Request):
+        now = utcnow()
+        with db.session() as s:
+            check_ids(s, body.folders, body.tags, body.users)
+            share = Share(
+                name=" ".join(body.name.split()),
+                description=(body.description or "").strip() or None,
+                created_by=actor(request),
+                created_at=now,
+                expires_at=_end_of_day(_parse_day(body.expires_on, "expiration")),
+                active=body.active,
+                allow_download=body.allow_download,
+                hide_gps=body.hide_gps,
+            )
+            set_scope(share, body.folders, body.tags, body.users)
+            token = new_secret(share, body.secret) if body.secret is not None else None
+            s.add(share)
+            s.flush()
+            out = shares.describe(s, share, now)
+        record(db, actor(request), "share", f"Partage créé : « {out['name']} » ({out['photos']} photos)", out["id"])
+        # Le jeton n'est rendu qu'ici (jamais relisible) ; le lien est `<adresse du site>/#/partage/<jeton>`.
+        return {**out, "link_token": token}
+
+    @admin.get("/api/shares/{share_id}")
+    def get_share(share_id: int):
+        with db.session() as s:
+            return shares.describe(s, load(s, share_id), utcnow())
+
+    @admin.patch("/api/shares/{share_id}")
+    def update(share_id: int, body: SharePatch, request: Request):
+        now = utcnow()
+        given = body.model_fields_set
+        with db.session() as s:
+            share = load(s, share_id)
+            if "name" in given and body.name:
+                share.name = " ".join(body.name.split())
+            if "description" in given:
+                share.description = (body.description or "").strip() or None
+            if "expires_on" in given:
+                share.expires_at = _end_of_day(_parse_day(body.expires_on, "expiration"))
+            for field in ("active", "allow_download", "hide_gps"):
+                if field in given and getattr(body, field) is not None:
+                    setattr(share, field, getattr(body, field))
+            if given & {"folders", "tags", "users"}:
+                folders = (
+                    body.folders
+                    if "folders" in given and body.folders is not None
+                    else [r.folder_id for r in share.scope if r.folder_id is not None]
+                )
+                tags = (
+                    body.tags
+                    if "tags" in given and body.tags is not None
+                    else [r.tag_id for r in share.scope if r.tag_id is not None]
+                )
+                users = body.users if "users" in given and body.users is not None else [u.user_id for u in share.people]
+                check_ids(s, folders, tags, users)
+                set_scope(share, folders, tags, users)
+            s.flush()
+            out = shares.describe(s, share, now)
+        what = ", ".join(sorted(given)) or "rien"
+        record(db, actor(request), "share", f"Partage modifié : « {out['name']} » ({what})", share_id)
+        return out
+
+    @admin.delete("/api/shares/{share_id}")
+    def revoke(share_id: int, request: Request):
+        """Révocation : le partage disparaît, avec ses accès, son lien et les ouvertures en cours. Immédiat."""
+        with db.session() as s:
+            share = load(s, share_id)
+            name = share.name
+            s.delete(share)
+        record(db, actor(request), "share", f"Partage révoqué : « {name} »", share_id)
+        return {"ok": True}
+
+    @admin.post("/api/shares/{share_id}/secret")
+    def rotate_secret(share_id: int, body: SecretBody, request: Request):
+        """(Re)crée le lien secret : l'ancien cesse de marcher et les ouvertures en cours se ferment."""
+        with db.session() as s:
+            share = load(s, share_id)
+            token = new_secret(share, body)
+            for g in s.scalars(select(ShareGrant).where(ShareGrant.share_id == share.id)):
+                s.delete(g)
+            s.flush()
+            name, secret = share.name, shares.describe(s, share, utcnow())["secret"]
+        record(db, actor(request), "share", f"Lien secret créé pour « {name} »", share_id)
+        return {"link_token": token, "secret": secret}
+
+    @admin.delete("/api/shares/{share_id}/secret")
+    def drop_secret(share_id: int, request: Request):
+        with db.session() as s:
+            share = load(s, share_id)
+            share.secret_hash = share.secret_password_hash = share.secret_expires_at = None
+            for g in s.scalars(select(ShareGrant).where(ShareGrant.share_id == share.id)):
+                s.delete(g)
+            name = share.name
+        record(db, actor(request), "share", f"Lien secret supprimé pour « {name} »", share_id)
+        return {"ok": True}
+
+    @public.post("/api/shared/open")
+    def open_link(body: OpenBody, request: Request, response: Response):
+        return shares.open_link(request, response, body)
+
+    @shared.get("/api/shared/{share_id}/info")
+    def info(share_id: int, request: Request):
+        with db.session() as s:
+            share = load(s, share_id)
+            out = shares.public_info(share)
+        out["admin_preview"] = request.state.share["admin_preview"]
+        return out
+
+    return admin, public, shared

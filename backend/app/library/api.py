@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import base64
 import os
+import shutil
+import subprocess
 import threading
 from collections.abc import Callable
 from datetime import date, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
@@ -121,6 +123,15 @@ def _page(s: Session, q: Select, cursor: str | None, limit: int, sort: str = "da
     return {"items": [_photo_item(p) for p in items[:limit]], "next": nxt}
 
 
+class _Skip:
+    """Remplace le routeur pour les routes absentes d'un partage : le décorateur laisse la fonction telle quelle."""
+
+    def _noop(self, *args, **kwargs):
+        return lambda fn: fn
+
+    get = post = put = patch = delete = _noop
+
+
 def _in_folder(s: Session, folder_id: int):
     f = s.get(Folder, folder_id)
     if f is None:
@@ -129,6 +140,24 @@ def _in_folder(s: Session, folder_id: int):
         return None  # racine : toute la bibliothèque
     sub = select(Folder.id).where(or_(Folder.id == f.id, Folder.rel_path.like(f"{f.rel_path}/%")))
     return Photo.folder_id.in_(sub)
+
+
+def strip_gps(src: Path, out: Path) -> None:
+    """Copie de `src` sans aucune coordonnée GPS (EXIF et XMP), écrite de façon atomique."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(f"{out.stem}.tmp{out.suffix}")
+    shutil.copyfile(src, tmp)
+    try:
+        subprocess.run(
+            ["exiftool", "-q", "-overwrite_original", "-GPS:all=", "-XMP-exif:GPS*=", str(tmp)],
+            check=True,
+            capture_output=True,
+            timeout=60,
+        )
+        os.replace(tmp, out)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _etag(st: os.stat_result) -> str:
@@ -278,10 +307,16 @@ def create_router(
     scan_job: ScanJob | None = None,
     journal: Callable[[str | None, str], writer.Journal] | None = None,
     scopes: Scopes | None = None,
+    *,
+    prefix: str = "/api/library",
+    shared: bool = False,
 ) -> APIRouter:
     """`journal(utilisateur, résumé)` : inscrit les modifications de métadonnées au journal des opérations, pour
     pouvoir les annuler (library.ops, homelab#423)."""
-    r = APIRouter(prefix="/api/library", tags=["bibliothèque"])
+    r = APIRouter(prefix=prefix, tags=["partage" if shared else "bibliothèque"])
+    # Partage (homelab#427) : la même consultation, en lecture seule, limitée au périmètre du partage. Les routes qui
+    # écrivent, les albums, les originaux et les outils d'administration n'y existent pas (`w` ne les enregistre pas).
+    w: Any = _Skip() if shared else r
     preview_lock = threading.Lock()
     scopes = scopes or Scopes(db)
 
@@ -327,7 +362,7 @@ def create_router(
             years = s.execute(select(func.min(Photo.year), func.max(Photo.year)).where(*v)).one()
             albums = [
                 {"id": a.id, "name": a.name}
-                for a in s.scalars(select(Album).order_by(Album.name))
+                for a in ([] if shared else s.scalars(select(Album).order_by(Album.name)))
                 if not v or s.scalar(select(Photo.id).where(queries.album_condition(a), *v).limit(1)) is not None
             ]
         return {
@@ -501,7 +536,7 @@ def create_router(
             "last": _photo_item_date(last),
         }
 
-    @r.post("/tags/apply")
+    @w.post("/tags/apply")
     def apply(req: TagRequest, request: Request):
         """Ajoute et retire des tags sur des photos (identifiants) ou sur tout un dossier (sous-dossiers compris).
 
@@ -538,7 +573,7 @@ def create_router(
             raise HTTPException(409, str(e)) from None
         return result.as_dict()
 
-    @r.get("/undated")
+    @w.get("/undated")
     def undated_queue():
         """File « À dater » : les photos sans date, regroupées par dossier d'origine (plus nombreuses d'abord), avec 4
         photos de couverture et une piste de date d'après les photos datées du même dossier."""
@@ -584,7 +619,7 @@ def create_router(
             total = sum(g["count"] for g in groups)
         return {"total": total, "groups": groups}
 
-    @r.get("/places")
+    @w.get("/places")
     def used_places(q: str = "", limit: int = Query(10, ge=1, le=50)):
         """Lieux déjà utilisés dans la bibliothèque, les plus fréquents d'abord (suggestions de saisie)."""
         key = search.normalize(q) if q.strip() else ""
@@ -599,7 +634,7 @@ def create_router(
         out = [{"place": pl, "count": c} for pl, c in rows if not key or key in search.normalize(pl)]
         return out[:limit]
 
-    @r.post("/edit")
+    @w.post("/edit")
     def edit_many(req: BatchEdit, request: Request):
         """Date et lieu de plusieurs photos (`uids`) ou d'un dossier entier (`folder`), écrits dans les fichiers (XMP ou
         EXIF), relus, puis repris par l'index. Peut conserver les dates et les lieux déjà renseignés. `op_ids` :
@@ -659,7 +694,7 @@ def create_router(
             raise HTTPException(409, str(e)) from None
         return {**done.as_dict(), "skipped": skipped, "op_ids": op_ids}
 
-    @r.get("/albums")
+    @w.get("/albums")
     def albums(request: Request, sort: Literal["name", "count", "recent"] = "name"):
         """Albums avec leur règle, leur nombre de photos, 3 photos de couverture et leur période réelle."""
         with db.session() as s:
@@ -674,7 +709,7 @@ def create_router(
         }[sort]
         return sorted(out, key=key, reverse=sort == "recent")
 
-    @r.get("/albums/{album_id}")
+    @w.get("/albums/{album_id}")
     def album(request: Request, album_id: int):
         with db.session() as s:
             a = s.get(Album, album_id)
@@ -684,7 +719,7 @@ def create_router(
                 raise HTTPException(404, "album introuvable")
             return out
 
-    @r.post("/albums/preview")
+    @w.post("/albums/preview")
     def album_preview(rule: AlbumRule):
         """Ce que donnerait une règle, avant de l'enregistrer : nombre, 8 photos, années et nombre de dossiers."""
         with db.session() as s:
@@ -704,13 +739,13 @@ def create_router(
         s.refresh(a)
         return _album_out(s, a)
 
-    @r.post("/albums", status_code=201)
+    @w.post("/albums", status_code=201)
     def create_album(body: AlbumBody):
         """Crée un album (base seulement : aucun fichier n'est modifié)."""
         with db.session() as s:
             return save_album(s, Album(), body)
 
-    @r.put("/albums/{album_id}")
+    @w.put("/albums/{album_id}")
     def update_album(album_id: int, body: AlbumBody):
         with db.session() as s:
             a = s.get(Album, album_id)
@@ -718,7 +753,7 @@ def create_router(
                 raise HTTPException(404, "album introuvable")
             return save_album(s, a, body)
 
-    @r.delete("/albums/{album_id}", status_code=204)
+    @w.delete("/albums/{album_id}", status_code=204)
     def delete_album(album_id: int):
         """Supprime l'album ; ses tags et les photos ne sont pas touchés."""
         with db.session() as s:
@@ -786,7 +821,7 @@ def create_router(
             albums = [
                 {"id": a.id, "name": a.name}
                 for a in s.scalars(select(Album).options(selectinload(Album.tags)).order_by(Album.name))
-                if s.scalar(queries.album_photos(a).where(Photo.id == p.id).limit(1)) is not None
+                if not shared and s.scalar(queries.album_photos(a).where(Photo.id == p.id).limit(1)) is not None
             ]
             return {
                 "uid": p.uid,
@@ -805,12 +840,12 @@ def create_router(
                 "lat": None if hide_gps else p.lat,
                 "lon": None if hide_gps else p.lon,
                 "tags": [{"id": t.id, "name": t.name, "category": t.category.value} for t in p.tags],
-                "favorite": p.favorite is not None,
+                "favorite": False if shared else p.favorite is not None,
                 "albums": albums,
                 "indexed_at": p.indexed_at.isoformat() if p.indexed_at else None,
             }
 
-    @r.patch("/photos/{uid}")
+    @w.patch("/photos/{uid}")
     def edit_photo(uid: str, req: PhotoEdit, request: Request):
         """Modifie la date, le lieu ou la description d'une photo : écrit dans le fichier (XMP), relu, puis indexé."""
         if scan_job is not None and scan_job.running:
@@ -838,7 +873,7 @@ def create_router(
             raise HTTPException(500, result.failed[0]["error"])
         return photo_detail(request, uid)
 
-    @r.put("/photos/{uid}/favorite", status_code=204)
+    @w.put("/photos/{uid}/favorite", status_code=204)
     def add_favorite(uid: str):
         """Favori : gardé dans la base seulement (sauvegardé par l'export JSON, voir db.backup)."""
         with db.session() as s:
@@ -846,7 +881,7 @@ def create_router(
             if s.get(Favorite, p.id) is None:
                 s.add(Favorite(photo_id=p.id))
 
-    @r.delete("/photos/{uid}/favorite", status_code=204)
+    @w.delete("/photos/{uid}/favorite", status_code=204)
     def remove_favorite(uid: str):
         with db.session() as s:
             p = get_photo(s, uid)
@@ -865,14 +900,19 @@ def create_router(
             raise HTTPException(404, "miniature absente (scan en cours ?)")
         return _file(path, request, "image/webp")
 
-    @r.get("/photos/{uid}/image")
-    def image(uid: str, request: Request):
-        """Image complète affichable : le fichier lui-même s'il est lisible par un navigateur, sinon un JPEG développé
-        une fois puis gardé (RAW, TIFF)."""
-        with db.session() as s:
-            src = source_of(get_photo(s, uid, request))
+    def image_file(p: Photo, scope: Scope) -> tuple[Path, str | None]:
+        """Fichier de l'image à servir (et son type) : le fichier lui-même s'il est lisible par un navigateur, sinon un
+        JPEG développé une fois puis gardé (RAW, TIFF). Partage sans coordonnées : copie sans GPS, gardée aussi."""
+        uid = p.uid
+        src = source_of(p)
         if src.suffix.lower() in BROWSER_EXTS:
-            return _file(src, request)
+            if not scope.hide_gps or src.suffix.lower() not in (".jpg", ".jpeg"):
+                return src, None
+            out = previews / uid[:2] / f"{uid}-sans-gps.jpg"
+            with preview_lock:
+                if not out.is_file() or out.stat().st_mtime_ns < src.stat().st_mtime_ns:
+                    strip_gps(src, out)
+            return out, "image/jpeg"
         out = previews / uid[:2] / f"{uid}.jpg"
         with preview_lock:
             if not out.is_file() or out.stat().st_mtime_ns < src.stat().st_mtime_ns:
@@ -882,9 +922,35 @@ def create_router(
                 tmp = out.with_suffix(".tmp")
                 img.save(tmp, "JPEG", quality=90)
                 os.replace(tmp, out)
-        return _file(out, request, "image/jpeg")
+        return out, "image/jpeg"
 
-    @r.get("/photos/{uid}/original")
+    @r.get("/photos/{uid}/image")
+    def image(uid: str, request: Request):
+        """Image complète affichable (voir `image_file`)."""
+        with db.session() as s:
+            p = get_photo(s, uid, request)
+            s.expunge(p)
+        path, media = image_file(p, scope_of(request))
+        return _file(path, request, media)
+
+    if shared:
+
+        @r.get("/photos/{uid}/download")
+        def download(uid: str, request: Request):
+            """Télécharge la photo en JPEG si le partage l'autorise ; jamais le RAW ni l'original."""
+            scope = scope_of(request)
+            if not scope.allow_download:
+                raise HTTPException(403, "téléchargement non autorisé pour ce partage")
+            with db.session() as s:
+                p = get_photo(s, uid, request)
+                s.expunge(p)
+            path, media = image_file(p, scope)
+            name = p.rel_path.rsplit("/", 1)[-1]
+            if media == "image/jpeg" and not name.lower().endswith((".jpg", ".jpeg")):
+                name = name.rsplit(".", 1)[0] + ".jpg"  # image développée (RAW, TIFF)
+            return _file(path, request, media, filename=name)
+
+    @w.get("/photos/{uid}/original")
     def original(uid: str, request: Request, raw: bool = False):
         """Téléchargement du fichier d'origine (`raw=true` : le RAW associé, s'il existe)."""
         with db.session() as s:

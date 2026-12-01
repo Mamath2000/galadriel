@@ -59,6 +59,9 @@ def test_anonymous_gets_401_everywhere_except_the_public_routes(app):
         r = anonymous.request(method, concrete(pattern))
         if ROUTES[(method, pattern)] == "public":
             assert r.status_code != 401, (method, pattern)
+        elif ROUTES[(method, pattern)] == "shared":
+            # la garde du partage décide : sans accès, 401 (anonyme) ou 404 (partage inconnu), jamais 403 ni 200
+            assert r.status_code in (401, 404), (method, pattern, r.status_code)
         else:
             assert r.status_code == 401, (method, pattern, r.status_code)
 
@@ -68,7 +71,7 @@ def test_viewer_reads_the_library_and_is_refused_everything_else(app):
     for method, pattern in sorted(operations(app) - {LOGOUT}):
         level = ROUTES[(method, pattern)]
         r = viewer.request(method, concrete(pattern))
-        if level in ("public", "session", "viewer"):
+        if level in ("public", "session", "viewer", "shared"):
             assert r.status_code not in (401, 403), (method, pattern, r.status_code)
         else:
             assert r.status_code == 403, (method, pattern, r.status_code)
@@ -88,7 +91,7 @@ def test_superadmin_only_manages_accounts(app):
     for method, pattern in sorted(operations(app) - {LOGOUT}):
         level = ROUTES[(method, pattern)]
         r = superadmin.request(method, concrete(pattern))
-        if level in ("public", "session", "accounts"):
+        if level in ("public", "session", "accounts", "shared"):
             assert r.status_code not in (401, 403), (method, pattern, r.status_code)
         else:
             assert r.status_code == 403, (method, pattern, r.status_code)

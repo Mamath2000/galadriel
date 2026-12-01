@@ -13,6 +13,8 @@ export type Route =
   | { name: "albums"; edit?: number | "new" }
   | { name: "album"; id: number }
   | { name: "history"; folder?: number; photo?: string } // historique des opérations, annulation, corbeille
+  | { name: "shares" } // partages en cours (admin)
+  | { name: "share-form"; id?: number; folder?: number } // créer (depuis un dossier) ou modifier un partage
   | { name: "account" } // mon compte : mot de passe, sessions
   | { name: "accounts" } // administration des comptes
   | { name: "atelier" }
@@ -62,6 +64,11 @@ export function parse(hash: string): Route {
     }
     case "dossiers":
       return { name: "folders" };
+    case "partages": {
+      if (a === "nouveau") return { name: "share-form", folder: num(new URLSearchParams(query).get("dossier") ?? undefined) };
+      const id = num(a);
+      return id ? { name: "share-form", id } : { name: "shares" };
+    }
     case "albums": {
       const e = new URLSearchParams(query).get("modifier");
       return { name: "albums", edit: e === "nouveau" ? "new" : num(e ?? undefined) };
@@ -115,6 +122,10 @@ export function href(r: Route): string {
       const s = q.toString();
       return `#/historique${s ? `?${s}` : ""}`;
     }
+    case "shares":
+      return "#/partages";
+    case "share-form":
+      return r.id !== undefined ? `#/partages/${r.id}` : `#/partages/nouveau${r.folder !== undefined ? `?dossier=${r.folder}` : ""}`;
     case "account":
       return "#/compte";
     case "accounts":

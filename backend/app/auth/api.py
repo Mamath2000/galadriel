@@ -78,6 +78,17 @@ def guard(auth: AuthService, settings: Settings):
             raise HTTPException(403, "forbidden")
         if level == "public":
             return
+        if level == "shared":
+            # La garde du partage décide (dépendance de la route) ; la session, si elle existe, l'identifie.
+            seen = auth.session_user(
+                request.cookies.get(COOKIE),
+                ip=client_ip(request, settings),
+                user_agent=request.headers.get("user-agent"),
+                background=request.headers.get(BACKGROUND_HEADER) == "1",
+            )
+            if seen is not None and not seen[0].must_change_password:
+                request.state.user, request.state.session_id = seen
+            return
         found = auth.session_user(
             request.cookies.get(COOKIE),
             ip=client_ip(request, settings),

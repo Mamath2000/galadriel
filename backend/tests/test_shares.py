@@ -1,0 +1,430 @@
+"""Partages (homelab#426, #427) : gestion, accès par comptes nommés et par lien secret, contrôle côté serveur."""
+
+import logging
+import subprocess
+from datetime import date, timedelta
+
+import pytest
+from conftest import authed
+from fastapi.testclient import TestClient
+from PIL import Image
+from sqlalchemy import select
+from test_scope import SUB, A, B, world  # noqa: F401
+
+from app.db.models import AuditEvent, Share, ShareGrant, ShareUser, User
+
+HASHED = "never"
+
+
+@pytest.fixture
+def env(world):  # noqa: F811
+    app, ids, uids, settings = world
+    # Un vrai fichier JPEG, avec GPS, pour une photo d'Alpha.
+    src = settings.library / A / "a1.jpg"
+    src.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (64, 48), (120, 90, 60)).save(src, "JPEG")
+    subprocess.run(
+        [
+            "exiftool",
+            "-overwrite_original",
+            "-GPSLatitude=47.48",
+            "-GPSLatitudeRef=N",
+            "-GPSLongitude=3.1",
+            "-GPSLongitudeRef=W",
+            "-Make=Samsung",
+            str(src),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    admin = authed(app)
+    claire, paul = authed(app, "viewer", "claire"), authed(app, "viewer", "paul")
+    users = {u["username"]: u["id"] for u in admin.get("/api/users").json()}
+    return {
+        "app": app,
+        "ids": ids,
+        "uids": uids,
+        "settings": settings,
+        "admin": admin,
+        "claire": claire,
+        "paul": paul,
+        "users": users,
+        "anon": TestClient(app),
+        "a1": uids[f"{A}/a1.jpg"],
+        "b2": uids[f"{B}/b2.jpg"],
+    }
+
+
+def make(env, **kw):
+    ids = env["ids"]
+    body = {
+        "name": "Vacances",
+        "folders": [ids[f"folder:{A}"]],
+        "tags": [],
+        "users": [env["users"]["claire"]],
+        **kw,
+    }
+    r = env["admin"].post("/api/shares", json=body)
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+def names(client, sid, **params):
+    out, cursor = [], None
+    while True:
+        r = client.get(f"/api/shared/{sid}/photos", params={**params, **({"cursor": cursor} if cursor else {})})
+        assert r.status_code == 200, r.text
+        out += [i["name"] for i in r.json()["items"]]
+        cursor = r.json()["next"]
+        if not cursor:
+            return sorted(out)
+
+
+# --- gérer les partages (#426) --------------------------------------------------------------------------------------
+
+
+def test_admin_creates_lists_updates_and_revokes(env):
+    admin = env["admin"]
+    share = make(env, description="Pour la famille", tags=[env["ids"]["tag:famille"]])
+    assert share["status"] == "active" and share["photos"] == 4  # Alpha (3) + b1 taguée famille
+    assert [f["rel_path"] for f in share["folders"]] == [A] and [t["name"] for t in share["tags"]] == ["famille"]
+    assert [p["username"] for p in share["people"]] == ["claire"] and share["secret"]["enabled"] is False
+    assert admin.get("/api/shares").json()[0]["id"] == share["id"]
+    r = admin.patch(f"/api/shares/{share['id']}", json={"name": "Autre nom", "allow_download": True, "tags": []})
+    assert r.status_code == 200 and r.json()["name"] == "Autre nom" and r.json()["photos"] == 3
+    assert r.json()["allow_download"] is True and r.json()["folders"][0]["rel_path"] == A
+    assert admin.delete(f"/api/shares/{share['id']}").status_code == 200
+    assert admin.get(f"/api/shares/{share['id']}").status_code == 404
+    assert admin.get("/api/shares").json() == []
+
+
+def test_validation(env):
+    admin, ids = env["admin"], env["ids"]
+    base = {"name": "x", "folders": [ids[f"folder:{A}"]], "users": []}
+    assert admin.post("/api/shares", json={**base, "folders": []}).status_code == 422  # périmètre vide
+    assert admin.post("/api/shares", json={**base, "folders": [99999]}).status_code == 422
+    assert admin.post("/api/shares", json={**base, "tags": [99999]}).status_code == 422
+    assert admin.post("/api/shares", json={**base, "users": [99999]}).status_code == 422
+    admin_id = env["users"]["test-admin"]
+    assert admin.post("/api/shares", json={**base, "users": [admin_id]}).status_code == 422  # seuls les viewers
+    assert admin.post("/api/shares", json={**base, "expires_on": "31/12/2026"}).status_code == 422
+    assert admin.post("/api/shares", json={**base, "name": ""}).status_code == 422
+    assert admin.post("/api/shares", json={**base, "secret": {"password": "abc"}}).status_code == 422
+    assert admin.get("/api/shares").json() == []
+
+
+def test_only_admins_manage_shares(env):
+    share = make(env)
+    for who in ("claire", "paul", "anon"):
+        c = env[who]
+        assert c.get("/api/shares").status_code in (401, 403)
+        assert c.post("/api/shares", json={"name": "x", "folders": [1]}).status_code in (401, 403)
+        assert c.patch(f"/api/shares/{share['id']}", json={"active": False}).status_code in (401, 403)
+        assert c.delete(f"/api/shares/{share['id']}").status_code in (401, 403)
+        assert c.post("/api/shares/preview", json={"folders": [1]}).status_code in (401, 403)
+
+
+def test_status_active_expired_disabled(env):
+    admin = env["admin"]
+    share = make(env)
+    yesterday = (date.today() - timedelta(days=1)).isoformat()
+    tomorrow = (date.today() + timedelta(days=1)).isoformat()
+    assert admin.patch(f"/api/shares/{share['id']}", json={"expires_on": yesterday}).json()["status"] == "expired"
+    assert admin.patch(f"/api/shares/{share['id']}", json={"expires_on": tomorrow}).json()["status"] == "active"
+    out = admin.patch(f"/api/shares/{share['id']}", json={"active": False}).json()
+    assert out["status"] == "disabled" and out["expires_on"] == tomorrow
+
+
+def test_preview_of_a_scope(env):
+    r = env["admin"].post("/api/shares/preview", json={"folders": [env["ids"][f"folder:{A}"]], "tags": []})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["photos"] == 3 and body["with_gps"] == 3 and len(body["cover"]) == 3 and body["undated"] == 3
+
+
+# --- accès par comptes nommés (#427) --------------------------------------------------------------------------------
+
+
+def test_a_named_viewer_sees_only_the_share_and_only_if_named(env):
+    share = make(env)
+    sid = env["claire"]
+    assert names(env["claire"], share["id"]) == ["a1.jpg", "a2.jpg", "s1.jpg"]
+    assert env["claire"].get(f"/api/shared/{share['id']}/info").json()["name"] == "Vacances"
+    assert env["paul"].get(f"/api/shared/{share['id']}/photos").status_code == 404  # compte non nommé
+    assert env["anon"].get(f"/api/shared/{share['id']}/photos").status_code == 401
+    assert names(env["admin"], share["id"]) == ["a1.jpg", "a2.jpg", "s1.jpg"]  # l'administrateur peut l'aperçevoir
+    assert env["admin"].get(f"/api/shared/{share['id']}/info").json()["admin_preview"] is True
+    assert sid is not None
+
+
+def test_a_share_opens_its_photos_whatever_the_account_perimeter(env):
+    share = make(env)
+    assert env["claire"].get("/api/library/summary").json()["total"] == 0  # son périmètre de compte est vide
+    assert len(names(env["claire"], share["id"])) == 3  # le partage ouvre quand même ses photos
+
+
+def test_outside_the_share_nothing_is_reachable(env):
+    share = make(env)
+    c, sid = env["claire"], share["id"]
+    for rel in (f"{B}/b1.jpg", f"{B}/b2.jpg", f"{B}/b3.jpg"):
+        uid = env["uids"][rel]
+        for tail in ("", "/thumb/320", "/image"):
+            assert c.get(f"/api/shared/{sid}/photos/{uid}{tail}").status_code == 404, (rel, tail)
+        # le téléchargement est refusé d'emblée quand le partage ne l'autorise pas, quelle que soit la photo
+        assert c.get(f"/api/shared/{sid}/photos/{uid}/download").status_code == 403
+    folders = {f["rel_path"] for f in c.get(f"/api/shared/{sid}/folders").json()}
+    assert folders == {"", "2001", A, SUB}
+    assert c.get(f"/api/shared/{sid}/folders/{env['ids']['folder:' + B]}").status_code == 404
+    assert c.get(f"/api/shared/{sid}/tags").json()[0]["count"] == 1  # famille : a1 seulement dans ce périmètre
+    assert c.get(f"/api/shared/{sid}/search", params={"q": "b2"}).json()["items"] == []
+    assert c.get(f"/api/shared/{sid}/summary").json()["albums"] == []
+
+
+def test_a_share_is_read_only_and_has_no_albums_or_originals(env):
+    share = make(env)
+    c, sid, a1 = env["claire"], share["id"], env["a1"]
+    for method, url in (
+        ("patch", f"/api/shared/{sid}/photos/{a1}"),
+        ("put", f"/api/shared/{sid}/photos/{a1}/favorite"),
+        ("post", f"/api/shared/{sid}/edit"),
+        ("post", f"/api/shared/{sid}/tags/apply"),
+        ("post", f"/api/shared/{sid}/scan"),
+        ("get", f"/api/shared/{sid}/albums"),
+        ("get", f"/api/shared/{sid}/places"),
+        ("get", f"/api/shared/{sid}/undated"),
+        ("get", f"/api/shared/{sid}/photos/{a1}/original"),
+    ):
+        assert getattr(c, method)(url).status_code in (403, 404, 405), (method, url)
+    detail = c.get(f"/api/shared/{sid}/photos/{a1}").json()
+    assert detail["albums"] == [] and detail["favorite"] is False
+
+
+def test_mine_lists_only_open_shares_of_the_account(env):
+    admin = env["admin"]
+    open_share = make(env, name="Ouvert")
+    off = make(env, name="Coupé")
+    admin.patch(f"/api/shares/{off['id']}", json={"active": False})
+    make(env, name="Pour paul", users=[env["users"]["paul"]])
+    got = env["claire"].get("/api/shares/mine").json()
+    assert [(s["name"], s["photos"]) for s in got] == [("Ouvert", 3)]
+    assert got[0]["id"] == open_share["id"] and "created_by" not in got[0] and "folders" not in got[0]
+
+
+def test_disable_expire_and_revoke_cut_access_at_once(env):
+    admin = env["admin"]
+    share = make(env)
+    sid, c = share["id"], env["claire"]
+    assert c.get(f"/api/shared/{sid}/photos").status_code == 200
+    admin.patch(f"/api/shares/{sid}", json={"active": False})
+    assert c.get(f"/api/shared/{sid}/photos").status_code == 404
+    admin.patch(f"/api/shares/{sid}", json={"active": True})
+    assert c.get(f"/api/shared/{sid}/photos").status_code == 200
+    admin.patch(f"/api/shares/{sid}", json={"expires_on": (date.today() - timedelta(days=1)).isoformat()})
+    assert c.get(f"/api/shared/{sid}/photos").status_code == 404
+    assert env["admin"].get(f"/api/shared/{sid}/photos").status_code == 200  # l'administrateur voit toujours
+    admin.patch(f"/api/shares/{sid}", json={"expires_on": None})
+    assert c.get(f"/api/shared/{sid}/photos").status_code == 200
+    admin.delete(f"/api/shares/{sid}")
+    assert c.get(f"/api/shared/{sid}/photos").status_code == 404
+
+
+def test_removing_a_person_or_the_scope_applies_at_once(env):
+    admin = env["admin"]
+    share = make(env, users=[env["users"]["claire"], env["users"]["paul"]])
+    sid = share["id"]
+    assert names(env["paul"], sid)
+    admin.patch(f"/api/shares/{sid}", json={"users": [env["users"]["claire"]]})
+    assert env["paul"].get(f"/api/shared/{sid}/photos").status_code == 404
+    admin.patch(f"/api/shares/{sid}", json={"folders": [env["ids"]["folder:" + SUB]]})
+    assert names(env["claire"], sid) == ["s1.jpg"]
+
+
+def test_deleting_an_account_removes_it_from_its_shares(env):
+    share = make(env)
+    uid = env["users"]["claire"]
+    with env["app"].state.db.session() as s:
+        s.delete(s.get(User, uid))
+    with env["app"].state.db.session() as s:
+        assert s.scalar(select(ShareUser).where(ShareUser.share_id == share["id"])) is None
+
+
+# --- lien secret (#427) ---------------------------------------------------------------------------------------------
+
+
+def secret_share(env, **secret):
+    return make(env, users=[], secret=secret or {})
+
+
+def open_link(c, token, password=None):
+    return c.post("/api/shared/open", json={"token": token, **({"password": password} if password else {})})
+
+
+def test_a_secret_link_opens_the_share_for_anyone_who_knows_it(env):
+    share = secret_share(env)
+    token, sid = share["link_token"], share["id"]
+    assert token and len(token) >= 40
+    anon = env["anon"]
+    assert anon.get(f"/api/shared/{sid}/photos").status_code == 401
+    r = open_link(anon, token)
+    assert r.status_code == 200 and r.json()["name"] == "Vacances" and "folders" not in r.json()
+    assert names(anon, sid) == ["a1.jpg", "a2.jpg", "s1.jpg"]
+    assert anon.get(f"/api/shared/{sid}/info").json()["name"] == "Vacances"
+    # un autre navigateur, sans le cookie, n'a rien
+    assert TestClient(env["app"]).get(f"/api/shared/{sid}/photos").status_code == 401
+    # le cookie ne vaut que pour ce partage
+    other = secret_share(env)
+    assert anon.get(f"/api/shared/{other['id']}/photos").status_code == 401
+
+
+def test_the_token_is_shown_once_and_never_stored(env):
+    share = secret_share(env)
+    token = share["link_token"]
+    again = env["admin"].get(f"/api/shares/{share['id']}").json()
+    assert "link_token" not in again and token not in str(env["admin"].get("/api/shares").json())
+    with env["app"].state.db.session() as s:
+        row = s.get(Share, share["id"])
+        assert row.secret_hash != token and len(row.secret_hash) == 64
+
+
+def test_the_token_never_reaches_logs_or_audit(env, caplog):
+    share = secret_share(env, password="un secret")
+    token = share["link_token"]
+    caplog.set_level(logging.DEBUG)
+    anon = env["anon"]
+    open_link(anon, token, "un secret")
+    open_link(anon, token, "mauvais")
+    open_link(anon, "x" + token)
+    anon.get(f"/api/shared/{share['id']}/photos")
+    assert token not in caplog.text and "un secret" not in caplog.text
+    with env["app"].state.db.session() as s:
+        text = " ".join(e.summary for e in s.scalars(select(AuditEvent)))
+    assert token not in text and "un secret" not in text
+
+
+def test_wrong_links_and_passwords_are_refused_and_limited(env):
+    share = secret_share(env, password="le bon mot de passe")
+    token, anon = share["link_token"], env["anon"]
+    assert open_link(anon, "inconnu").status_code == 403
+    assert open_link(anon, token).status_code == 401 and open_link(anon, token).json()["detail"] == "password_required"
+    assert open_link(anon, token, "faux").status_code == 403
+    assert env["anon"].get(f"/api/shared/{share['id']}/photos").status_code == 401  # rien d'ouvert par erreur
+    assert open_link(anon, token, "le bon mot de passe").status_code == 200
+    assert names(anon, share["id"])
+
+
+def test_failed_attempts_are_rate_limited(env):
+    share = secret_share(env)
+    anon = env["anon"]
+    codes = [open_link(anon, f"faux-{i}").status_code for i in range(8)]
+    assert 429 in codes and codes[0] == 403
+    assert open_link(anon, share["link_token"]).status_code == 429  # même le bon jeton attend
+
+
+def test_a_secret_link_expires_and_follows_the_share(env):
+    admin = env["admin"]
+    share = secret_share(env)
+    token, sid = share["link_token"], share["id"]
+    assert open_link(env["anon"], token).status_code == 200
+    admin.patch(f"/api/shares/{sid}", json={"active": False})
+    assert env["anon"].get(f"/api/shared/{sid}/photos").status_code == 404  # le cookie ne survit pas au partage
+    assert open_link(TestClient(env["app"]), token).status_code == 403
+    admin.patch(f"/api/shares/{sid}", json={"active": True})
+    assert env["anon"].get(f"/api/shared/{sid}/photos").status_code == 200
+    r = admin.post(f"/api/shares/{sid}/secret", json={"expires_on": (date.today() - timedelta(days=1)).isoformat()})
+    assert open_link(TestClient(env["app"]), r.json()["link_token"]).status_code == 403  # lien expiré
+
+
+def test_rotating_or_dropping_the_link_closes_open_sessions(env):
+    admin = env["admin"]
+    share = secret_share(env)
+    old, sid = share["link_token"], share["id"]
+    opened = TestClient(env["app"])
+    open_link(opened, old)
+    assert opened.get(f"/api/shared/{sid}/photos").status_code == 200
+    new = admin.post(f"/api/shares/{sid}/secret", json={}).json()["link_token"]
+    assert new != old and opened.get(f"/api/shared/{sid}/photos").status_code == 401
+    assert open_link(TestClient(env["app"]), old).status_code == 403
+    c2 = TestClient(env["app"])
+    assert open_link(c2, new).status_code == 200
+    assert admin.delete(f"/api/shares/{sid}/secret").status_code == 200
+    assert c2.get(f"/api/shared/{sid}/photos").status_code == 401
+    assert open_link(TestClient(env["app"]), new).status_code == 403
+    with env["app"].state.db.session() as s:
+        assert s.scalars(select(ShareGrant)).all() == []
+
+
+def test_a_share_without_a_link_cannot_be_opened_by_link(env):
+    make(env)
+    assert open_link(env["anon"], "n'importe quoi").status_code == 403
+
+
+# --- coordonnées GPS et téléchargement (#427, #428) ------------------------------------------------------------------
+
+
+def exif(data: bytes, tmp_path) -> dict:
+    f = tmp_path / "x.jpg"
+    f.write_bytes(data)
+    out = subprocess.run(["exiftool", "-json", "-n", "-GPSLatitude", "-Make", str(f)], capture_output=True, text=True)
+    import json
+
+    return json.loads(out.stdout)[0]
+
+
+def test_hiding_the_exact_place_removes_gps_everywhere(env, tmp_path):
+    visible, hidden = make(env, name="visible"), make(env, name="masqué", hide_gps=True)
+    a1, c = env["a1"], env["claire"]
+    assert c.get(f"/api/shared/{visible['id']}/photos/{a1}").json()["lat"] == 47.5
+    d = c.get(f"/api/shared/{hidden['id']}/photos/{a1}").json()
+    assert d["lat"] is None and d["lon"] is None and d["place"] is None  # le nom du lieu reste affiché s'il existe
+    got = exif(c.get(f"/api/shared/{visible['id']}/photos/{a1}/image").content, tmp_path)
+    assert got["GPSLatitude"] == pytest.approx(47.48, abs=1e-3) and got["Make"] == "Samsung"
+    clean = exif(c.get(f"/api/shared/{hidden['id']}/photos/{a1}/image").content, tmp_path)
+    assert "GPSLatitude" not in clean and clean["Make"] == "Samsung"  # seules les coordonnées partent
+    # la photo de la bibliothèque, elle, garde son GPS
+    assert exif((env["settings"].library / A / "a1.jpg").read_bytes(), tmp_path)["GPSLatitude"] > 47
+
+
+def test_download_only_when_the_share_allows_it(env, tmp_path):
+    no, yes = make(env, name="non"), make(env, name="oui", allow_download=True, hide_gps=True)
+    a1, c = env["a1"], env["claire"]
+    assert c.get(f"/api/shared/{no['id']}/photos/{a1}/download").status_code == 403
+    r = c.get(f"/api/shared/{yes['id']}/photos/{a1}/download")
+    assert r.status_code == 200 and 'filename="a1.jpg"' in r.headers["content-disposition"]
+    assert "GPSLatitude" not in exif(r.content, tmp_path)  # le fichier téléchargé n'a pas de coordonnées
+    assert c.get(f"/api/shared/{yes['id']}/photos/{env['b2']}/download").status_code == 404  # hors partage
+    assert env["paul"].get(f"/api/shared/{yes['id']}/photos/{a1}/download").status_code == 404
+
+
+def test_shared_files_are_cached_privately(env):
+    share = make(env)
+    r = env["claire"].get(f"/api/shared/{share['id']}/photos/{env['a1']}/thumb/320")
+    assert r.status_code == 200 and r.headers["cache-control"].startswith("private")
+
+
+# --- audit ----------------------------------------------------------------------------------------------------------
+
+
+def test_everything_is_audited_without_secrets(env):
+    share = secret_share(env, password="mot de passe")
+    sid = share["id"]
+    open_link(env["anon"], share["link_token"], "mot de passe")
+    env["admin"].patch(f"/api/shares/{sid}", json={"name": "Renommé"})
+    env["admin"].delete(f"/api/shares/{sid}")
+    with env["app"].state.db.session() as s:
+        events = [(e.kind, e.username, e.summary) for e in s.scalars(select(AuditEvent).order_by(AuditEvent.id))]
+    kinds = [k for k, _, _ in events]
+    assert kinds.count("share") == 3 and "access" in kinds
+    assert any("créé" in t and u == "test-admin" for _, u, t in events)
+    assert any("révoqué" in t for _, _, t in events)
+    assert any(k == "access" and u == "(lien secret)" for k, u, _ in events)
+
+
+def test_named_access_is_audited_once_an_hour(env):
+    share = make(env)
+    for _ in range(3):
+        env["claire"].get(f"/api/shared/{share['id']}/photos")
+    with env["app"].state.db.session() as s:
+        accesses = [e for e in s.scalars(select(AuditEvent)) if e.kind == "access"]
+        assert len(accesses) == 1 and accesses[0].username == "claire"
+        assert s.get(Share, share["id"]).access_count == 1
+    assert env["admin"].get(f"/api/shares/{share['id']}").json()["last_access_at"]

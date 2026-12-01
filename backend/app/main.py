@@ -30,6 +30,8 @@ from .library.ops_api import create_router as ops_router
 from .library.scope import Scopes
 from .library.scope_api import create_router as scope_router
 from .metadata import exiftool_available
+from .shares import Shares
+from .shares import create_router as shares_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -85,6 +87,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
     )
     app.include_router(scope_router(db, scopes))
+
+    # Partages (homelab#426, #427) : administration, ouverture d'un lien, et la consultation en lecture seule limitée
+    # au périmètre du partage (le même code que la bibliothèque, monté une seconde fois sans ses routes d'écriture).
+    shares = Shares(db, settings)
+    shares_admin, shares_public, shares_info = shares_router(shares)
+    app.include_router(shares_admin)
+    app.include_router(shares_public)
+    app.include_router(shares_info, dependencies=[Depends(shares.guard)])
+    app.include_router(
+        library_router(
+            db,
+            settings.library,
+            settings.thumbs,
+            settings.data / "library-previews",
+            None,
+            scopes=scopes,
+            prefix="/api/shared/{share_id}",
+            shared=True,
+        ),
+        dependencies=[Depends(shares.guard)],
+    )
     app.state.ops = ops
     app.include_router(ops_router(ops))
 

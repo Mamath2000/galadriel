@@ -18,6 +18,8 @@ import { History } from "./library/History";
 import { SearchPage, TagPage } from "./library/Results";
 import { Timeline } from "./library/Timeline";
 import { ViewerProvider } from "./library/viewer";
+import { ShareForm } from "./shares/ShareForm";
+import { Shares } from "./shares/Shares";
 import { href, useRoute, type Route } from "./router";
 
 const VIEWS: { label: string; route: Route; match: Route["name"][] }[] = [
@@ -27,13 +29,14 @@ const VIEWS: { label: string; route: Route; match: Route["name"][] }[] = [
   { label: "Albums", route: { name: "albums" }, match: ["albums", "album"] },
   { label: "Atelier", route: { name: "atelier" }, match: ["atelier", "atelier-lot", "atelier-edit", "atelier-group", "atelier-review", "atelier-export"] },
 ];
+const SHARES_VIEW = { label: "Partages", route: { name: "shares" } as Route, match: ["shares", "share-form"] as Route["name"][] };
 const ADMIN_VIEW = { label: "Administration", route: { name: "accounts" } as Route, match: ["accounts"] as Route["name"][] };
 
 export default function App() {
   const route = useRoute();
   const { user, canEdit, logout } = useAuth();
   // l'Atelier et l'Administration sont réservés aux administrateurs (le serveur le vérifie aussi)
-  const views = canEdit ? [...VIEWS, ADMIN_VIEW] : VIEWS.filter((v) => v.label !== "Atelier");
+  const views = canEdit ? [...VIEWS, SHARES_VIEW, ADMIN_VIEW] : VIEWS.filter((v) => v.label !== "Atelier");
   const [summary, setSummary] = useState<Summary | null>(null);
   const [scan, setScan] = useState<ScanStatus | null>(null);
   const [version, setVersion] = useState(0); // incrémenté après un scan : les vues rechargent leurs données
@@ -132,7 +135,7 @@ export default function App() {
         </div>
       </header>
 
-      {!canEdit && (route.name.startsWith("atelier") || route.name === "accounts" || route.name === "history") ? (
+      {!canEdit && (route.name.startsWith("atelier") || route.name === "accounts" || route.name === "history" || route.name === "shares" || route.name === "share-form") ? (
         <main className="page">
           <div className="notice">Cette page est réservée aux administrateurs.</div>
         </main>
@@ -140,6 +143,10 @@ export default function App() {
         <main className="page">
           <History key={`${route.folder}-${route.photo}`} folder={route.folder} photo={route.photo} version={version} onChanged={changed} />
         </main>
+      ) : route.name === "shares" ? (
+        <Shares />
+      ) : route.name === "share-form" ? (
+        <ShareForm key={`${route.id ?? "new"}-${route.folder ?? ""}`} id={route.id} folder={route.folder} />
       ) : route.name === "account" ? (
         <main className="page auth-page">
           <Account />
