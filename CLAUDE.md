@@ -21,6 +21,9 @@ Back **FastAPI** (`backend/`), front **React + Vite + TypeScript** (`frontend/`)
   une route non classée est refusée à tout le monde, administrateur compris, et `tests/test_auth_policy.py` échoue. Les droits
   sont vérifiés par le serveur ; l'interface ne fait que masquer. Les tests créent leur client avec `authed(app)` (`conftest.py`).
 - Les photos sont identifiées par un hash de leur chemin relatif, jamais par un chemin fourni par le client.
+- Les **écrans de consultation servent aussi aux galeries de partage** (`frontend/src/gallery/`) : ils prennent leur
+  client d'API et leurs liens de `useSource()` (`library/source.tsx`), jamais `library.*` ni `href()` en dur ; toute
+  action de modification est masquée quand `share` est présent.
 - **Toute modification de fichiers de la bibliothèque passe par `app/library/ops.py`** (homelab#421-423) : jamais
   d'écrasement (lien dur puis suppression), journal d'intention écrit avant chaque pas, index mis à jour sur place dans la
   même transaction que le statut, annulation simulée avant d'être jouée, suppression vers `.galadriel/corbeille/`. Les
