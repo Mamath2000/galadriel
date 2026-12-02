@@ -27,9 +27,26 @@ navigateur fonctionne.
 | Regrouper | `#/atelier/regrouper` | Affecter les photos vérifiées aux groupes |
 | Revoir un groupe | `#/atelier/groupe/<id>` | Modifier l'ordre, les métadonnées et les tags |
 | Exécuter le plan | `#/atelier/exporter[/<id>]` | Prévisualiser puis exporter un groupe ou tous les groupes prêts |
+| Mes partages | `#/mes-partages` | Les partages ouverts au compte (viewers) : voir [Galerie de partage](#galerie-de-partage) |
 
 La colonne de gauche donne le nombre de photos, de favoris et de photos sans date, les albums, et le bouton
 **Mettre à jour l'index** (scan de la bibliothèque, avec sa progression).
+
+## Galerie de partage
+
+Ce que voit la personne qui reçoit un [partage](comptes.md#galerie-du-destinataire). `<g>` vaut `#/galerie/<id>`
+(compte nommé) ou `#/partage/<jeton>` (lien secret).
+
+| Écran | Adresse | Contenu |
+|---|---|---|
+| Dossiers | `<g>`, `<g>/dossier/<id>` | Racine du partage ou dossier : sous-dossiers et photos (date et lieu au survol) |
+| Années | `<g>/annees`, `<g>/annee/<année>` | Décennies et années, puis les mois |
+| Mois | `<g>/annee/<année>/<mois>` | Photos du mois ; `0` : mois inconnu |
+| Sans date | `<g>/sans-date` | Photos sans date |
+| Recherche | `<g>/recherche?q=…` | Dans le partage seulement |
+
+La visionneuse ajoute `?photo=<uid>`. Sur téléphone, un bouton menu ouvre les parcours, la recherche et
+l'arborescence ; mosaïque sur 3 colonnes.
 
 ## Dossiers
 
@@ -77,6 +94,7 @@ le dossier de la photo).
 
 - **Précédente / suivante** dans la liste d'où l'on vient (chargée au fur et à mesure), bande de miniatures autour de
   la photo, frise des mois de son année avec son mois en évidence (« mois inconnu » pour une date à l'année).
+- **Écran tactile** : balayage vers la gauche (suivante) ou la droite (précédente).
 - **Clavier** : ← et → (photo précédente / suivante), Échap (fermer), F (favori).
 - **Modifier la photo** (crayon, administrateurs) : éditeur plein écran. Rotation (quarts de tour, demi-tour) et
   miroirs par l'**orientation EXIF**, sans toucher aux pixels (JPEG et TIFF sans XMP annexe) ; date à sa précision

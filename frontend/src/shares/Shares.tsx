@@ -160,6 +160,7 @@ export function Shares() {
                 </>
               ) : (
                 <>
+                  <a className="btn small" href={href({ name: "shared", id: s.id })}>Voir la galerie</a>
                   <a className="btn small" href={href({ name: "share-form", id: s.id })}>Modifier</a>
                   <button className="btn small" disabled={busy} onClick={() => run(async () => { await shares.update(s.id, { active: !s.active }); })}>
                     {s.active ? "Désactiver" : "Activer"}

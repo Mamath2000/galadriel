@@ -75,6 +75,7 @@ def _photo_item(p: Photo) -> dict:
         "height": p.height,
         "folder_id": p.folder_id,
         "folder": p.folder.name,
+        "place": p.place,
     }
 
 
@@ -830,12 +831,10 @@ def create_router(
                 for a in s.scalars(select(Album).options(selectinload(Album.tags)).order_by(Album.name))
                 if not shared and s.scalar(queries.album_photos(a).where(Photo.id == p.id).limit(1)) is not None
             ]
-            return {
+            out = {
                 "uid": p.uid,
-                "rel_path": p.rel_path,
                 "file_name": p.rel_path.rsplit("/", 1)[-1],
-                "folder": {"id": p.folder.id, "rel_path": p.folder.rel_path, "name": p.folder.name},
-                "raw_path": p.raw_path,
+                "folder": {"id": p.folder.id, "name": p.folder.name},
                 "size": p.size,
                 "width": p.width,
                 "height": p.height,
@@ -849,8 +848,17 @@ def create_router(
                 "tags": [{"id": t.id, "name": t.name, "category": t.category.value} for t in p.tags],
                 "favorite": False if shared else p.favorite is not None,
                 "albums": albums,
-                "indexed_at": p.indexed_at.isoformat() if p.indexed_at else None,
             }
+            if not shared:  # un destinataire de partage ne voit aucun chemin (homelab#428)
+                out["folder"]["rel_path"] = p.folder.rel_path
+                out.update(
+                    {
+                        "rel_path": p.rel_path,
+                        "raw_path": p.raw_path,
+                        "indexed_at": p.indexed_at.isoformat() if p.indexed_at else None,
+                    }
+                )
+            return out
 
     @w.patch("/photos/{uid}")
     def edit_photo(uid: str, req: PhotoEdit, request: Request):
@@ -939,13 +947,15 @@ def create_router(
         uid = p.uid
         src = source_of(p)
         if src.suffix.lower() in BROWSER_EXTS:
-            if not scope.hide_gps or src.suffix.lower() not in (".jpg", ".jpeg"):
+            if not scope.hide_gps:
                 return src, None
-            out = previews / uid[:2] / f"{uid}-sans-gps.jpg"
+            suffix = src.suffix.lower()
+            out = previews / uid[:2] / f"{uid}-sans-gps{suffix}"
             with preview_lock:
                 if not out.is_file() or out.stat().st_mtime_ns < src.stat().st_mtime_ns:
                     strip_gps(src, out)
-            return out, "image/jpeg"
+            media = {"png": "image/png", "webp": "image/webp"}.get(suffix.lstrip("."), "image/jpeg")
+            return out, media
         out = previews / uid[:2] / f"{uid}.jpg"
         with preview_lock:
             if not out.is_file() or out.stat().st_mtime_ns < src.stat().st_mtime_ns:

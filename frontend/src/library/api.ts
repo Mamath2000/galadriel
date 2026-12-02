@@ -39,6 +39,7 @@ export interface PhotoItem {
   height: number | null;
   folder_id: number;
   folder: string;
+  place?: string | null;
 }
 
 export interface PhotoPage {
@@ -67,10 +68,10 @@ export interface FolderInfo {
 
 export interface PhotoDetail {
   uid: string;
-  rel_path: string;
+  rel_path?: string;
   file_name: string;
-  folder: { id: number; rel_path: string; name: string };
-  raw_path: string | null;
+  folder: { id: number; rel_path?: string; name: string }; // chemins absents dans un partage
+  raw_path?: string | null;
   size: number;
   width: number | null;
   height: number | null;
@@ -84,7 +85,7 @@ export interface PhotoDetail {
   tags: { id: number; name: string; category: TagCategory }[];
   favorite: boolean;
   albums: { id: number; name: string }[];
-  indexed_at: string | null;
+  indexed_at?: string | null;
 }
 
 export interface FolderDetail {
@@ -213,23 +214,41 @@ function filterParams(f: PhotoFilter, q: URLSearchParams) {
   return q;
 }
 
+/** Lectures communes à la bibliothèque (`/api/library`) et à un partage (`/api/shared/<id>`, homelab#428). */
+function readClient(base: string) {
+  return {
+    summary: () => call<Summary>(`${base}/summary`),
+    years: () => call<YearInfo[]>(`${base}/years`),
+    year: (y: number, f: PhotoFilter = {}) => call<YearDetail>(`${base}/years/${y}?${filterParams(f, new URLSearchParams())}`),
+    photos: (f: PhotoFilter, cursor?: string | null, limit = 120) => {
+      const q = filterParams(f, new URLSearchParams({ limit: String(limit) }));
+      if (cursor) q.set("cursor", cursor);
+      return call<PhotoPage>(`${base}/photos?${q}`);
+    },
+    search: (q: string, cursor?: string | null, limit = 120) => {
+      const p = new URLSearchParams({ q, limit: String(limit) });
+      if (cursor) p.set("cursor", cursor);
+      return call<SearchResult>(`${base}/search?${p}`);
+    },
+    folders: () => call<FolderInfo[]>(`${base}/folders`),
+    folder: (id: number) => call<FolderDetail>(`${base}/folders/${id}`),
+    photo: (uid: string) => call<PhotoDetail>(`${base}/photos/${uid}`),
+    thumb: (uid: string, size: 320 | 1280 = 320) => `${base}/photos/${uid}/thumb/${size}`,
+    image: (uid: string) => `${base}/photos/${uid}/image`,
+  };
+}
+
+export type ReadClient = ReturnType<typeof readClient>;
+
+/** Client d'un partage : les mêmes lectures, plus le téléchargement (si le partage l'autorise). */
+export function sharedClient(id: number) {
+  const base = `/api/shared/${id}`;
+  return { ...readClient(base), download: (uid: string) => `${base}/photos/${uid}/download` };
+}
+
 export const library = {
-  summary: () => call<Summary>("/api/library/summary"),
-  years: () => call<YearInfo[]>("/api/library/years"),
-  year: (y: number, f: PhotoFilter = {}) => call<YearDetail>(`/api/library/years/${y}?${filterParams(f, new URLSearchParams())}`),
-  photos: (f: PhotoFilter, cursor?: string | null, limit = 120) => {
-    const q = filterParams(f, new URLSearchParams({ limit: String(limit) }));
-    if (cursor) q.set("cursor", cursor);
-    return call<PhotoPage>(`/api/library/photos?${q}`);
-  },
-  search: (q: string, cursor?: string | null, limit = 120) => {
-    const p = new URLSearchParams({ q, limit: String(limit) });
-    if (cursor) p.set("cursor", cursor);
-    return call<SearchResult>(`/api/library/search?${p}`);
-  },
-  folders: () => call<FolderInfo[]>("/api/library/folders"),
+  ...readClient("/api/library"),
   tags: () => call<TagInfo[]>("/api/library/tags"),
-  folder: (id: number) => call<FolderDetail>(`/api/library/folders/${id}`),
   albums: (sort: "name" | "count" | "recent" = "name") => call<AlbumInfo[]>(`/api/library/albums?sort=${sort}`),
   album: (id: number) => call<AlbumInfo>(`/api/library/albums/${id}`),
   albumPreview: (rule: AlbumRule) => call<AlbumPreview>("/api/library/albums/preview", json("POST", rule)),
@@ -239,7 +258,6 @@ export const library = {
     const r = await fetch(`/api/library/albums/${id}`, { method: "DELETE" });
     if (!r.ok) throw await failure(r);
   },
-  photo: (uid: string) => call<PhotoDetail>(`/api/library/photos/${uid}`),
   editPhoto: (
     uid: string,
     fields: {
@@ -261,7 +279,6 @@ export const library = {
     const r = await fetch(`/api/library/photos/${uid}/favorite`, { method: on ? "PUT" : "DELETE" });
     if (!r.ok) throw await failure(r);
   },
-  image: (uid: string) => `/api/library/photos/${uid}/image`,
   original: (uid: string, raw = false) => `/api/library/photos/${uid}/original${raw ? "?raw=true" : ""}`,
   applyTags: (target: { uids: string[] } | { folder: number }, add: TagRef[], remove: TagRef[] = []) =>
     call<TagResult>("/api/library/tags/apply", {
@@ -272,7 +289,6 @@ export const library = {
   scan: () => call<ScanStatus>("/api/library/scan", { method: "POST" }),
   // sondage de fond : il ne repousse pas le délai d'inactivité de la session
   scanStatus: () => call<ScanStatus>("/api/library/scan", { headers: { "X-Galadriel-Background": "1" } }),
-  thumb: (uid: string, size: 320 | 1280 = 320) => `/api/library/photos/${uid}/thumb/${size}`,
 };
 
 export const MONTHS = [

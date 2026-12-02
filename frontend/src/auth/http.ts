@@ -7,12 +7,18 @@ export const PASSWORD_CHANGE = "galadriel:password-change";
  * `password_change_required` est signalée à l'interface, qui affiche alors la connexion ou le changement de mot de passe,
  * sans que chaque écran ait à gérer le cas.
  */
+/** Un partage répond 401 : ni session, ni cookie d'ouverture encore valable. */
+export const SHARE_UNAUTHORIZED = "galadriel:share-unauthorized";
+
 export function watchSession(): void {
   const original = window.fetch.bind(window);
   window.fetch = async (input, init) => {
     const r = await original(input, init);
     const url = typeof input === "string" ? input : input instanceof URL ? input.pathname : input.url;
-    if (url.startsWith("/api/") && !url.startsWith("/api/auth/")) {
+    if (url.startsWith("/api/shared/")) {
+      // un refus de partage (mot de passe, ouverture expirée) ne dit rien de la session : la galerie s'en charge
+      if (r.status === 401 && url !== "/api/shared/open") window.dispatchEvent(new Event(SHARE_UNAUTHORIZED));
+    } else if (url.startsWith("/api/") && !url.startsWith("/api/auth/")) {
       if (r.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED));
       else if (r.status === 403) {
         const body = await r.clone().json().catch(() => null);

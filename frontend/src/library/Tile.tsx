@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { library } from "./api";
+import { useSource } from "./source";
 
 /** Case de mosaïque : miniature chargée à la demande, fond neutre si absente (pas encore générée, erreur).
  * `src` : image hors bibliothèque (atelier). Avec `onOpen`, un clic ouvre la photo (visionneuse). */
@@ -18,11 +18,12 @@ export function Tile({
   onOpen?: () => void;
   label?: string;
 }) {
+  const { client } = useSource();
   const [failed, setFailed] = useState(false);
   return (
     <div className="tile">
       {(src || uid) && !failed && (
-        <img src={src ?? library.thumb(uid!, size)} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />
+        <img src={src ?? client.thumb(uid!, size)} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />
       )}
       {children}
       {onOpen && <button className="tile-open" aria-label={label ?? "Ouvrir la photo"} onClick={onOpen} />}

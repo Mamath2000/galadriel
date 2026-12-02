@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { href } from "../router";
-import { fmt, library, MONTHS, photos, type YearInfo } from "./api";
+import { fmt, MONTHS, photos, type YearInfo } from "./api";
+import { useSource } from "./source";
 import { Tile } from "./Tile";
 
 function useLoad<T>(load: () => Promise<T>, deps: unknown[]) {
@@ -28,8 +28,9 @@ const Chevron = () => (
 );
 
 /** Écran 1 : décennies puis années (mosaïque de 4 photos, nombre de photos, frise des 12 mois). */
-export function YearsView({ version, onScan }: { version: number; onScan: () => void }) {
-  const { data: years, error } = useLoad(() => library.years(), [version]);
+export function YearsView({ version, onScan }: { version: number; onScan?: () => void }) {
+  const { client, share } = useSource();
+  const { data: years, error } = useLoad(() => client.years(), [version, client]);
   if (error) return <p className="error">{error}</p>;
   if (!years) return null;
 
@@ -44,8 +45,8 @@ export function YearsView({ version, onScan }: { version: number; onScan: () => 
     <>
       <div className="page-head">
         <div>
-          <div className="crumb">Explorer</div>
-          <h1>Toute la bibliothèque</h1>
+          <div className="crumb">{share ? "Partage" : "Explorer"}</div>
+          <h1>{share ? "Par année" : "Toute la bibliothèque"}</h1>
           <div className="sub">
             {photos(total)} sur {years.length} année{years.length > 1 ? "s" : ""}
           </div>
@@ -54,8 +55,8 @@ export function YearsView({ version, onScan }: { version: number; onScan: () => 
       </div>
       {years.length === 0 ? (
         <div className="notice">
-          Aucune photo datée dans l'index.{" "}
-          <button className="btn small" onClick={onScan}>Indexer la bibliothèque</button>
+          {share ? "Aucune photo datée dans ce partage." : "Aucune photo datée dans l'index."}{" "}
+          {onScan && <button className="btn small" onClick={onScan}>Indexer la bibliothèque</button>}
         </div>
       ) : (
         <div className="decades">
@@ -76,12 +77,13 @@ export function YearsView({ version, onScan }: { version: number; onScan: () => 
 }
 
 function YearCard({ y }: { y: YearInfo }) {
+  const { links } = useSource();
   const max = Math.max(1, ...y.months);
   const cover = [0, 1, 2, 3].map((i) => y.cover[i]);
   return (
     <a
       className="card"
-      href={href({ name: "year", year: y.year })}
+      href={links.year(y.year)}
       aria-label={`Année ${y.year}, ${photos(y.count)}`}
       style={{ "--col": (y.year % 10) + 1 } as React.CSSProperties}
     >
@@ -107,7 +109,8 @@ function YearCard({ y }: { y: YearInfo }) {
 
 /** Écran 2 : les 12 mois d'une année ; les mois vides en pointillés. */
 export function YearView({ year, version }: { year: number; version: number }) {
-  const { data, error } = useLoad(() => library.year(year), [year, version]);
+  const { client, share } = useSource();
+  const { data, error } = useLoad(() => client.year(year), [year, version, client]);
   if (error) {
     return (
       <>
@@ -129,7 +132,7 @@ export function YearView({ year, version }: { year: number; version: number }) {
             {data.undated_month.count > 0 && ` · ${photos(data.undated_month.count)} datées de l'année seulement`}
           </div>
         </div>
-        <div className="hint">Choisissez un mois pour ouvrir la chronologie à cet endroit.</div>
+        <div className="hint">{share ? "Choisissez un mois pour voir ses photos." : "Choisissez un mois pour ouvrir la chronologie à cet endroit."}</div>
       </div>
       <div className="months">
         {data.months.map((m) => (
@@ -144,6 +147,7 @@ export function YearView({ year, version }: { year: number; version: number }) {
 }
 
 function MonthCard(p: { year: number; month: number; name: string; count: number; cover: string[] }) {
+  const { links } = useSource();
   const label = `${p.name} ${p.year}, ${photos(p.count).toLowerCase()}`;
   const body = (
     <>
@@ -166,16 +170,17 @@ function MonthCard(p: { year: number; month: number; name: string; count: number
     );
   }
   return (
-    <a className="card" href={href({ name: "timeline", year: p.year, month: p.month })} aria-label={label}>
+    <a className="card" href={links.month(p.year, p.month)} aria-label={label}>
       {body}
     </a>
   );
 }
 
 function Back() {
+  const { links } = useSource();
   return (
     <div className="crumb">
-      <a className="btn small" href={href({ name: "years" })}>
+      <a className="btn small" href={links.years()}>
         <Chevron />
         Toutes les années
       </a>

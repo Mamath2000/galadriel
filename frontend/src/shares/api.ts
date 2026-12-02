@@ -51,12 +51,47 @@ export interface SecretInput {
   expires_on?: string | null;
 }
 
+export interface PublicShare {
+  id: number;
+  name: string;
+  description: string | null;
+  allow_download: boolean;
+  hide_gps: boolean;
+  expires_on: string | null;
+  admin_preview?: boolean;
+}
+
+export interface MineShare extends PublicShare {
+  photos: number;
+  cover: string | null;
+}
+
 /** Erreur de l'API avec le texte du serveur (`detail`). */
 async function coded<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, init);
   if (!r.ok) {
     const body = await r.json().catch(() => ({}));
     throw new Error(typeof body.detail === "string" ? body.detail : r.statusText);
+  }
+  return r.json();
+}
+
+/** Refus d'ouverture d'un lien secret : code du serveur et, après trop d'essais, le délai en secondes. */
+export class OpenError extends Error {
+  constructor(
+    code: string,
+    readonly retryAfter: number | null,
+  ) {
+    super(code);
+  }
+}
+
+/** Ouvre un lien secret : le jeton ne part que dans le corps de la requête, jamais dans une adresse. */
+async function openLink(token: string, password?: string): Promise<PublicShare> {
+  const r = await fetch("/api/shared/open", json("POST", { token, password: password || null }));
+  if (!r.ok) {
+    const body = await r.json().catch(() => ({}));
+    throw new OpenError(typeof body.detail === "string" ? body.detail : r.statusText, Number(r.headers.get("Retry-After")) || null);
   }
   return r.json();
 }
@@ -73,6 +108,9 @@ export const shares = {
     coded<{ link_token: string; secret: Share["secret"] }>(`/api/shares/${id}/secret`, json("POST", body)),
   dropSecret: (id: number) => coded<{ ok: true }>(`/api/shares/${id}/secret`, { method: "DELETE" }),
   viewers: async () => (await auth.users.list()).filter((u) => u.profile === "viewer"),
+  mine: () => call<MineShare[]>("/api/shares/mine"),
+  openLink,
+  info: (id: number) => call<PublicShare>(`/api/shared/${id}/info`),
 };
 
 /** Lien à donner : la partie après `#` n'est jamais envoyée au serveur, donc jamais journalisée. */

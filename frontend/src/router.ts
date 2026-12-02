@@ -15,6 +15,8 @@ export type Route =
   | { name: "history"; folder?: number; photo?: string } // historique des opérations, annulation, corbeille
   | { name: "shares" } // partages en cours (admin)
   | { name: "share-form"; id?: number; folder?: number } // créer (depuis un dossier) ou modifier un partage
+  | { name: "my-shares" }
+  | { name: "shared"; id: number } // galerie d'un partage : la suite de l'adresse est lue par la galerie
   | { name: "account" } // mon compte : mot de passe, sessions
   | { name: "accounts" } // administration des comptes
   | { name: "atelier" }
@@ -68,6 +70,12 @@ export function parse(hash: string): Route {
       if (a === "nouveau") return { name: "share-form", folder: num(new URLSearchParams(query).get("dossier") ?? undefined) };
       const id = num(a);
       return id ? { name: "share-form", id } : { name: "shares" };
+    }
+    case "mes-partages":
+      return { name: "my-shares" };
+    case "galerie": {
+      const id = num(a);
+      return id ? { name: "shared", id } : { name: "my-shares" };
     }
     case "albums": {
       const e = new URLSearchParams(query).get("modifier");
@@ -126,6 +134,10 @@ export function href(r: Route): string {
       return "#/partages";
     case "share-form":
       return r.id !== undefined ? `#/partages/${r.id}` : `#/partages/nouveau${r.folder !== undefined ? `?dossier=${r.folder}` : ""}`;
+    case "my-shares":
+      return "#/mes-partages";
+    case "shared":
+      return `#/galerie/${r.id}`;
     case "account":
       return "#/compte";
     case "accounts":
@@ -146,7 +158,7 @@ export function href(r: Route): string {
 }
 
 /** L'adresse sans `photo=` (visionneuse) ni `n=` (photo de l'atelier) : changer de photo ne change pas d'écran. */
-function screenKey(hash: string): string {
+export function screenKey(hash: string): string {
   const [path, q = ""] = hash.split("?");
   const params = new URLSearchParams(q);
   params.delete("photo");

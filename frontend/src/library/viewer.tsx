@@ -1,9 +1,10 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { href } from "../router";
 import { CATEGORIES, formatDate, library, type PhotoDetail, type PhotoItem, type YearDetail } from "./api";
-import { useAuth } from "../auth/AuthProvider";
+import { useCanEdit } from "../auth/AuthProvider";
 import { PhotoEditor } from "./PhotoEditor";
 import { MiniMap } from "./MiniMap";
+import { useSource } from "./source";
 import { TagPicker } from "./TagPicker";
 
 /** Liste parcourue par la visionneuse : les photos de l'écran d'où on l'ouvre (une page chargée, plus la suite). */
@@ -98,7 +99,10 @@ export function ViewerProvider({ children, onChanged }: { children: React.ReactN
 }
 
 function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) => void; onClose: () => void; onChanged: () => void }) {
-  const { canEdit } = useAuth(); // lecteur : consultation seule, ni modification ni fichiers d'origine
+  const { client, share } = useSource();
+  const mayEdit = useCanEdit();
+  const canEdit = mayEdit && !share; // lecteur ou partage : consultation seule, ni modification ni fichiers d'origine
+  const swipe = useRef<{ x: number; y: number } | null>(null);
   const [list, setList] = useState<PhotoItem[]>(p.source?.items ?? []);
   const [ended, setEnded] = useState(!p.source?.more);
   const [detail, setDetail] = useState<PhotoDetail | null>(null);
@@ -112,7 +116,7 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
   const moreRef = useRef(p.source?.more);
 
   const reload = useCallback(() => {
-    return library
+    return client
       .photo(p.uid)
       .then((d) => {
         setDetail(d);
@@ -123,7 +127,7 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
         setError((e as Error).message);
         return null;
       });
-  }, [p.uid]);
+  }, [p.uid, client]);
 
   useEffect(() => {
     setLoaded(false);
@@ -137,7 +141,7 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
     let done = false;
     moreRef.current = async () => {
       if (done) return [];
-      const page = await library.photos({ folder: detail.folder.id }, cursor, 200);
+      const page = await client.photos({ folder: detail.folder.id }, cursor, 200);
       cursor = page.next;
       done = !page.next;
       return page.items;
@@ -168,16 +172,16 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
   const y = detail?.taken_at ? new Date(detail.taken_at).getFullYear() : null;
   useEffect(() => {
     if (y === null) return setYear(null);
-    library.year(y).then(setYear).catch(() => setYear(null));
-  }, [y]);
+    client.year(y).then(setYear).catch(() => setYear(null));
+  }, [y, client]);
 
   const prev = index > 0 ? list[index - 1] : undefined;
   const next = index >= 0 && index < list.length - 1 ? list[index + 1] : undefined;
 
   // Images voisines préchargées.
   useEffect(() => {
-    for (const n of [prev, next]) if (n) new Image().src = library.image(n.uid);
-  }, [prev, next]);
+    for (const n of [prev, next]) if (n) new Image().src = client.image(n.uid);
+  }, [prev, next, client]);
 
   const toggleFavorite = useCallback(async () => {
     if (!detail || !canEdit) return;
@@ -224,7 +228,7 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
     }
   };
 
-  const imageSrc = rev ? `${library.image(p.uid)}?v=${rev}` : library.image(p.uid);
+  const imageSrc = rev ? `${client.image(p.uid)}?v=${rev}` : client.image(p.uid);
   const strip = index >= 0 ? list.slice(Math.max(0, index - 7), index + 8) : [];
   const month = detail?.taken_at && detail.precision && detail.precision !== "year" ? new Date(detail.taken_at).getMonth() : null;
   const max = Math.max(1, ...(year?.months.map((m) => m.count) ?? []));
@@ -243,10 +247,15 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
             Retour
           </button>
           <div className="vw-title">
-            <span className="t">{detail?.folder.name || "Bibliothèque"}</span>
+            <span className="t">{detail?.folder.name || share?.name || "Bibliothèque"}</span>
             <span className="s">{[when, position].filter(Boolean).join(" · ")}</span>
           </div>
           <div className="vw-actions">
+            {share?.download && (
+              <a className="btn primary" href={share.download(p.uid)} download>
+                Télécharger
+              </a>
+            )}
             {canEdit && (
             <>
             <button className={`icon-btn ${detail?.favorite ? "fav" : ""}`} aria-pressed={!!detail?.favorite} aria-label={detail?.favorite ? "Retirer des favoris (F)" : "Ajouter aux favoris (F)"} onClick={toggleFavorite} disabled={!detail}>
@@ -277,7 +286,23 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
           </div>
         </header>
 
-        <div className="vw-image">
+        <div
+          className="vw-image"
+          onTouchStart={(e) => {
+            swipe.current = e.touches.length === 1 ? { x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+          }}
+          onTouchEnd={(e) => {
+            // balayage horizontal : photo suivante (vers la gauche) ou précédente
+            const from = swipe.current;
+            swipe.current = null;
+            if (!from) return;
+            const dx = e.changedTouches[0].clientX - from.x;
+            const dy = e.changedTouches[0].clientY - from.y;
+            if (Math.abs(dx) < 50 || Math.abs(dx) < 1.5 * Math.abs(dy)) return;
+            const to = dx < 0 ? next : prev;
+            if (to) p.onShow(to.uid);
+          }}
+        >
           {!loaded && <span className="vw-loading">Chargement…</span>}
           <img key={p.uid} src={imageSrc} alt={detail?.description ?? detail?.file_name ?? ""} onLoad={() => setLoaded(true)} style={{ opacity: loaded ? 1 : 0 }} />
           {prev && (
@@ -299,7 +324,7 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
         <div className="vw-strip">
           {strip.map((s) => (
             <button key={s.uid} className={`vw-thumb ${s.uid === p.uid ? "on" : ""}`} aria-label={`Photo ${list.indexOf(s) + 1}, ${formatDate(s)}`} aria-current={s.uid === p.uid ? "true" : undefined} onClick={() => p.onShow(s.uid)}>
-              <img src={library.thumb(s.uid)} alt="" loading="lazy" />
+              <img src={client.thumb(s.uid)} alt="" loading="lazy" />
             </button>
           ))}
         </div>
@@ -339,7 +364,9 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
             <div className="vw-block">
               <span className="lbl">Lieu</span>
               <div className={detail.place ? "vw-val" : "vw-val muted"}>{detail.place || "Non renseigné"}</div>
-              {detail.lat !== null && detail.lon !== null ? (
+              {share?.hideGps ? (
+                <span className="hint">Lieu exact non communiqué.</span>
+              ) : detail.lat !== null && detail.lon !== null ? (
                 <>
                   <MiniMap lat={detail.lat} lon={detail.lon} />
                   <span className="hint">GPS {detail.lat.toFixed(5)}, {detail.lon.toFixed(5)}</span>
@@ -361,21 +388,27 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
               <div className="vw-chips">
                 {detail.tags.map((t) => (
                   <span key={t.id} className="tag" title={CAT_LABEL[t.category]}>
-                    <a href={href({ name: "tag", id: t.id })} onClick={p.onClose}>
-                      {t.name}
-                    </a>
+                    {share ? (
+                      t.name
+                    ) : (
+                      <a href={href({ name: "tag", id: t.id })} onClick={p.onClose}>
+                        {t.name}
+                      </a>
+                    )}
                   </span>
                 ))}
                 {!detail.tags.length && <span className="muted">Aucun tag</span>}
               </div>
             </div>
 
-            <div className="vw-block">
-              <span className="lbl">Dans les albums (d'après les tags)</span>
-              <div className="vw-chips">
-                {detail.albums.length ? detail.albums.map((a) => <span key={a.id} className="album">{a.name}</span>) : <span className="muted">Aucun album</span>}
+            {!share && (
+              <div className="vw-block">
+                <span className="lbl">Dans les albums (d'après les tags)</span>
+                <div className="vw-chips">
+                  {detail.albums.length ? detail.albums.map((a) => <span key={a.id} className="album">{a.name}</span>) : <span className="muted">Aucun album</span>}
+                </div>
               </div>
-            </div>
+            )}
 
             <dl className="vw-file">
               <dt>Fichier</dt>
@@ -396,34 +429,38 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
                   </dd>
                 </>
               )}
-              <dt>Original</dt>
-              <dd>
-                {detail.raw_path ? (
-                  canEdit ? (
-                    <a href={library.original(detail.uid, true)} download>
-                      RAW conservé ({detail.raw_path.split("/").pop()})
-                    </a>
-                  ) : (
-                    "RAW conservé"
-                  )
-                ) : (
-                  "Pas de RAW"
-                )}
-              </dd>
-              <dt>Dossier</dt>
-              <dd>
-                <a href={href({ name: "folder", id: detail.folder.id })} onClick={p.onClose}>
-                  {detail.folder.rel_path || "Bibliothèque"}
-                </a>
-              </dd>
-              {canEdit && (
+              {!share && (
                 <>
-                  <dt>Historique</dt>
+                  <dt>Original</dt>
                   <dd>
-                    <a href={href({ name: "history", photo: detail.uid })} onClick={p.onClose}>
-                      Modifications de cette photo
+                    {detail.raw_path ? (
+                      canEdit ? (
+                        <a href={library.original(detail.uid, true)} download>
+                          RAW conservé ({detail.raw_path.split("/").pop()})
+                        </a>
+                      ) : (
+                        "RAW conservé"
+                      )
+                    ) : (
+                      "Pas de RAW"
+                    )}
+                  </dd>
+                  <dt>Dossier</dt>
+                  <dd>
+                    <a href={href({ name: "folder", id: detail.folder.id })} onClick={p.onClose}>
+                      {detail.folder.rel_path || "Bibliothèque"}
                     </a>
                   </dd>
+                  {canEdit && (
+                    <>
+                      <dt>Historique</dt>
+                      <dd>
+                        <a href={href({ name: "history", photo: detail.uid })} onClick={p.onClose}>
+                          Modifications de cette photo
+                        </a>
+                      </dd>
+                    </>
+                  )}
                 </>
               )}
             </dl>

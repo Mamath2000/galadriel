@@ -1,0 +1,62 @@
+/* Galerie de partage (homelab#428) : la coquille ; mosaïque, années et visionneuse viennent de theme.css. */
+.mine-shares { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; }
+.mine-share { display: flex; gap: 14px; padding: 10px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--card); }
+.mine-share:hover { border-color: var(--accent); }
+.mine-share .tile { width: 116px; height: 88px; flex: none; border-radius: 6px; }
+.mine-meta { min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 4px; }
+.mine-meta p { margin: 0; font-size: 13px; color: var(--text-2); }
+.mine-meta span { font-size: 12px; color: var(--muted); }
+
+.gl-top { flex-wrap: nowrap; gap: 20px; }
+.gl-brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 16px; }
+.gl-name { min-width: 0; display: flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
+.gl-name .t { color: var(--text); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gl-tools { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: flex-end; gap: 16px; }
+.gl-user { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--muted); }
+.gl-narrow, .gl-burger, .gl-backdrop { display: none; }
+.gl-preview { padding: 8px 24px; border-bottom: 1px solid var(--line); background: var(--accent-bg); color: var(--accent); font-size: 13px; }
+.gl-note { margin-top: auto; padding: 12px; border: 1px solid var(--line); border-radius: 10px; font-size: 12px; line-height: 1.5; color: var(--text-2); }
+.gl-note strong { color: var(--text); }
+.gl-desc { margin: 0; max-width: 70ch; font-size: 14px; line-height: 1.5; color: var(--text-2); }
+.gl-main { padding-bottom: 48px; }
+.gl-back { padding: 0 12px; }
+.gl-main .grid { grid-template-columns: repeat(auto-fill, minmax(var(--tile, 150px), 1fr)); grid-auto-rows: var(--tile, 150px); }
+.gl-main .cap {
+  position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; padding: 22px 10px 8px;
+  background: linear-gradient(transparent, rgba(0, 0, 0, .72)); font-size: 12px; line-height: 1.4; opacity: 0; transition: opacity .12s;
+}
+.gl-main .tile:hover .cap, .gl-main .tile:focus-within .cap { opacity: 1; }
+
+@media (min-width: 901px) {
+  .gl-side.gl-no-tree { display: none; }
+}
+@media (max-width: 900px) {
+  .gl-wide { display: none !important; }
+  .gl-narrow { display: block; }
+  .gl-top { gap: 12px; padding: 8px 12px; }
+  .gl-burger { display: flex; flex: none; width: 44px; height: 44px; align-items: center; justify-content: center; border: 1px solid var(--line-3); border-radius: 10px; background: none; cursor: pointer; }
+  .gl-name { flex-direction: column; align-items: flex-start; gap: 2px; }
+  .gl-name .t { max-width: 100%; font-size: 15px; }
+  .gl-name .s { font-size: 12px; }
+  .gl-preview { padding: 8px 12px; }
+  .gl-backdrop { display: block; position: fixed; inset: 0; z-index: 30; border: 0; background: rgba(5, 6, 8, .6); }
+  .gl-side.open { display: flex; position: fixed; top: 0; bottom: 0; left: 0; z-index: 31; width: min(320px, 86vw); height: auto; box-shadow: 8px 0 30px rgba(0, 0, 0, .5); }
+  .gl-menu { display: flex; flex-direction: column; gap: 12px; }
+  .gl-menu .views a { flex: 1; min-height: 44px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--line-3); }
+  .gl-menu .search { order: 0; flex: none; }
+  .gl-menu .search label { height: 44px; }
+  .gl-side .side-item, .gl-side .tree li, .gl-side .btn { min-height: 44px; align-items: center; }
+  .gl-side .tree .chev { width: 40px; height: 44px; }
+  .gl-main { padding: 14px 4px 32px; gap: 12px; }
+  .gl-main > :not(.grid) { margin-left: 12px; margin-right: 12px; }
+  .gl-main .fd-title h1, .gl-main .page-head h1 { font-size: 26px; }
+  .gl-main .fd-tools select, .gl-main .btn { height: 44px; }
+  .gl-main .subfolders { display: flex; gap: 8px; overflow-x: auto; margin-right: 0; padding-right: 12px; }
+  .gl-main .subfolder { flex: none; min-height: 44px; padding: 0 16px; border-radius: 22px; background: none; }
+  .gl-main .sf-cover { display: none; }
+  .gl-main .sf-meta { flex-direction: row; align-items: center; gap: 8px; }
+  .gl-main .sf-name { font-size: 13px; font-weight: 500; }
+  .gl-main .grid { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-auto-rows: calc((100vw - 14px) / 3); gap: 3px; }
+  .vw-head .btn, .vw-actions .icon-btn { min-height: 44px; }
+  .vw-actions .icon-btn { width: 44px; height: 44px; }
+}

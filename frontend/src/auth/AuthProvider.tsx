@@ -21,6 +21,11 @@ export function useAuth(): Ctx {
   return c;
 }
 
+/** Droit de modifier, y compris hors de `AuthGate` (galerie ouverte par un lien secret) : alors non. */
+export function useCanEdit(): boolean {
+  return useContext(AuthContext)?.canEdit ?? false;
+}
+
 type Phase = { name: "loading" } | { name: "out"; status: AuthStatus | null } | { name: "in"; user: Me };
 
 /** Porte de l'application : connexion, mot de passe temporaire à remplacer, puis l'application selon le profil. */

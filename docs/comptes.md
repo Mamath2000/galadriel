@@ -78,8 +78,19 @@ et, en option, à qui connaît un **lien secret** (Partages, menu du haut, admin
   ou cookie d'un lien secret encore valable, contrôlés à chaque requête.
 - Audit (table `audit_event`) : création, modification, révocation, lien, et accès (au plus un par heure et par partage).
 
-L'écran de la galerie vue par le destinataire (`#/partage/<jeton>`, « Mes partages ») n'est pas encore fait : il est prévu
-avec la galerie de partage et le mode présentation.
+### Galerie du destinataire
+
+Une consultation en lecture seule, limitée au partage, sans la navigation de l'application. Les adresses sont dans
+[Interface](interface.md#galerie-de-partage).
+
+- **Compte nommé** : « Mes partages » dans la barre du haut ; un viewer sans périmètre propre y arrive directement.
+- **Lien secret** : aucun compte. L'adresse garde le jeton, un favori ou un rechargement rouvre le partage (mot de passe
+  redemandé s'il y en a un) ; une ouverture expirée est renouvelée toute seule.
+- **Dossiers** (arborescence, fil d'Ariane, sous-dossiers, mosaïque, tri, taille), **années** puis mois (y compris
+  « mois inconnu » et « sans date ») et **recherche**. Ni tags à parcourir, ni albums, ni favoris.
+- **Visionneuse** sans aucune modification : balayage ou flèches, **Télécharger** photo par photo si le partage
+  l'autorise. Aucun chemin de fichier, RAW ni original ; lieu exact masqué si le partage le demande.
+- Le créateur du partage n'est jamais montré. Un administrateur ouvre l'aperçu avec **Voir la galerie** (écran Partages).
 
 ## Premier démarrage
 

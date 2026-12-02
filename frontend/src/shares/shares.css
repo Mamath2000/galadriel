@@ -58,3 +58,4 @@
 .share-preview dd { margin: 0; }
 .share-preview dd.warn { color: #f0c27a; }
 @media (max-width: 900px) { .share-row { grid-template-columns: 1fr; } .share-acts { justify-content: flex-start; } }
+

@@ -11,7 +11,7 @@ from PIL import Image
 from sqlalchemy import select
 from test_scope import SUB, A, B, world  # noqa: F401
 
-from app.db.models import AuditEvent, Share, ShareGrant, ShareUser, User
+from app.db.models import AuditEvent, Photo, Share, ShareGrant, ShareUser, User
 
 HASHED = "never"
 
@@ -161,6 +161,9 @@ def test_a_share_opens_its_photos_whatever_the_account_perimeter(env):
     share = make(env)
     assert env["claire"].get("/api/library/summary").json()["total"] == 0  # son périmètre de compte est vide
     assert len(names(env["claire"], share["id"])) == 3  # le partage ouvre quand même ses photos
+    mine = env["claire"].get("/api/shares/mine").json()
+    assert mine[0]["id"] == share["id"] and mine[0]["photos"] == 3
+    assert mine[0]["cover"] in env["uids"].values()
 
 
 def test_outside_the_share_nothing_is_reachable(env):
@@ -376,12 +379,43 @@ def test_hiding_the_exact_place_removes_gps_everywhere(env, tmp_path):
     assert c.get(f"/api/shared/{visible['id']}/photos/{a1}").json()["lat"] == 47.5
     d = c.get(f"/api/shared/{hidden['id']}/photos/{a1}").json()
     assert d["lat"] is None and d["lon"] is None and d["place"] is None  # le nom du lieu reste affiché s'il existe
+    assert "rel_path" not in d and "raw_path" not in d and "indexed_at" not in d
+    assert "rel_path" not in d["folder"]
+    listed = c.get(f"/api/shared/{hidden['id']}/photos").json()["items"][0]
+    assert "place" in listed and "lat" not in listed
     got = exif(c.get(f"/api/shared/{visible['id']}/photos/{a1}/image").content, tmp_path)
     assert got["GPSLatitude"] == pytest.approx(47.48, abs=1e-3) and got["Make"] == "Samsung"
     clean = exif(c.get(f"/api/shared/{hidden['id']}/photos/{a1}/image").content, tmp_path)
     assert "GPSLatitude" not in clean and clean["Make"] == "Samsung"  # seules les coordonnées partent
     # la photo de la bibliothèque, elle, garde son GPS
     assert exif((env["settings"].library / A / "a1.jpg").read_bytes(), tmp_path)["GPSLatitude"] > 47
+
+
+@pytest.mark.parametrize("suffix", ["png", "webp"])
+def test_hiding_gps_cleans_browser_image_formats(env, tmp_path, suffix):
+    share = make(env, hide_gps=True)
+    src = env["settings"].library / A / f"a1.{suffix}"
+    Image.new("RGB", (64, 48), (120, 90, 60)).save(src)
+    subprocess.run(
+        [
+            "exiftool",
+            "-overwrite_original",
+            "-GPSLatitude=47.48",
+            "-GPSLatitudeRef=N",
+            "-GPSLongitude=3.1",
+            "-GPSLongitudeRef=W",
+            str(src),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    with env["app"].state.db.session() as s:
+        photo = s.scalar(select(Photo).where(Photo.uid == env["a1"]))
+        photo.rel_path = f"{A}/a1.{suffix}"
+    r = env["claire"].get(f"/api/shared/{share['id']}/photos/{env['a1']}/image")
+    assert r.status_code == 200
+    clean = exif(r.content, tmp_path)
+    assert "GPSLatitude" not in clean
 
 
 def test_download_only_when_the_share_allows_it(env, tmp_path):

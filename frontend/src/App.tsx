@@ -21,6 +21,8 @@ import { ViewerProvider } from "./library/viewer";
 import { ShareForm } from "./shares/ShareForm";
 import { Shares } from "./shares/Shares";
 import { href, useRoute, type Route } from "./router";
+import { MyShares } from "./gallery/MyShares";
+import { shares } from "./shares/api";
 
 const VIEWS: { label: string; route: Route; match: Route["name"][] }[] = [
   { label: "Explorer", route: { name: "years" }, match: ["years", "year"] },
@@ -32,11 +34,13 @@ const VIEWS: { label: string; route: Route; match: Route["name"][] }[] = [
 const SHARES_VIEW = { label: "Partages", route: { name: "shares" } as Route, match: ["shares", "share-form"] as Route["name"][] };
 const ADMIN_VIEW = { label: "Administration", route: { name: "accounts" } as Route, match: ["accounts"] as Route["name"][] };
 
+const MY_SHARES_VIEW = { label: "Mes partages", route: { name: "my-shares" } as Route, match: ["my-shares"] as Route["name"][] };
+
 export default function App() {
   const route = useRoute();
   const { user, canEdit, logout } = useAuth();
   // l'Atelier et l'Administration sont réservés aux administrateurs (le serveur le vérifie aussi)
-  const views = canEdit ? [...VIEWS, SHARES_VIEW, ADMIN_VIEW] : VIEWS.filter((v) => v.label !== "Atelier");
+  const views = canEdit ? [...VIEWS, SHARES_VIEW, ADMIN_VIEW] : [...VIEWS.filter((v) => v.label !== "Atelier"), MY_SHARES_VIEW];
   const [summary, setSummary] = useState<Summary | null>(null);
   const [scan, setScan] = useState<ScanStatus | null>(null);
   const [version, setVersion] = useState(0); // incrémenté après un scan : les vues rechargent leurs données
@@ -69,6 +73,16 @@ export default function App() {
     });
     return () => window.clearInterval(poll.current);
   }, [refresh, watch]);
+
+  // Un lecteur sans périmètre propre mais avec des partages arrive sur « Mes partages » (homelab#428).
+  const nothingOfItsOwn = !canEdit && summary?.total === 0 && route.name === "years";
+  useEffect(() => {
+    if (!nothingOfItsOwn) return;
+    shares
+      .mine()
+      .then((m) => m.length && location.replace(href({ name: "my-shares" })))
+      .catch(() => {});
+  }, [nothingOfItsOwn]);
 
   const startScan = async () => {
     try {
@@ -139,6 +153,8 @@ export default function App() {
         <main className="page">
           <div className="notice">Cette page est réservée aux administrateurs.</div>
         </main>
+      ) : route.name === "my-shares" ? (
+        <MyShares />
       ) : route.name === "history" ? (
         <main className="page">
           <History key={`${route.folder}-${route.photo}`} folder={route.folder} photo={route.photo} version={version} onChanged={changed} />

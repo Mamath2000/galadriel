@@ -449,3 +449,7 @@ a.side-item:hover { color: var(--text); }
 .vw-actions .btn-edit { height: 38px; padding: 0 16px 0 12px; display: inline-flex; align-items: center; gap: 8px; border-radius: 10px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
 .vw-actions .btn-edit:hover:not(:disabled) { filter: brightness(1.08); }
 .vw-actions .btn-edit:disabled { opacity: .5; cursor: default; }
+
+/* Visionneuse : balayage horizontal sur écran tactile */
+.vw-image { touch-action: pan-y pinch-zoom; }
+.vw-actions a.btn.primary { height: 38px; }

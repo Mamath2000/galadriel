@@ -353,8 +353,10 @@ def create_router(shares: Shares) -> tuple[APIRouter, APIRouter, APIRouter]:
             for x in s.scalars(q.order_by(Share.name)):
                 if status_of(x, now) != "active":
                     continue
-                photos = s.scalar(select(func.count()).select_from(Photo).where(*_scope(x).where(s))) or 0
-                out.append({**shares.public_info(x), "photos": photos})
+                scope = _scope(x)
+                photos = s.scalar(select(func.count()).select_from(Photo).where(*scope.where(s))) or 0
+                cover = s.scalar(select(Photo.uid).where(*scope.where(s)).order_by(Photo.uid).limit(1))
+                out.append({**shares.public_info(x), "photos": photos, "cover": cover})
         return out
 
     @admin.post("/api/shares/preview")
