@@ -23,6 +23,7 @@ import { dateRange, SIZES, store, Subfolders, Tree } from "./folderParts";
 import { TagPicker } from "./TagPicker";
 import { Tile } from "./Tile";
 import { useViewer } from "./viewer";
+import { useSlideshow } from "./Slideshow";
 
 const CAT_LABEL = Object.fromEntries(CATEGORIES.map((c) => [c.value, c.label]));
 
@@ -45,6 +46,7 @@ export function Folders({ id, version, onChanged }: { id?: number; version: numb
   const [reordering, setReordering] = useState(false);
   const menu = useRef<HTMLDetailsElement>(null);
   const anchor = useRef<number | null>(null);
+  const slideshow = useSlideshow();
 
   useEffect(() => {
     library.folders().then(setFolders).catch((e) => setError((e as Error).message));
@@ -244,6 +246,11 @@ export function Folders({ id, version, onChanged }: { id?: number; version: numb
                 {canEdit && (
                   <button className="btn primary" onClick={() => setPicker("folder")} disabled={busy || detail.total === 0}>
                     Taguer tout le dossier
+                  </button>
+                )}
+                {canEdit && detail.total > 0 && (
+                  <button className="btn" onClick={() => void slideshow.start(detail.id, title)}>
+                    Présentation
                   </button>
                 )}
                 {canEdit && (

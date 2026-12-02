@@ -6,6 +6,7 @@ import { PhotoEditor } from "./PhotoEditor";
 import { MiniMap } from "./MiniMap";
 import { useSource } from "./source";
 import { TagPicker } from "./TagPicker";
+import { useSlideshow } from "./Slideshow";
 
 /** Liste parcourue par la visionneuse : les photos de l'écran d'où on l'ouvre (une page chargée, plus la suite). */
 interface Source {
@@ -100,6 +101,7 @@ export function ViewerProvider({ children, onChanged }: { children: React.ReactN
 
 function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) => void; onClose: () => void; onChanged: () => void }) {
   const { client, share } = useSource();
+  const slideshow = useSlideshow();
   const mayEdit = useCanEdit();
   const canEdit = mayEdit && !share; // lecteur ou partage : consultation seule, ni modification ni fichiers d'origine
   const swipe = useRef<{ x: number; y: number } | null>(null);
@@ -114,6 +116,36 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const moreRef = useRef(p.source?.more);
+  const listRef = useRef(list);
+  const pendingMore = useRef<Promise<PhotoItem[]> | null>(null);
+  listRef.current = list;
+
+  const loadMore = useCallback(async (): Promise<PhotoItem[]> => {
+    if (pendingMore.current) return pendingMore.current;
+    const more = moreRef.current;
+    if (!more) return [];
+    const request = (async () => {
+      const items = await more();
+      if (!items.length) {
+        setEnded(true);
+        return [];
+      }
+      const existing = new Set(listRef.current.map((item) => item.uid));
+      const added = items.filter((item) => !existing.has(item.uid));
+      if (added.length) {
+        const updated = [...listRef.current, ...added];
+        listRef.current = updated;
+        setList(updated);
+      }
+      return added;
+    })();
+    pendingMore.current = request;
+    try {
+      return await request;
+    } finally {
+      if (pendingMore.current === request) pendingMore.current = null;
+    }
+  }, []);
 
   const reload = useCallback(() => {
     return client
@@ -147,6 +179,7 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
       return page.items;
     };
     moreRef.current().then((items) => {
+      listRef.current = items;
       setList(items);
       setEnded(false);
     });
@@ -159,15 +192,11 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
   useEffect(() => {
     if (ended || index < 0 || index < list.length - 3 || !moreRef.current) return;
     let live = true;
-    moreRef.current().then((items) => {
-      if (!live) return;
-      if (!items.length) setEnded(true);
-      else setList((prev) => [...prev, ...items.filter((i) => !prev.some((x) => x.uid === i.uid))]);
-    });
+    void loadMore().catch((e) => live && setError((e as Error).message));
     return () => {
       live = false;
     };
-  }, [index, list.length, ended]);
+  }, [index, list.length, ended, loadMore]);
 
   const y = detail?.taken_at ? new Date(detail.taken_at).getFullYear() : null;
   useEffect(() => {
@@ -192,6 +221,7 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
+      if (slideshow.active) return;
       const el = e.target as HTMLElement;
       if (tagging || editing || el.closest("input, textarea, select")) return;
       if (e.key === "ArrowLeft" && prev) p.onShow(prev.uid);
@@ -203,7 +233,7 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
     };
     addEventListener("keydown", key);
     return () => removeEventListener("keydown", key);
-  }, [prev, next, p, tagging, editing, toggleFavorite]);
+  }, [prev, next, p, tagging, editing, toggleFavorite, slideshow.active]);
 
   useEffect(() => {
     const prevOverflow = document.body.style.overflow;
@@ -251,6 +281,22 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
             <span className="s">{[when, position].filter(Boolean).join(" · ")}</span>
           </div>
           <div className="vw-actions">
+            {detail && list.some((item) => item.uid === p.uid) && (canEdit || share) && (
+              <button
+                className="btn"
+                onClick={() =>
+                  slideshow.startFromViewer(
+                    detail.folder.id,
+                    detail.folder.name || share?.name || "Bibliothèque",
+                    p.uid,
+                    list,
+                    moreRef.current ? loadMore : null,
+                  )
+                }
+              >
+                Présentation
+              </button>
+            )}
             {share?.download && (
               <a className="btn primary" href={share.download(p.uid)} download>
                 Télécharger

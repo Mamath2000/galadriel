@@ -7,6 +7,7 @@ import { dateRange, SIZES, store, Subfolders, Tree } from "../library/folderPart
 import { PhotoGrid } from "../library/PhotoGrid";
 import { SourceContext, useSource, type Source } from "../library/source";
 import { ViewerProvider } from "../library/viewer";
+import { SlideshowProvider, useSlideshow } from "../library/Slideshow";
 import type { PublicShare } from "../shares/api";
 import { screenHref, useScreen, type Screen } from "./routes";
 import "./gallery.css";
@@ -35,9 +36,11 @@ export function Gallery({ info, base, account }: { info: PublicShare; base: stri
   }, [info, base]);
   return (
     <SourceContext.Provider value={source}>
-      <ViewerProvider onChanged={nothingChanges}>
-        <Shell info={info} base={base} account={account} />
-      </ViewerProvider>
+      <SlideshowProvider>
+        <ViewerProvider onChanged={nothingChanges}>
+          <Shell info={info} base={base} account={account} />
+        </ViewerProvider>
+      </SlideshowProvider>
     </SourceContext.Provider>
   );
 }
@@ -209,6 +212,7 @@ function SearchForm({ base, screen }: { base: string; screen: Screen }) {
 
 function FolderScreen({ id, info }: { id: number; info: PublicShare }) {
   const { client, links } = useSource();
+  const slideshow = useSlideshow();
   const [detail, setDetail] = useState<FolderDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [size, setSize] = useState(() => Number(store.get("gal.size") ?? 2));
@@ -250,6 +254,11 @@ function FolderScreen({ id, info }: { id: number; info: PublicShare }) {
           {info.description && <p className="gl-desc">{info.description}</p>}
         </div>
         <div className="fd-tools">
+          {detail.total > 0 && (
+            <button className="btn" onClick={() => void slideshow.start(detail.id, detail.name || info.name)}>
+              Présentation
+            </button>
+          )}
           <label className="size gl-wide">
             Taille
             <input

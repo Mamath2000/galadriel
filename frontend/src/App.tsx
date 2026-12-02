@@ -23,6 +23,7 @@ import { Shares } from "./shares/Shares";
 import { href, useRoute, type Route } from "./router";
 import { MyShares } from "./gallery/MyShares";
 import { shares } from "./shares/api";
+import { SlideshowProvider } from "./library/Slideshow";
 
 const VIEWS: { label: string; route: Route; match: Route["name"][] }[] = [
   { label: "Explorer", route: { name: "years" }, match: ["years", "year"] },
@@ -99,6 +100,7 @@ export default function App() {
   }, [refresh]);
 
   return (
+    <SlideshowProvider>
     <ViewerProvider onChanged={changed}>
     <div className="shell">
       <header className="topbar">
@@ -213,6 +215,7 @@ export default function App() {
       )}
     </div>
     </ViewerProvider>
+    </SlideshowProvider>
   );
 }
 

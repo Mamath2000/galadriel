@@ -220,10 +220,10 @@ function readClient(base: string) {
     summary: () => call<Summary>(`${base}/summary`),
     years: () => call<YearInfo[]>(`${base}/years`),
     year: (y: number, f: PhotoFilter = {}) => call<YearDetail>(`${base}/years/${y}?${filterParams(f, new URLSearchParams())}`),
-    photos: (f: PhotoFilter, cursor?: string | null, limit = 120) => {
+    photos: (f: PhotoFilter, cursor?: string | null, limit = 120, signal?: AbortSignal) => {
       const q = filterParams(f, new URLSearchParams({ limit: String(limit) }));
       if (cursor) q.set("cursor", cursor);
-      return call<PhotoPage>(`${base}/photos?${q}`);
+      return call<PhotoPage>(`${base}/photos?${q}`, { signal });
     },
     search: (q: string, cursor?: string | null, limit = 120) => {
       const p = new URLSearchParams({ q, limit: String(limit) });
@@ -232,7 +232,7 @@ function readClient(base: string) {
     },
     folders: () => call<FolderInfo[]>(`${base}/folders`),
     folder: (id: number) => call<FolderDetail>(`${base}/folders/${id}`),
-    photo: (uid: string) => call<PhotoDetail>(`${base}/photos/${uid}`),
+    photo: (uid: string, signal?: AbortSignal) => call<PhotoDetail>(`${base}/photos/${uid}`, { signal }),
     thumb: (uid: string, size: 320 | 1280 = 320) => `${base}/photos/${uid}/thumb/${size}`,
     image: (uid: string) => `${base}/photos/${uid}/image`,
   };

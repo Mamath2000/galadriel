@@ -163,6 +163,8 @@ export function screenKey(hash: string): string {
   const params = new URLSearchParams(q);
   params.delete("photo");
   params.delete("n");
+  params.delete("diaporama");
+  params.delete("diaporama-order");
   return `${path}?${params}`;
 }
 
