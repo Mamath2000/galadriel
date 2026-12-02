@@ -126,7 +126,7 @@ export function useSlideshow() {
 }
 
 export function SlideshowProvider({ children }: { children: ReactNode }) {
-  const { client, share } = useSource();
+  const { client } = useSource();
   const [session, setSession] = useState<Session | null>(fromAddress);
   const [opening, setOpening] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
@@ -295,7 +295,7 @@ export function SlideshowProvider({ children }: { children: ReactNode }) {
         </div>
       )}
       {opening && <div className="slideshow-opening" role="status">Ouverture du diaporama…</div>}
-      {session && <Slideshow session={session} update={replaceSession} close={close} client={client} shareName={share?.name} />}
+      {session && <Slideshow session={session} update={replaceSession} close={close} client={client} />}
     </SlideshowContext.Provider>
   );
 }
@@ -305,13 +305,11 @@ function Slideshow({
   update,
   close,
   client,
-  shareName,
 }: {
   session: Session;
   update: (next: Session | null) => void;
   close: () => void;
   client: ReturnType<typeof useSource>["client"];
-  shareName?: string;
 }) {
   const [playing, setPlaying] = useState(true);
   const [displayedUid, setDisplayedUid] = useState<string | null>(null);
@@ -334,6 +332,8 @@ function Slideshow({
   const alive = useRef(true);
   const sessionRef = useRef(session);
   sessionRef.current = session;
+  const captionsRef = useRef(captions);
+  captionsRef.current = captions;
 
   const currentIndex = session.items.findIndex((item) => item.uid === session.uid);
   const current = currentIndex >= 0 ? session.items[currentIndex] : null;
@@ -650,11 +650,19 @@ function Slideshow({
       } else if (event.key === "Escape") {
         event.preventDefault();
         close();
+      } else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+        event.preventDefault();
+        void navigate(event.key === "ArrowRight" ? 1 : -1);
+      } else if (event.key.toLowerCase() === "i" && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        // Légendes : tout, date seulement, aucune, puis de nouveau tout.
+        const next: Captions = captionsRef.current === "all" ? "date" : captionsRef.current === "date" ? "none" : "all";
+        setCaptions(next);
+        store.set("gal.show.captions", next);
       }
     };
     addEventListener("keydown", key);
     return () => removeEventListener("keydown", key);
-  }, [close, revealControls]);
+  }, [close, navigate, revealControls]);
 
   const changeOrder = (order: Order) => {
     if (order === session.order) return;
@@ -749,28 +757,9 @@ function Slideshow({
         />
       </div>
       <header className="slideshow-head">
-        <div className="slideshow-title">
-          <strong>{session.title || "Diaporama"}</strong>
-          <span>
-            {[shareName, session.order === "name" ? "Ordre du dossier" : session.order === "date" ? "Par date" : session.order === "list" ? "Liste affichée" : "Aléatoire"]
-              .filter(Boolean)
-              .join(" · ")}
-          </span>
-        </div>
-        <div className="slideshow-actions">
-          {wakeLockActive && (
-            <span className="slideshow-wake-status" role="status" aria-label="Écran maintenu allumé">
-              <span aria-hidden="true" />
-              <span>Écran maintenu allumé</span>
-            </span>
-          )}
-          <span className="slideshow-count">
-            {currentIndex >= 0 ? `${currentIndex + 1} / ${hasMore(session) ? `${session.items.length}+` : session.items.length}` : "…"}
-          </span>
-          <button className="slideshow-exit" onClick={close} aria-label="Quitter le diaporama (Échap)">
-            <span aria-hidden="true">×</span> Quitter <kbd>Échap</kbd>
-          </button>
-        </div>
+        <button className="slideshow-exit" onClick={close} aria-label="Quitter le diaporama (Échap)">
+          <span aria-hidden="true">×</span> Quitter <kbd>Échap</kbd>
+        </button>
       </header>
 
       <div className="slideshow-stage">
@@ -795,10 +784,15 @@ function Slideshow({
         </button>
       </div>
 
+      <span className="slideshow-count" aria-hidden="true">
+        {currentIndex >= 0 ? `${currentIndex + 1} / ${hasMore(session) ? `${session.items.length}+` : session.items.length}` : "…"}
+      </span>
+
       <div className="slideshow-caption">
-        {captions !== "none" && captionDate && <strong>{captionDate}</strong>}
-        {captions === "all" && detail?.place && <span>{detail.place}</span>}
-        {captions === "all" && detail?.description && <span>{detail.description}</span>}
+        {captions !== "none" && captionDate && (
+          <span className="slideshow-when">{[captionDate, captions === "all" ? detail?.place : null].filter(Boolean).join(" · ")}</span>
+        )}
+        {captions === "all" && detail?.description && <span className="slideshow-description">{detail.description}</span>}
         {message && <span className="slideshow-message" role="status">{message}</span>}
       </div>
 
@@ -823,12 +817,12 @@ function Slideshow({
           >
             {session.source === "viewer" ? (
               <>
-                <option value="list">Liste affichée</option>
+                <option value="list">Ordre d’affichage</option>
                 <option value="random">Aléatoire</option>
               </>
             ) : (
               <>
-                <option value="name">Celui du dossier</option>
+                <option value="name">Ordre d’affichage</option>
                 <option value="date">Par date</option>
                 <option value="random">Aléatoire</option>
               </>
@@ -847,10 +841,18 @@ function Slideshow({
           <input type="checkbox" checked={loop} onChange={(event) => changeLoop(event.target.checked)} />
           Boucler
         </label>
+        <span
+          className={`slideshow-wake${wakeLockActive ? " on" : ""}`}
+          title={wakeLockActive ? "L’écran ne s’éteint pas pendant le diaporama" : "Écran maintenu allumé : indisponible dans ce navigateur"}
+        >
+          <span aria-hidden="true" />
+          {wakeLockActive ? "Écran allumé" : "Écran non maintenu"}
+        </span>
       </div>
       <div className="slideshow-hints" aria-hidden="true">
-        <span><kbd>Espace</kbd> pause</span>
-        <span><kbd>Échap</kbd> quitter</span>
+        <span><kbd>espace</kbd> pause</span>
+        <span><kbd>←</kbd> <kbd>→</kbd> naviguer</span>
+        <span><kbd>i</kbd> légendes</span>
       </div>
     </div>
   );
