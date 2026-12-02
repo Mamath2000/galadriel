@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { formatDate, type PhotoDetail, type PhotoItem } from "./api";
 import { store } from "./folderParts";
 import { useSource } from "./source";
@@ -8,7 +8,15 @@ import "./slideshow.css";
 type Order = "name" | "date" | "list" | "random";
 type Duration = 3 | 5 | 8 | 15;
 type Captions = "all" | "date" | "none";
+type Motion = "none" | "light" | "marked";
 type ViewerMore = () => Promise<PhotoItem[]>;
+
+type KenBurnsStyle = CSSProperties & {
+  "--kb-from": string;
+  "--kb-to": string;
+  "--kb-dx": string;
+  "--kb-dy": string;
+};
 
 interface Session {
   source: "folder" | "viewer";
@@ -68,6 +76,31 @@ function savedCaptions(): Captions {
 function savedLoop(): boolean {
   const value = store.get("gal.show.loop");
   return value === null || value === "true";
+}
+
+function savedMotion(): Motion {
+  const value = store.get("gal.show.motion");
+  return value === "light" || value === "marked" ? value : "none";
+}
+
+function kenBurnsStyle(uid: string, motion: Motion, duration: Duration, playing: boolean): KenBurnsStyle | null {
+  if (motion === "none") return null;
+  let hash = 2166136261;
+  for (let index = 0; index < uid.length; index += 1) {
+    hash = Math.imul(hash ^ uid.charCodeAt(index), 16777619);
+  }
+  const value = hash >>> 0;
+  const distance = motion === "light" ? 1.5 : 3;
+  const scale = motion === "light" ? 1.08 : 1.18;
+  const zoomIn = (value & 4) === 0;
+  return {
+    "--kb-from": String(zoomIn ? 1 : scale),
+    "--kb-to": String(zoomIn ? scale : 1),
+    "--kb-dx": `${value & 1 ? -distance : distance}%`,
+    "--kb-dy": `${value & 2 ? -distance : distance}%`,
+    animationDuration: `${duration}s`,
+    animationPlayState: playing ? "running" : "paused",
+  };
 }
 
 function isAbort(error: unknown): boolean {
@@ -318,6 +351,8 @@ function Slideshow({
   const [message, setMessage] = useState<string | null>(null);
   const [duration, setDuration] = useState<Duration>(savedDuration);
   const [captions, setCaptions] = useState<Captions>(savedCaptions);
+  const [motion, setMotion] = useState<Motion>(savedMotion);
+  const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const [loop, setLoop] = useState(savedLoop);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [wakeLockActive, setWakeLockActive] = useState(false);
@@ -334,6 +369,13 @@ function Slideshow({
   sessionRef.current = session;
   const captionsRef = useRef(captions);
   captionsRef.current = captions;
+
+  useEffect(() => {
+    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const updatePreference = () => setReducedMotion(preference.matches);
+    preference.addEventListener("change", updatePreference);
+    return () => preference.removeEventListener("change", updatePreference);
+  }, []);
 
   const currentIndex = session.items.findIndex((item) => item.uid === session.uid);
   const current = currentIndex >= 0 ? session.items[currentIndex] : null;
@@ -696,6 +738,12 @@ function Slideshow({
     store.set("gal.show.captions", selected);
   };
 
+  const changeMotion = (value: string) => {
+    const selected: Motion = value === "light" || value === "marked" ? value : "none";
+    setMotion(selected);
+    store.set("gal.show.motion", selected);
+  };
+
   const changeLoop = (checked: boolean) => {
     setLoop(checked);
     store.set("gal.show.loop", String(checked));
@@ -707,6 +755,7 @@ function Slideshow({
       : current
     : null;
   const captionDate = photoItem ? formatDate(photoItem) : "";
+  const imageMotion = displayedUid ? kenBurnsStyle(displayedUid, reducedMotion ? "none" : motion, duration, playing) : null;
 
   return (
     <div
@@ -764,7 +813,13 @@ function Slideshow({
 
       <div className="slideshow-stage">
         {displayedUid ? (
-          <img src={client.image(displayedUid)} alt={detail?.description ?? detail?.file_name ?? ""} />
+          <img
+            key={displayedUid}
+            className={imageMotion ? "ken-burns" : undefined}
+            src={client.image(displayedUid)}
+            alt={detail?.description ?? detail?.file_name ?? ""}
+            style={imageMotion ?? undefined}
+          />
         ) : (
           <span className="slideshow-loading">Chargement…</span>
         )}
@@ -835,6 +890,14 @@ function Slideshow({
             <option value="all">Date, lieu, description</option>
             <option value="date">Date seulement</option>
             <option value="none">Aucune</option>
+          </select>
+        </label>
+        <label className="slideshow-motion">
+          Mouvement
+          <select value={motion} disabled={reducedMotion} onChange={(event) => changeMotion(event.target.value)}>
+            <option value="none">Aucun</option>
+            <option value="light">Léger</option>
+            <option value="marked">Marqué</option>
           </select>
         </label>
         <label className="slideshow-loop">
