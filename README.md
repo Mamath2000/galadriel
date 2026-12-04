@@ -59,7 +59,7 @@ override WEB_PORT := 5173
 
 - [x] Atelier d'import, vérification, regroupement et exécution du plan
 - [ ] Réglages du développement RAW (balance des blancs, exposition)
-- [ ] Galerie / diaporama (alternative à piGallery2)
+- [x] Galerie / diaporama (alternative à piGallery2)
 - [ ] Authentification
 
 ## Licence

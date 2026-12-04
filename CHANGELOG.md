@@ -6,6 +6,7 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). L'h
 
 ### Ajouté
 
+- **Diaporama** : bouton **Présentation** depuis un dossier ou la visionneuse, dans la bibliothèque et les galeries de partage. Durée, ordre (affichage, date, aléatoire), légendes, boucle, effet de mouvement, clavier et balayage tactile, plein écran, écran maintenu allumé (https ou localhost). Voir [Diaporama](docs/interface.md#diaporama). (homelab#429)
 - **Base de données** : SQLite via SQLAlchemy et Alembic, avec migrations versionnées, sauvegarde et réimport des albums et favoris (`make db-export`, `db-import`, `db-rebuild`). La base n'est qu'un index reconstructible de la bibliothèque. (homelab#392)
 - **Scanner de la bibliothèque** : indexation incrémentale et reprenable du répertoire (EXIF, XMP, chemin), miniatures préparées à l'avance (`make scan`). (homelab#393)
 - **API de consultation** : comptes par décennie, année et mois, liste paginée, dossiers, tags, recherche, détail d'une photo, image complète ; banc d'essai sur 50 000 photos (`make bench`). (homelab#394)

@@ -115,6 +115,30 @@ le dossier de la photo).
 Date, lieu, description et tags sont **écrits dans le fichier** ([Écriture dans les fichiers](bibliotheque.md#écriture-dans-les-fichiers)).
 Le **favori** (étoile) reste dans la base, sauvegardé par l'export JSON ([Base de données](base-de-donnees.md#sauvegarde-et-reconstruction)).
 
+## Diaporama
+
+Bouton **Présentation** d'un dossier (bibliothèque et galerie de partage : ses photos, sous-dossiers compris) ou de la
+visionneuse (administrateurs et galeries de partage : la liste affichée, à partir de la photo en cours). Il couvre la
+fenêtre, en plein écran quand le navigateur le permet.
+
+| Réglage | Choix |
+|---|---|
+| Durée | 3, **5**, 8 ou 15 s |
+| Ordre | depuis un dossier : **celui du dossier** (ordre des noms de fichiers), par date, aléatoire ; depuis la visionneuse : **liste affichée**, aléatoire |
+| Légendes | **date, lieu, description** ; date seulement ; aucune |
+| Mouvement | **aucun**, léger, marqué (lent zoom avec déplacement) ; désactivé si le système demande de réduire les animations |
+| Boucler | coché par défaut ; décoché, pause sur la dernière photo |
+
+Durée, légendes, mouvement et boucle sont mémorisés dans le navigateur.
+
+- **Clavier** : Espace (pause / reprise), ← et → (précédente / suivante), I (légendes), Échap (quitter).
+- **Écran tactile** : balayage gauche / droite ; un appui montre ou masque les contrôles.
+- Pendant la lecture, les contrôles se masquent après 3 s sans activité.
+- L'adresse prend `?diaporama=<uid>` : le rechargement reprend sur le dossier, le retour arrière ferme le diaporama.
+- **Écran maintenu allumé** : seulement en https ou sur `localhost`, si le navigateur le permet.
+- En aléatoire, toute la liste se charge en tâche de fond ; les photos pas encore vues sont retirées au sort à chaque
+  arrivée, aucune ne revient avant que toutes soient passées.
+
 ## Chronologie
 
 Les photos d'une année, **par mois puis par dossier** (l'événement : « 1977 - Noël · du 24 au 26 décembre · 18 photos »).

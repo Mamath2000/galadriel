@@ -24,6 +24,8 @@ interface Session {
   title: string;
   uid: string;
   order: Order;
+  /** Server sort of the folder pages; kept when switching to random so the cursor stays valid. */
+  paging: "name" | "date";
   items: PhotoItem[];
   sourceItems: PhotoItem[] | null;
   viewerMore: ViewerMore | null;
@@ -57,6 +59,16 @@ function randomOrder(items: PhotoItem[], firstUid: string): PhotoItem[] {
 
 function sourceOrder(order: Order): "name" | "date" {
   return order === "date" ? "date" : "name";
+}
+
+/** Appends a page. In random order, the not-yet-seen tail is redrawn with it; seen photos keep their place. */
+function mergePage(session: Session, added: PhotoItem[], seen: Set<string>): PhotoItem[] {
+  if (session.order !== "random") return [...session.items, ...added];
+  let last = session.items.findIndex((item) => item.uid === session.uid);
+  session.items.forEach((item, index) => {
+    if (index > last && seen.has(item.uid)) last = index;
+  });
+  return [...session.items.slice(0, last + 1), ...shuffle([...session.items.slice(last + 1), ...added])];
 }
 
 function hasMore(session: Session): boolean {
@@ -112,12 +124,14 @@ function fromAddress(): Session | null {
   const uid = query.get("diaporama");
   if (!uid || !/^[0-9a-f]{16}$/i.test(uid)) return null;
   const order = query.get("diaporama-order");
+  const restored: Order = order === "random" ? "random" : order === "date" || order === "list" ? "date" : "name";
   return {
     source: "folder",
     folderId: null,
     title: "",
     uid,
-    order: order === "random" ? "random" : order === "date" || order === "list" ? "date" : "name",
+    order: restored,
+    paging: sourceOrder(restored),
     items: [],
     sourceItems: null,
     viewerMore: null,
@@ -208,6 +222,7 @@ export function SlideshowProvider({ children }: { children: ReactNode }) {
           title,
           uid: first.uid,
           order: "name",
+          paging: "name",
           items: page.items,
           sourceItems: null,
           viewerMore: null,
@@ -247,6 +262,7 @@ export function SlideshowProvider({ children }: { children: ReactNode }) {
         title,
         uid,
         order: "list",
+        paging: "name",
         items: [...items],
         sourceItems: [...items],
         viewerMore: more,
@@ -367,6 +383,9 @@ function Slideshow({
   const alive = useRef(true);
   const sessionRef = useRef(session);
   sessionRef.current = session;
+  const seen = useRef(new Set<string>());
+  seen.current.add(session.uid);
+  const tabFocus = useRef(false);
   const captionsRef = useRef(captions);
   captionsRef.current = captions;
 
@@ -451,6 +470,7 @@ function Slideshow({
         alive.current = false;
         pendingController.current?.abort();
         pendingController.current = null;
+        pending.current = null;
       };
     },
     [],
@@ -465,10 +485,9 @@ function Slideshow({
         if (!alive.current || latest.source !== "viewer") return [];
         const existing = new Set(latest.items.map((item) => item.uid));
         const added = items.filter((item) => !existing.has(item.uid));
-        const orderedAdded = latest.order === "random" ? shuffle(added) : added;
         const updated = {
           ...latest,
-          items: [...latest.items, ...orderedAdded],
+          items: mergePage(latest, added, seen.current),
           sourceItems: [...(latest.sourceItems ?? latest.items), ...added],
           viewerMore: items.length ? latest.viewerMore : null,
         };
@@ -487,14 +506,13 @@ function Slideshow({
     const controller = new AbortController();
     pendingController.current = controller;
     const request = client
-      .photos({ folder: before.folderId, sort: sourceOrder(before.order) }, before.next, PAGE_SIZE, controller.signal)
+      .photos({ folder: before.folderId, sort: before.paging }, before.next, PAGE_SIZE, controller.signal)
       .then((page) => {
         const latest = sessionRef.current;
-        if (!alive.current || latest.folderId !== before.folderId || latest.order !== before.order) return [];
+        if (!alive.current || latest.folderId !== before.folderId || latest.paging !== before.paging || latest.next !== before.next) return [];
         const existing = new Set(latest.items.map((item) => item.uid));
         const added = page.items.filter((item) => !existing.has(item.uid));
-        const orderedAdded = latest.order === "random" ? shuffle(added) : added;
-        const updated = { ...latest, items: [...latest.items, ...orderedAdded], next: page.next };
+        const updated = { ...latest, items: mergePage(latest, added, seen.current), next: page.next };
         sessionRef.current = updated;
         update(updated);
         return added;
@@ -550,15 +568,16 @@ function Slideshow({
     let live = true;
     const uid = session.uid;
     const order = session.order;
+    const paging = session.paging;
     const controller = new AbortController();
     const load = async () => {
       setMessage(null);
       const photo = await client.photo(uid, controller.signal);
       const folderId = session.folderId ?? photo.folder.id;
-      let page = await client.photos({ folder: folderId, sort: sourceOrder(order) }, null, PAGE_SIZE, controller.signal);
+      let page = await client.photos({ folder: folderId, sort: paging }, null, PAGE_SIZE, controller.signal);
       let items = page.items;
       while (page.next && !items.some((item) => item.uid === uid)) {
-        page = await client.photos({ folder: folderId, sort: sourceOrder(order) }, page.next, PAGE_SIZE, controller.signal);
+        page = await client.photos({ folder: folderId, sort: paging }, page.next, PAGE_SIZE, controller.signal);
         items = [...items, ...page.items];
       }
       if (!items.some((item) => item.uid === uid)) throw new Error("La photo n’existe plus dans ce dossier.");
@@ -599,9 +618,11 @@ function Slideshow({
   }, [client, session.uid]);
 
   useEffect(() => {
-    if (!session.items.length || currentIndex < 0 || currentIndex < session.items.length - 2 || !hasMore(session)) return;
+    if (!session.items.length || currentIndex < 0 || !hasMore(session)) return;
+    // Random draws over the whole list: fetch every page in the background, not only near the end.
+    if (session.order !== "random" && currentIndex < session.items.length - 2) return;
     void loadMore().catch((e) => !isAbort(e) && setMessage(`Impossible de charger la suite : ${(e as Error).message}`));
-  }, [currentIndex, loadMore, session.items.length, session.next]);
+  }, [currentIndex, loadMore, session.items.length, session.next, session.order, session.viewerMore]);
 
   useEffect(() => {
     if (!session.uid) return;
@@ -684,8 +705,14 @@ function Slideshow({
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       revealControls();
+      if (event.key === "Tab") tabFocus.current = true;
       const target = event.target;
-      if (target instanceof HTMLElement && target.closest("input, textarea, select")) return;
+      const control = target instanceof HTMLElement ? target.closest<HTMLElement>("input, select") : null;
+      // A control reached with Tab keeps Space; one left focused by the mouse must not swallow the shortcuts.
+      if (control && event.code === "Space" && tabFocus.current) return;
+      if (control && (event.code === "Space" || ["ArrowLeft", "ArrowRight", "Escape", "i", "I"].includes(event.key))) {
+        control.blur();
+      }
       if (event.code === "Space") {
         event.preventDefault();
         setPlaying((value) => !value);
@@ -709,6 +736,7 @@ function Slideshow({
   const changeOrder = (order: Order) => {
     if (order === session.order) return;
     if (order === "random") {
+      seen.current = new Set([session.uid]);
       const updated = { ...session, order, items: randomOrder(session.items, session.uid) };
       update(updated);
       updateUrl(session.uid, order);
@@ -720,7 +748,10 @@ function Slideshow({
       updateUrl(session.uid, order);
       return;
     }
-    const updated = { ...session, order, items: [], next: null };
+    pendingController.current?.abort();
+    pendingController.current = null;
+    pending.current = null;
+    const updated = { ...session, order, paging: sourceOrder(order), items: [], next: null };
     update(updated);
     updateUrl(session.uid, order);
   };
@@ -764,7 +795,10 @@ function Slideshow({
       aria-modal="true"
       aria-label="Diaporama"
       onPointerMove={revealControls}
-      onPointerDown={revealControls}
+      onPointerDown={() => {
+        tabFocus.current = false;
+        revealControls();
+      }}
       onTouchStart={(event) => {
         const touch = event.touches[0];
         touchStart.current = touch
@@ -872,12 +906,12 @@ function Slideshow({
           >
             {session.source === "viewer" ? (
               <>
-                <option value="list">Ordre d’affichage</option>
+                <option value="list">Liste affichée</option>
                 <option value="random">Aléatoire</option>
               </>
             ) : (
               <>
-                <option value="name">Ordre d’affichage</option>
+                <option value="name">Celui du dossier</option>
                 <option value="date">Par date</option>
                 <option value="random">Aléatoire</option>
               </>
@@ -904,13 +938,12 @@ function Slideshow({
           <input type="checkbox" checked={loop} onChange={(event) => changeLoop(event.target.checked)} />
           Boucler
         </label>
-        <span
-          className={`slideshow-wake${wakeLockActive ? " on" : ""}`}
-          title={wakeLockActive ? "L’écran ne s’éteint pas pendant le diaporama" : "Écran maintenu allumé : indisponible dans ce navigateur"}
-        >
-          <span aria-hidden="true" />
-          {wakeLockActive ? "Écran allumé" : "Écran non maintenu"}
-        </span>
+        {wakeLockActive && (
+          <span className="slideshow-wake">
+            <span aria-hidden="true" />
+            Écran maintenu allumé
+          </span>
+        )}
       </div>
       <div className="slideshow-hints" aria-hidden="true">
         <span><kbd>espace</kbd> pause</span>
