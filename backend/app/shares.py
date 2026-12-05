@@ -67,8 +67,12 @@ def status_of(share: Share, now: datetime) -> str:
 
 
 def _end_of_day(day: date | None) -> datetime | None:
-    """Fin de validité (exclusive) d'un partage qui expire « le » jour donné : jusqu'à la fin de ce jour, UTC."""
-    return datetime(day.year, day.month, day.day) + timedelta(days=1) if day else None
+    """Fin de validité (exclusive) d'un partage qui expire « le » jour donné : la fin de ce jour à l'heure locale
+    du serveur (`TZ`), rendue en UTC naïf comme les autres dates de la base."""
+    if not day:
+        return None
+    midnight = datetime(day.year, day.month, day.day) + timedelta(days=1)
+    return midnight.astimezone(UTC).replace(tzinfo=None)
 
 
 def _parse_day(value: str | None, what: str) -> date | None:
@@ -81,7 +85,9 @@ def _parse_day(value: str | None, what: str) -> date | None:
 
 
 def _on(expires: datetime | None) -> str | None:
-    return (expires - timedelta(days=1)).date().isoformat() if expires else None
+    if not expires:
+        return None
+    return (expires.replace(tzinfo=UTC).astimezone() - timedelta(days=1)).date().isoformat()
 
 
 class SecretBody(BaseModel):

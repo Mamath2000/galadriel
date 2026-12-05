@@ -2,7 +2,8 @@
 
 import logging
 import subprocess
-from datetime import date, timedelta
+import time
+from datetime import date, datetime, timedelta
 
 import pytest
 from conftest import authed
@@ -12,6 +13,7 @@ from sqlalchemy import select
 from test_scope import SUB, A, B, world  # noqa: F401
 
 from app.db.models import AuditEvent, Photo, Share, ShareGrant, ShareUser, User
+from app.shares import _end_of_day, _on
 
 HASHED = "never"
 
@@ -321,6 +323,30 @@ def test_failed_attempts_are_rate_limited(env):
     codes = [open_link(anon, f"faux-{i}").status_code for i in range(8)]
     assert 429 in codes and codes[0] == 403
     assert open_link(anon, share["link_token"]).status_code == 429  # même le bon jeton attend
+
+
+@pytest.fixture
+def paris(monkeypatch):
+    monkeypatch.setenv("TZ", "Europe/Paris")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
+@pytest.mark.parametrize(
+    ("day", "end"),
+    [
+        (date(2026, 1, 15), datetime(2026, 1, 15, 23)),  # heure d'hiver
+        (date(2026, 7, 15), datetime(2026, 7, 15, 22)),  # heure d'été
+        (date(2026, 3, 29), datetime(2026, 3, 29, 22)),  # jour du passage à l'heure d'été
+    ],
+)
+def test_expiry_ends_at_local_midnight(paris, day, end):
+    assert _end_of_day(day) == end
+    assert _on(end) == day.isoformat()
+    # Valeur enregistrée avant homelab#437 (minuit UTC) : la date affichée ne change pas.
+    assert _on(datetime(day.year, day.month, day.day) + timedelta(days=1)) == day.isoformat()
 
 
 def test_a_secret_link_expires_and_follows_the_share(env):

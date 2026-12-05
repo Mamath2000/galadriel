@@ -4,6 +4,10 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). L'h
 
 ## Non publié
 
+### Corrigé
+
+- **Expiration des partages** : un partage ou un lien secret expire à la fin du jour choisi à l'heure locale du serveur (`TZ`), et non plus à minuit UTC. (homelab#437)
+
 ### Ajouté
 
 - **Diaporama** : bouton **Présentation** depuis un dossier ou la visionneuse, dans la bibliothèque et les galeries de partage. Durée, ordre (affichage, date, aléatoire), légendes, boucle, effet de mouvement, clavier et balayage tactile, plein écran, écran maintenu allumé (https ou localhost). Voir [Diaporama](docs/interface.md#diaporama). (homelab#429)

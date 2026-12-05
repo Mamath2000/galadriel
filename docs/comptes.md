@@ -64,7 +64,7 @@ et, en option, à qui connaît un **lien secret** (Partages, menu du haut, admin
 | Lien secret | facultatif, jeton long ; mot de passe (6 caractères au moins) et date d'expiration facultatifs |
 | Téléchargement | JPEG en pleine taille ; jamais les RAW ni les originaux ; refusé par défaut |
 | Lieu exact | « masqué » : plus de coordonnées GPS, ni dans les réponses ni dans les fichiers servis (copie sans GPS) |
-| Expiration, actif | un partage expiré ou désactivé ne s'ouvre plus ; l'administrateur peut toujours le consulter (aperçu) |
+| Expiration, actif | l'expiration prend effet à la fin du jour choisi, à l'heure locale du serveur (`TZ`) ; un partage expiré ou désactivé ne s'ouvre plus ; l'administrateur peut toujours le consulter (aperçu) |
 | Révoquer | supprime le partage, ses accès, son lien et les ouvertures en cours, tout de suite |
 
 - **Le périmètre d'un partage ouvre ses photos quel que soit le périmètre de compte de la personne** : un viewer sans
