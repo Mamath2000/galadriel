@@ -108,8 +108,8 @@ def test_unraid_compose_is_hardened_and_runs_as_the_unraid_user():
     text = (ROOT / "compose.unraid.yml").read_text()
     assert 'user: "${PUID:-99}:${PGID:-100}"' in text
     assert "read_only: true" in text and "cap_drop: [ALL]" in text and "no-new-privileges:true" in text
-    # une seule racine de données (base commune, GeoNames, instances) et l'instance servie (homelab#457)
-    assert "}:/data\n" in text and "GALADRIEL_INSTANCE:" in text
+    # une seule racine de données (base commune, GeoNames, instances) ; toutes les instances sont servies (homelab#459)
+    assert "}:/data\n" in text and "GALADRIEL_INSTANCE" not in text
 
 
 @pytest.mark.skipif(shutil.which("make") is None, reason="make absent")

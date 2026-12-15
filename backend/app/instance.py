@@ -3,8 +3,8 @@
 Ce que l'application construisait une seule fois pour LA bibliothèque est regroupé ici : chemins, base, verrou
 d'écriture, scan, opérations sur les fichiers, atelier, boîte d'arrivée. Deux instances ne partagent rien de tout cela.
 Chaque instance vit dans `GALADRIEL_DATA/instances/<id>/` avec sa base ; toutes sont créées par la console (pas
-d'instance par défaut, `registry.py`). Un processus sert l'instance `GALADRIEL_INSTANCE` (homelab#457) ; plusieurs
-instances, résolues par la session, viennent avec homelab#459.
+d'instance par défaut, `registry.py`). Un processus les sert toutes, chacune avec sa propre application (`hub.py`,
+homelab#459).
 
 Règle : un chemin de fichier d'une instance se lit dans `InstancePaths`, jamais dans `Settings` directement.
 """
@@ -22,7 +22,7 @@ from .atelier.previews import Previews
 from .db import Database, sqlite_url
 from .geo.recent import RecentPlaces
 from .library import Scanner
-from .library.job import ScanJob
+from .library.job import ScanJob, ScanSlots
 from .library.ops import LibraryOps
 from .library.scope import Scopes
 from .library.writer import write_lock
@@ -84,13 +84,21 @@ class Instance:
     """Une photothèque et tout ce qui travaille dessus. Les routes de l'API reçoivent ses éléments, jamais des chemins
     globaux."""
 
-    def __init__(self, paths: InstancePaths, db: Database, *, id: str, trash_days: float = 30):
+    def __init__(
+        self,
+        paths: InstancePaths,
+        db: Database,
+        *,
+        id: str,
+        trash_days: float = 30,
+        scan_slots: ScanSlots | None = None,
+    ):
         self.id = id
         self.paths = paths
         self.db = db
         # Une écriture à la fois dans CETTE bibliothèque : scan, métadonnées, opérations, exécution du plan.
         self.write_lock: threading.Lock = write_lock(paths.library)
-        self.scan_job = ScanJob(self.scanner, self.write_lock)
+        self.scan_job = ScanJob(self.scanner, self.write_lock, scan_slots, name=id)
         # Opérations sur les fichiers (homelab#421-423).
         self.ops = LibraryOps(
             db,
@@ -117,13 +125,16 @@ class Instance:
             self.ops.maybe_purge()
 
     @classmethod
-    def open(cls, instances: Path, instance_id: str, *, trash_days: float = 30) -> Instance:
-        """Ouvre une instance du registre : sa base est créée ou migrée au passage."""
+    def open(
+        cls, instances: Path, instance_id: str, *, trash_days: float = 30, scan_slots: ScanSlots | None = None
+    ) -> Instance:
+        """Ouvre une instance du registre : sa base est créée ou migrée au passage, sous un verrou de fichier (la
+        console, Galadriel et une commande peuvent l'ouvrir en même temps)."""
         paths = InstancePaths.under(instances, instance_id)
         paths.create()
         db = Database(sqlite_url(paths.database), "instance")
-        db.upgrade()
-        return cls(paths, db, id=instance_id, trash_days=trash_days)
+        db.upgrade(lock=paths.state / "galadriel.lock")
+        return cls(paths, db, id=instance_id, trash_days=trash_days, scan_slots=scan_slots)
 
     def forget_user(self, user_id: int) -> None:
         """Un compte de la base commune a été supprimé : ce qui le désigne ici disparaît (pas de clé étrangère entre

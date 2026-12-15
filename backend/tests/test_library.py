@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path, PurePosixPath
 
 import pytest
-from conftest import authed
+from conftest import authed, inst
 from PIL import Image
 from sqlalchemy import func, select
 
@@ -322,7 +322,7 @@ def test_scan_api(settings, paths, library):
     client = authed(create_app(settings))
     r = client.post("/api/library/scan")
     assert r.status_code == 202
-    client.app.state.scan_job.wait(30)
+    inst(client.app).scan_job.wait(30)
     status = client.get("/api/library/scan").json()
     assert status["running"] is False and status["error"] is None
     assert status["stats"]["complete"] is True and status["stats"]["added"] == 7

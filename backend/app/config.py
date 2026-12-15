@@ -29,8 +29,6 @@ def _tri(value: str | None) -> bool | None:
 class Settings:
     # Racine des données : base commune, données partagées et instances.
     data: Path
-    # Instance servie par ce processus (homelab#457) ; plusieurs instances, résolues par la session, avec homelab#459.
-    instance: str = ""
     # Sessions : fin après ce délai sans utilisation, et dans tous les cas ce nombre de jours après la connexion.
     session_idle_hours: float = 12
     session_max_days: float = 7
@@ -40,6 +38,8 @@ class Settings:
     trust_proxy: str = ""
     # Corbeille de la bibliothèque : une suppression reste restaurable ce nombre de jours (homelab#423).
     trash_days: float = 30
+    # Scans de bibliothèque menés en même temps, toutes instances confondues (homelab#459) ; les autres attendent.
+    max_scans: int = 1
 
     @property
     def core_db(self) -> Path:
@@ -66,10 +66,10 @@ class Settings:
     def from_env(cls) -> Settings:
         return cls(
             data=Path(os.environ.get("GALADRIEL_DATA", "./data")).resolve(),
-            instance=os.environ.get("GALADRIEL_INSTANCE", "").strip(),
             session_idle_hours=float(os.environ.get("GALADRIEL_SESSION_IDLE_HOURS", "12")),
             session_max_days=float(os.environ.get("GALADRIEL_SESSION_DAYS", "7")),
             cookie_secure=_tri(os.environ.get("GALADRIEL_COOKIE_SECURE")),
             trust_proxy=os.environ.get("GALADRIEL_TRUST_PROXY", "").strip(),
             trash_days=float(os.environ.get("GALADRIEL_TRASH_DAYS", "30")),
+            max_scans=max(1, int(os.environ.get("GALADRIEL_MAX_SCANS", "1"))),
         )

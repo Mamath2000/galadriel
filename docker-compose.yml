@@ -1,16 +1,13 @@
 # Premier démarrage : pas d'instance par défaut, la console crée la première.
 #   docker compose run --rm console python -m app.console create-manager <identifiant>
-#   docker compose up -d console        # http://<serveur>:8010 : créer l'instance et son propriétaire
-#   renseigner GALADRIEL_INSTANCE=<id> dans .env, puis docker compose up -d
+#   docker compose up -d                # http://<serveur>:8010 : créer l'instance et son propriétaire
+# Galadriel sert toutes les instances du registre, les nouvelles aussitôt créées (homelab#459).
 services:
   galadriel: &galadriel
     build: .
     image: galadriel:latest
     ports:
       - "8000:8000"
-    environment:
-      # instance servie ; vide, Galadriel refuse de démarrer et dit quoi faire
-      GALADRIEL_INSTANCE: ${GALADRIEL_INSTANCE:-}
     volumes:
       # console/core.db (registre, comptes), shared/geonames/, instances/<id>/{library,inbox,atelier,archive,state}
       - ./data:/data
@@ -23,7 +20,6 @@ services:
     command: ["uvicorn", "app.console.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8010"]
     ports:
       - "8010:8010"
-    environment: {}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/api/health', timeout=4)"]
 
@@ -36,5 +32,6 @@ services:
       - "22000:22000/udp"
     volumes:
       - ./data/syncthing:/var/syncthing/config
-      - ./data/instances/${GALADRIEL_INSTANCE}/inbox:/var/syncthing/inbox
+      # une ligne par instance : seulement sa boîte d'arrivée, jamais sa bibliothèque
+      # - ./data/instances/<id>/inbox:/var/syncthing/inbox/<id>
     restart: unless-stopped

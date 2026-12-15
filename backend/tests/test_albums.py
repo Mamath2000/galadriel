@@ -4,7 +4,7 @@ from datetime import datetime
 from pathlib import PurePosixPath
 
 import pytest
-from conftest import authed
+from conftest import authed, inst
 from sqlalchemy import select
 
 from app.db.models import DatePrecision, DateSource, Folder, Photo, Tag, TagCategory
@@ -16,7 +16,7 @@ from app.service import photo_id
 def client(paths, settings):
     paths.library.mkdir(parents=True, exist_ok=True)
     app = create_app(settings)
-    with app.state.db.session() as s:
+    with inst(app).db.session() as s:
         root = Folder(rel_path="", name="")
         s.add(root)
         s.flush()
@@ -41,7 +41,7 @@ def client(paths, settings):
 
 
 def tag_ids(client, *names):
-    with client.app.state.db.session() as s:
+    with inst(client.app).db.session() as s:
         return [s.scalar(select(Tag.id).where(Tag.name == n)) for n in names]
 
 
@@ -91,7 +91,7 @@ def test_album_follows_tags(client):
     (mer,) = tag_ids(client, "Mer")
     a = client.post("/api/library/albums", json={"name": "Mer", "tags": [mer]}).json()
     assert a["count"] == 1
-    with client.app.state.db.session() as s:
+    with inst(client.app).db.session() as s:
         p = s.scalar(select(Photo).where(Photo.rel_path == "a/1.jpg"))
         p.tags = [*p.tags, s.get(Tag, mer)]
     assert client.get(f"/api/library/albums/{a['id']}").json()["count"] == 2

@@ -14,9 +14,9 @@ export type Route =
   | { name: "album"; id: number }
   | { name: "history"; folder?: number; photo?: string } // historique des opérations, annulation, corbeille
   | { name: "shares" } // partages en cours (admin)
-  | { name: "share-form"; id?: number; folder?: number } // créer (depuis un dossier) ou modifier un partage
+  | { name: "share-form"; id?: string; folder?: number } // créer (depuis un dossier) ou modifier un partage
   | { name: "my-shares" }
-  | { name: "shared"; id: number } // galerie d'un partage : la suite de l'adresse est lue par la galerie
+  | { name: "shared"; id: string } // galerie d'un partage : la suite de l'adresse est lue par la galerie
   | { name: "account" } // mon compte : mot de passe, sessions
   | { name: "accounts" } // administration des comptes
   | { name: "atelier" }
@@ -29,6 +29,9 @@ export type Route =
 /** Filtres de la chronologie, tels qu'écrits dans l'URL (`?filtre=lieu`). */
 export type TimelineFilter = "lieu" | "a-preciser" | "favoris";
 const FILTERS: TimelineFilter[] = ["lieu", "a-preciser", "favoris"];
+
+/** Identifiant public d'un partage (`Share.id`). */
+const isShareId = (v?: string): v is string => !!v && /^[0-9a-f]{16}$/.test(v);
 
 export function parse(hash: string): Route {
   const [path, query = ""] = hash.replace(/^#\/?/, "").split("?");
@@ -68,15 +71,12 @@ export function parse(hash: string): Route {
       return { name: "folders" };
     case "partages": {
       if (a === "nouveau") return { name: "share-form", folder: num(new URLSearchParams(query).get("dossier") ?? undefined) };
-      const id = num(a);
-      return id ? { name: "share-form", id } : { name: "shares" };
+      return isShareId(a) ? { name: "share-form", id: a } : { name: "shares" };
     }
     case "mes-partages":
       return { name: "my-shares" };
-    case "galerie": {
-      const id = num(a);
-      return id ? { name: "shared", id } : { name: "my-shares" };
-    }
+    case "galerie":
+      return isShareId(a) ? { name: "shared", id: a } : { name: "my-shares" };
     case "albums": {
       const e = new URLSearchParams(query).get("modifier");
       return { name: "albums", edit: e === "nouveau" ? "new" : num(e ?? undefined) };

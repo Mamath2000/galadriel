@@ -18,10 +18,14 @@ from pathlib import Path, PurePosixPath
 from fastapi.testclient import TestClient
 from sqlalchemy import insert, select
 
+from app.auth.api import COOKIE
 from app.config import Settings
+from app.console.hosting import Hosting
+from app.db.core import User
 from app.db.models import Album, AlbumMatch, AlbumTag, Favorite, Folder, Photo, PhotoTag, Tag, TagCategory
 from app.library import search
 from app.main import create_app
+from app.registry import open_core
 from app.service import photo_id
 
 EVENTS = ["Noël", "Vacances", "Mariage", "Communion", "Anniversaire", "Bretagne", "Montagne", "Pâques", "Plage", "Fête"]
@@ -129,15 +133,21 @@ def main() -> int:
     args = p.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        settings = Settings(inbox=root / "inbox", export=root / "export", data=root / "state", library=root / "library")
-        settings.library.mkdir()
-        client = TestClient(create_app(settings))
+        settings = Settings(data=root)
+        core = open_core(settings)
+        _, owner, _ = Hosting(core, settings).create_instance("bench", None, owner="bench")
+        with core.session() as s:
+            s.get(User, owner.id).must_change_password = False
+        app = create_app(settings)
+        db = app.state.hub.get("bench").instance.db
+        client = TestClient(app)
+        client.cookies.set(COOKIE, app.state.auth.open_session(owner, "bench", None))
         t = time.perf_counter()
-        populate(client.app.state.db, args.photos)
+        populate(db, args.photos)
         print(f"génération : {time.perf_counter() - t:.1f} s", file=sys.stderr)
 
         first = client.get("/api/library/photos?year=1977&limit=200").json()
-        with client.app.state.db.session() as s:
+        with db.session() as s:
             folder = s.scalar(select(Folder.id).where(Folder.rel_path == "1977"))
             tag = s.scalar(select(Tag.id).where(Tag.name == "Sapin"))
             uid = s.scalar(select(Photo.uid).where(Photo.year == 1977).limit(1))

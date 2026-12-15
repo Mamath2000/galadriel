@@ -71,13 +71,15 @@ def http_error(e: AuthError) -> HTTPException:
     return HTTPException(e.status, e.code, headers=headers)
 
 
-def read_session(auth: SessionService, settings: Settings, request: Request, cookie: str = COOKIE) -> tuple | None:
-    """Compte et identifiant de la session du cookie, ou None."""
+def read_session(
+    auth: SessionService, settings: Settings, request: Request, cookie: str = COOKIE, *, touch: bool = True
+) -> tuple | None:
+    """Compte et identifiant de la session du cookie, ou None. `touch=False` : ne compte pas comme une utilisation."""
     return auth.session_user(
         request.cookies.get(cookie),
         ip=client_ip(request, settings),
         user_agent=request.headers.get("user-agent"),
-        background=request.headers.get(BACKGROUND_HEADER) == "1",
+        background=not touch or request.headers.get(BACKGROUND_HEADER) == "1",
     )
 
 
@@ -107,7 +109,7 @@ def route_pattern(request: Request) -> str:
     return getattr(route, "path", None) or getattr(route, "path_format", "")
 
 
-def guard(auth: AuthService, settings: Settings):
+def guard(auth: SessionService, settings: Settings):
     """Dépendance globale : authentifie et autorise chaque requête, sinon 401 / 403."""
 
     def check(request: Request) -> None:
@@ -183,8 +185,8 @@ def create_session_router(
 
     @router.get("/api/auth/status")
     def status(request: Request):
-        """Premier écran : connecté ou non, et si l'instance n'a encore aucun compte (propriétaire à créer par la
-        console)."""
+        """Premier écran : connecté ou non, et s'il n'existe encore aucun compte (instance et propriétaire à
+        créer par la console)."""
         found = auth.session_user(request.cookies.get(cookie), background=True)
         user = found[0] if found else None
         return {
@@ -250,10 +252,9 @@ def create_session_router(
     return router
 
 
-def create_router(auth: AuthService, settings: Settings) -> APIRouter:
-    router = create_session_router(auth, settings)
-
-    # --- gestion des comptes de l'instance (admin) ---------------------------------------------------------------
+def create_router(auth: AuthService) -> APIRouter:
+    """Gestion des comptes de l'instance (admin)."""
+    router = APIRouter()
 
     @router.get("/api/users")
     def list_users():

@@ -3,7 +3,7 @@ en mémoire.
 
 Chaque compteur laisse passer `free` échecs, puis refuse (429) pendant un délai qui double à chaque échec de plus,
 jusqu'à `max_delay`. Une clé est oubliée `window` secondes après son dernier échec, une fois son délai écoulé.
-En mémoire exprès : une seule instance, et un redémarrage (la sortie d'un blocage) remet tout à zéro.
+En mémoire exprès : un seul processus, et un redémarrage (la sortie d'un blocage) remet tout à zéro.
 """
 
 from __future__ import annotations

@@ -7,15 +7,54 @@ from app.auth.api import COOKIE
 from app.auth.passwords import hash_password
 from app.config import Settings
 from app.db.core import User, UserProfile
-from app.instance import InstancePaths
+from app.hub import Served
+from app.instance import Instance, InstancePaths
 from app.main import create_app
 from app.registry import Registry, open_core
 
 PASSWORD = "correct horse battery staple"
 
 
-def authed(app, profile: str = "admin", username: str | None = None) -> TestClient:
-    """Client de test connecté : compte de l'instance servie créé dans la base commune (sans mot de passe temporaire),
+INSTANCE = "test"
+
+
+def inst(app, instance_id: str = INSTANCE) -> Instance:
+    """L'instance ouverte par l'application."""
+    return served(app, instance_id).instance
+
+
+def served(app, instance_id: str = INSTANCE) -> Served:
+    found = app.state.hub.get(instance_id)
+    assert found is not None, f"instance {instance_id} en panne ou inconnue"
+    return found
+
+
+def _operations(app) -> set[tuple[str, str]]:
+    return {
+        (method.upper(), path)
+        for path, item in app.openapi()["paths"].items()
+        for method in item
+        if method.upper() != "HEAD"
+    }
+
+
+def front_operations(app) -> set[tuple[str, str]]:
+    """Routes (méthode, motif) de l'application frontale."""
+    return _operations(app)
+
+
+def instance_operations(app, instance_id: str = INSTANCE) -> set[tuple[str, str]]:
+    """Routes de l'application d'une instance."""
+    return _operations(served(app, instance_id).app)
+
+
+def operations(app, instance_id: str = INSTANCE) -> set[tuple[str, str]]:
+    """Toutes les routes de l'API."""
+    return front_operations(app) | instance_operations(app, instance_id)
+
+
+def authed(app, profile: str = "admin", username: str | None = None, instance: str = INSTANCE) -> TestClient:
+    """Client de test connecté : compte de l'instance créé dans la base commune (sans mot de passe temporaire),
     cookie de session posé."""
     username = username or f"test-{profile}"
     with app.state.core.session() as s:
@@ -23,7 +62,7 @@ def authed(app, profile: str = "admin", username: str | None = None) -> TestClie
         if user is None:
             user = User(
                 username=username,
-                instance_id=app.state.auth.instance,
+                instance_id=instance,
                 profile=UserProfile(profile),
                 password_hash=hash_password(PASSWORD),
                 must_change_password=False,
@@ -33,9 +72,6 @@ def authed(app, profile: str = "admin", username: str | None = None) -> TestClie
     client = TestClient(app)
     client.cookies.set(COOKIE, app.state.auth.open_session(user, "testclient", "pytest"))
     return client
-
-
-INSTANCE = "test"
 
 
 def make_instance(settings: Settings, instance_id: str = INSTANCE) -> InstancePaths:
@@ -53,7 +89,7 @@ def make_instance(settings: Settings, instance_id: str = INSTANCE) -> InstancePa
 @pytest.fixture
 def settings(tmp_path):
     """Configuration d'une instance `test` déjà inscrite au registre, sous `tmp_path`."""
-    s = Settings(data=tmp_path / "data", instance=INSTANCE)
+    s = Settings(data=tmp_path / "data")
     make_instance(s)
     return s
 
@@ -61,7 +97,7 @@ def settings(tmp_path):
 @pytest.fixture
 def paths(settings) -> InstancePaths:
     """Les dossiers de l'instance de test."""
-    return InstancePaths.under(settings.instances, settings.instance)
+    return InstancePaths.under(settings.instances, INSTANCE)
 
 
 @pytest.fixture

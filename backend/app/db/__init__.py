@@ -7,6 +7,7 @@ SQLite par défaut ; le code n'utilise aucune fonction propre à SQLite et reste
 
 from __future__ import annotations
 
+import fcntl
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -70,7 +71,14 @@ class Database:
     def alembic(self) -> Config:
         return alembic_config(self.engine, self.schema)
 
-    def upgrade(self, revision: str = "head") -> None:
+    def upgrade(self, revision: str = "head", *, lock: Path | None = None) -> None:
+        """Applique les migrations. `lock` : fichier verrouillé pendant ce temps, pour une base que plusieurs processus
+        (Galadriel, console, commande) peuvent ouvrir en même temps."""
+        if lock is not None:
+            lock.parent.mkdir(parents=True, exist_ok=True)
+            with lock.open("a") as f:
+                fcntl.flock(f, fcntl.LOCK_EX)
+                return self.upgrade(revision)
         try:
             command.upgrade(self.alembic, revision)
         except CommandError as e:

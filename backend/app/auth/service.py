@@ -1,8 +1,8 @@
-"""Comptes d'une instance (repris de homelab-manager : `auth.ts`), dans la base commune. Mots de passe, sessions et
-connexion : `sessions.py`.
+"""Comptes, dans la base commune : `Accounts` (tout le serveur, connexion et sessions) et `AuthService` (ceux d'une
+instance et leur gestion, repris de homelab-manager : `auth.ts`). Mots de passe et sessions : `sessions.py`.
 
-Le service est lié à l'instance servie : il ne voit, ne crée et n'ouvre de session que pour les comptes de cette
-instance. Un compte d'une autre instance qui tente de se connecter ici reçoit le même refus qu'un compte inconnu.
+`AuthService` est lié à une instance : il ne voit, ne crée et ne reconnaît une session que pour ses comptes. Un compte
+d'une autre instance y est refusé comme un compte inconnu.
 Le premier compte d'une instance (son propriétaire) est créé par la console, pas ici.
 """
 
@@ -19,15 +19,20 @@ from ..db.core import AuthSession, User, UserProfile
 from .passwords import hash_password, temporary_password
 from .sessions import AuthError, SessionService, utcnow
 
-__all__ = ["AuthError", "AuthService", "utcnow"]
+__all__ = ["Accounts", "AuthError", "AuthService", "utcnow"]
 
 _EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]+$")
 
 
-class AuthService(SessionService):
+class Accounts(SessionService):
+    """Les comptes de toutes les instances, pour la connexion et les sessions seulement (application frontale,
+    homelab#459) : un identifiant est unique sur le serveur, il suffit à trouver l'instance."""
+
     Account = User
     Session = AuthSession
 
+
+class AuthService(Accounts):
     def __init__(self, db: Database, instance: str, *, forget: Callable[[int], None] | None = None, **options):
         super().__init__(db, **options)
         self.instance = instance

@@ -89,11 +89,11 @@ relatifs, jamais les identifiants internes.
 
 | Commande | Effet |
 |---|---|
-| `make db-export [OUT=fichier]` | Exporte albums et favoris de l'instance servie (par défaut dans `instances/<id>/state/backups/`) |
+| `make db-export [OUT=fichier]` | Exporte albums et favoris de l'instance `INSTANCE` (par défaut dans `instances/<id>/state/backups/`) |
 | `make db-import IN=fichier` | Réimporte : albums remplacés par nom, favoris rattachés par chemin (les photos absentes de l'index sont comptées et ignorées) |
 | `make db-rebuild` | Sauvegarde, vide la base de l'instance, la recrée, rescanne la bibliothèque ([scan](bibliotheque.md)), puis réimporte la sauvegarde |
 
-Dans le conteneur : `python -m app.db export|import|rebuild` (même effet).
+Dans le conteneur : `python -m app.db export|import|rebuild --instance <id>` (même effet).
 
 ## Migrations
 

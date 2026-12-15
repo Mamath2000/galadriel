@@ -3,7 +3,7 @@
 from pathlib import PurePosixPath
 
 import pytest
-from conftest import authed
+from conftest import authed, inst
 from PIL import Image
 
 from app.db.models import Album, AlbumMatch, DateSource, Folder, Photo, PhotoTag, Tag, TagCategory
@@ -19,7 +19,7 @@ def world(paths, settings):
     """Quatre dossiers (racine, Alpha et son sous-dossier, Beta) et des photos taguées « famille » ou « secret »."""
     paths.library.mkdir(parents=True, exist_ok=True)
     app = create_app(settings)
-    db = app.state.db
+    db = inst(app).db
     ids: dict[str, int] = {}
     with db.session() as s:
         root = Folder(rel_path="", name="")
@@ -162,7 +162,7 @@ def test_search_and_suggestions_do_not_leak(world):
 
 def test_albums_are_filtered_and_their_tags_too(world):
     app, ids, uids, settings = world
-    with app.state.db.session() as s:
+    with inst(app).db.session() as s:
         s.add(Album(name="Secret", match=AlbumMatch.ANY, tags=[s.get(Tag, ids["tag:secret"])]))
         both = Album(
             name="Famille et secret",
@@ -183,7 +183,7 @@ def test_albums_are_filtered_and_their_tags_too(world):
 
 def test_years_and_months_count_only_visible_photos(world):
     app, ids, uids, settings = world
-    with app.state.db.session() as s:
+    with inst(app).db.session() as s:
         from datetime import datetime
 
         from app.db.models import DatePrecision
@@ -223,7 +223,7 @@ def test_the_root_folder_opens_everything_and_admins_see_all(world):
 def test_a_scope_follows_the_folder_it_names(world):
     admin, viewer, uids, ids = scoped(world, folders=[A])
     app = world[0]
-    with app.state.db.session() as s:
+    with inst(app).db.session() as s:
         for p in s.query(Photo).filter(Photo.folder_id == ids["folder:" + SUB]):
             s.delete(p)
         s.delete(s.get(Folder, ids["folder:" + A]))  # le dossier disparaît : le périmètre ne s'élargit pas

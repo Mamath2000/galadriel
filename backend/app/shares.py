@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 
 from fastapi import APIRouter, HTTPException, Request, Response
@@ -54,8 +55,13 @@ def _sha256(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def cookie_name(share_id: int) -> str:
-    return f"galadriel_share_{share_id}"
+def cookie_name(uid: str) -> str:
+    return f"galadriel_share_{uid}"
+
+
+def share_of(s, uid: str) -> Share | None:
+    """Le partage de cet identifiant public (`Share.uid`) ; l'identifiant interne ne sort jamais de l'API."""
+    return s.scalar(select(Share).where(Share.uid == uid))
 
 
 def status_of(share: Share, now: datetime) -> str:
@@ -145,27 +151,34 @@ class Shares:
         self.db = db
         self.auth = auth  # comptes de l'instance (base commune) : destinataires nommés
         self.settings = settings
-        # Échecs d'ouverture d'un lien : même limitation que la connexion, par adresse.
-        self.limiter = FailureLimiter(free=5, base_delay=2.0, max_delay=300.0, window=900.0)
+
+    def exists(self, uid: str) -> bool:
+        with self.db.session() as s:
+            return share_of(s, uid) is not None
+
+    def has_link(self, digest: str) -> bool:
+        """Un partage de cette instance porte ce lien secret (empreinte du jeton)."""
+        with self.db.session() as s:
+            return s.scalar(select(Share.id).where(Share.secret_hash == digest)) is not None
 
     # --- accès ----------------------------------------------------------------------------------------------------
-    def guard(self, request: Request, share_id: int) -> None:
+    def guard(self, request: Request, share_id: str) -> None:
         """Dépendance des routes `/api/shared/{share_id}/*` : vérifie l'accès et pose le périmètre de la requête."""
         now = utcnow()
         user: User | None = getattr(request.state, "user", None)
         admin = user is not None and user.profile is UserProfile.ADMIN
         audit: tuple[str, str, int] | None = None
         with self.db.session() as s:
-            share = s.get(Share, share_id)
+            share = share_of(s, share_id)
             if share is None:
                 raise HTTPException(404, "partage introuvable")
             if not admin:
                 if status_of(share, now) != "active":
                     raise HTTPException(404, "partage introuvable")
-                allowed = user is not None and s.get(ShareUser, (share_id, user.id)) is not None
+                allowed = user is not None and s.get(ShareUser, (share.id, user.id)) is not None
                 via_link = False
                 if not allowed:
-                    via_link = self._grant_ok(s, share, request.cookies.get(cookie_name(share_id)), now)
+                    via_link = self._grant_ok(s, share, request.cookies.get(cookie_name(share.uid)), now)
                 if not (allowed or via_link):
                     raise HTTPException(
                         404 if user is not None else 401, "partage introuvable" if user else "unauthorized"
@@ -173,7 +186,7 @@ class Shares:
                 if share.last_access_at is None or now - share.last_access_at >= TOUCH_EVERY:
                     audit = self._touch(share, now, user.username if allowed and user else None)
             request.state.scope = _scope(share)
-            request.state.share = {"id": share.id, "name": share.name, "admin_preview": admin}
+            request.state.share = {"id": share.uid, "name": share.name, "admin_preview": admin}
         if audit:  # hors de la session : l'audit écrit dans sa propre transaction
             record(self.db, audit[0], "access", audit[1], audit[2])
 
@@ -194,29 +207,22 @@ class Shares:
         return grant is not None and grant.share_id == share.id and grant.expires_at > now
 
     def open_link(self, request: Request, response: Response, body: OpenBody) -> dict:
-        """Ouvre un lien secret : cookie d'accès au partage, renvoie ce qu'il faut pour afficher la galerie."""
-        ip = ip_key(client_ip(request, self.settings))
-        wait = self.limiter.check(ip)
-        if wait > 0:
-            raise HTTPException(429, "too_many_attempts", headers={"Retry-After": str(int(wait) + 1)})
+        """Ouvre un lien secret : cookie d'accès au partage, renvoie ce qu'il faut pour afficher la galerie. Lien
+        inconnu, éteint ou mot de passe faux : 403 `invalid_link` (compté par `create_link_router`)."""
         now = utcnow()
         digest = _sha256(body.token.strip())
         with self.db.session() as s:
             share = s.scalar(select(Share).where(Share.secret_hash == digest))
             # comparaison à temps constant de l'empreinte trouvée (défense en profondeur)
             if share is None or not hmac.compare_digest(share.secret_hash or "", digest):
-                self.limiter.fail(ip)
                 raise HTTPException(403, "invalid_link")
             if status_of(share, now) != "active" or (share.secret_expires_at and share.secret_expires_at <= now):
-                self.limiter.fail(ip)
                 raise HTTPException(403, "invalid_link")
             if share.secret_password_hash:
                 if not body.password:
                     raise HTTPException(401, "password_required")
                 if not verify_password(body.password, share.secret_password_hash):
-                    self.limiter.fail(ip)
                     raise HTTPException(403, "invalid_link")
-            self.limiter.reset(ip)
             token = random_token()
             ends = now + timedelta(hours=GRANT_HOURS)
             if share.secret_expires_at is not None:
@@ -228,15 +234,15 @@ class Shares:
                 s.delete(old)  # ménage des ouvertures périmées
             audit = self._touch(share, now, None)
             out = self.public_info(share)
-            share_id = share.id
+            uid = share.uid
         record(self.db, audit[0], "access", audit[1], audit[2])
         response.set_cookie(
-            cookie_name(share_id),
+            cookie_name(uid),
             token,
             httponly=True,
             samesite="strict",
             secure=cookie_secure(request, self.settings),
-            path=f"/api/shared/{share_id}",
+            path=f"/api/shared/{uid}",
             expires=ends.replace(tzinfo=UTC),
         )
         return out
@@ -245,7 +251,7 @@ class Shares:
     def public_info(share: Share) -> dict:
         """Ce que voit la personne qui reçoit le partage (jamais le créateur du lien, ni le périmètre exact)."""
         return {
-            "id": share.id,
+            "id": share.uid,
             "name": share.name,
             "description": share.description,
             "allow_download": share.allow_download,
@@ -269,7 +275,7 @@ class Shares:
         ids = set(s.scalars(select(ShareUser.user_id).where(ShareUser.share_id == share.id)))
         people = [{"id": u.id, "username": u.username, "name": u.name} for u in self.auth.users(ids)]
         return {
-            "id": share.id,
+            "id": share.uid,
             "name": share.name,
             "description": share.description,
             "created_by": share.created_by,
@@ -293,20 +299,48 @@ class Shares:
         }
 
 
-def create_router(shares: Shares) -> tuple[APIRouter, APIRouter, APIRouter]:
-    """Trois routeurs : administration (`/api/shares`), ouverture d'un lien (`/api/shared/open`) et ce que voit le
-    destinataire (`/api/shared/{id}/info`, protégé par `shares.guard`)."""
+def create_link_router(candidates: Callable[[], list[Shares]], settings: Settings) -> APIRouter:
+    """Ouverture d'un lien secret (`/api/shared/open`), dans l'application frontale : un jeton ne dit pas de quelle
+    instance il vient, on le cherche dans chacune (homelab#459). Échecs limités par adresse, comme la connexion, avec
+    un seul compteur pour tout le serveur."""
+    r = APIRouter(tags=["partages"])
+    limiter = FailureLimiter(free=5, base_delay=2.0, max_delay=300.0, window=900.0)
+
+    @r.post("/api/shared/open")
+    def open_link(body: OpenBody, request: Request, response: Response):
+        ip = ip_key(client_ip(request, settings))
+        wait = limiter.check(ip)
+        if wait > 0:
+            raise HTTPException(429, "too_many_attempts", headers={"Retry-After": str(int(wait) + 1)})
+        digest = _sha256(body.token.strip())
+        owner = next((shares for shares in candidates() if shares.has_link(digest)), None)
+        try:
+            if owner is None:
+                raise HTTPException(403, "invalid_link")
+            out = owner.open_link(request, response, body)
+        except HTTPException as e:
+            if e.status_code == 403:  # 401 : il manque seulement le mot de passe, ce n'est pas un échec
+                limiter.fail(ip)
+            raise
+        limiter.reset(ip)
+        return out
+
+    return r
+
+
+def create_router(shares: Shares) -> tuple[APIRouter, APIRouter]:
+    """Deux routeurs de l'instance : administration (`/api/shares`) et ce que voit le destinataire
+    (`/api/shared/{id}/info`, protégé par `shares.guard`)."""
     db = shares.db
     admin = APIRouter(tags=["partages"])
-    public = APIRouter(tags=["partages"])
     shared = APIRouter(tags=["partages"])
 
     def actor(request: Request) -> str | None:
         user = getattr(request.state, "user", None)
         return user.username if user else None
 
-    def load(s, share_id: int) -> Share:
-        share = s.get(Share, share_id)
+    def load(s, share_id: str) -> Share:
+        share = share_of(s, share_id)
         if share is None:
             raise HTTPException(404, "partage introuvable")
         return share
@@ -403,18 +437,18 @@ def create_router(shares: Shares) -> tuple[APIRouter, APIRouter, APIRouter]:
             token = new_secret(share, body.secret) if body.secret is not None else None
             s.add(share)
             s.flush()
-            out = shares.describe(s, share, now)
-        record(db, actor(request), "share", f"Partage créé : « {out['name']} » ({out['photos']} photos)", out["id"])
+            out, row_id = shares.describe(s, share, now), share.id
+        record(db, actor(request), "share", f"Partage créé : « {out['name']} » ({out['photos']} photos)", row_id)
         # Le jeton n'est rendu qu'ici (jamais relisible) ; le lien est `<adresse du site>/#/partage/<jeton>`.
         return {**out, "link_token": token}
 
     @admin.get("/api/shares/{share_id}")
-    def get_share(share_id: int):
+    def get_share(share_id: str):
         with db.session() as s:
             return shares.describe(s, load(s, share_id), utcnow())
 
     @admin.patch("/api/shares/{share_id}")
-    def update(share_id: int, body: SharePatch, request: Request):
+    def update(share_id: str, body: SharePatch, request: Request):
         now = utcnow()
         given = body.model_fields_set
         with db.session() as s:
@@ -443,23 +477,23 @@ def create_router(shares: Shares) -> tuple[APIRouter, APIRouter, APIRouter]:
                 check_ids(s, folders, tags, users)
                 set_scope(share, folders, tags, users)
             s.flush()
-            out = shares.describe(s, share, now)
+            out, row_id = shares.describe(s, share, now), share.id
         what = ", ".join(sorted(given)) or "rien"
-        record(db, actor(request), "share", f"Partage modifié : « {out['name']} » ({what})", share_id)
+        record(db, actor(request), "share", f"Partage modifié : « {out['name']} » ({what})", row_id)
         return out
 
     @admin.delete("/api/shares/{share_id}")
-    def revoke(share_id: int, request: Request):
+    def revoke(share_id: str, request: Request):
         """Révocation : le partage disparaît, avec ses accès, son lien et les ouvertures en cours. Immédiat."""
         with db.session() as s:
             share = load(s, share_id)
-            name = share.name
+            name, row_id = share.name, share.id
             s.delete(share)
-        record(db, actor(request), "share", f"Partage révoqué : « {name} »", share_id)
+        record(db, actor(request), "share", f"Partage révoqué : « {name} »", row_id)
         return {"ok": True}
 
     @admin.post("/api/shares/{share_id}/secret")
-    def rotate_secret(share_id: int, body: SecretBody, request: Request):
+    def rotate_secret(share_id: str, body: SecretBody, request: Request):
         """(Re)crée le lien secret : l'ancien cesse de marcher et les ouvertures en cours se ferment."""
         with db.session() as s:
             share = load(s, share_id)
@@ -467,31 +501,27 @@ def create_router(shares: Shares) -> tuple[APIRouter, APIRouter, APIRouter]:
             for g in s.scalars(select(ShareGrant).where(ShareGrant.share_id == share.id)):
                 s.delete(g)
             s.flush()
-            name, secret = share.name, shares.describe(s, share, utcnow())["secret"]
-        record(db, actor(request), "share", f"Lien secret créé pour « {name} »", share_id)
+            name, row_id, secret = share.name, share.id, shares.describe(s, share, utcnow())["secret"]
+        record(db, actor(request), "share", f"Lien secret créé pour « {name} »", row_id)
         return {"link_token": token, "secret": secret}
 
     @admin.delete("/api/shares/{share_id}/secret")
-    def drop_secret(share_id: int, request: Request):
+    def drop_secret(share_id: str, request: Request):
         with db.session() as s:
             share = load(s, share_id)
             share.secret_hash = share.secret_password_hash = share.secret_expires_at = None
             for g in s.scalars(select(ShareGrant).where(ShareGrant.share_id == share.id)):
                 s.delete(g)
-            name = share.name
-        record(db, actor(request), "share", f"Lien secret supprimé pour « {name} »", share_id)
+            name, row_id = share.name, share.id
+        record(db, actor(request), "share", f"Lien secret supprimé pour « {name} »", row_id)
         return {"ok": True}
 
-    @public.post("/api/shared/open")
-    def open_link(body: OpenBody, request: Request, response: Response):
-        return shares.open_link(request, response, body)
-
     @shared.get("/api/shared/{share_id}/info")
-    def info(share_id: int, request: Request):
+    def info(share_id: str, request: Request):
         with db.session() as s:
             share = load(s, share_id)
             out = shares.public_info(share)
         out["admin_preview"] = request.state.share["admin_preview"]
         return out
 
-    return admin, public, shared
+    return admin, shared

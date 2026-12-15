@@ -6,7 +6,7 @@ import re
 from datetime import timedelta
 
 import pytest
-from conftest import PASSWORD, authed, make_instance
+from conftest import INSTANCE, PASSWORD, authed, make_instance, served
 from fastapi.testclient import TestClient
 
 from app.auth.api import COOKIE
@@ -145,9 +145,9 @@ def test_an_instance_and_its_owner_come_from_the_console(settings, monkeypatch, 
         "--email", "Alice@Example.org",
     )  # fmt: skip
     password = re.search(r"Mot de passe :\s+(\S+)", out).group(1)
-    assert "GALADRIEL_INSTANCE=famille" in out
+    assert "instance « Famille » créée" in out
     assert (settings.data / "instances" / "famille" / "state" / "galadriel.db").is_file()
-    app = create_app(dataclasses.replace(settings, instance="famille"))
+    app = create_app(settings)
 
     # le propriétaire se connecte avec le mot de passe temporaire, qu'il doit remplacer avant tout
     alice = TestClient(app)
@@ -197,29 +197,21 @@ def test_an_existing_folder_is_never_adopted(settings):
     core.dispose()
 
 
-def test_the_app_only_serves_a_registered_instance(settings):
-    with pytest.raises(RegistryError, match="inconnue"):
-        create_app(dataclasses.replace(settings, instance="absente"))
-    with pytest.raises(RegistryError, match="GALADRIEL_INSTANCE"):
-        create_app(dataclasses.replace(settings, instance=""))
-
-
 def test_accounts_stay_in_their_instance(settings):
     make_instance(settings, "voisins")
-    here = create_app(settings)
-    there = create_app(dataclasses.replace(settings, instance="voisins"))
-    admin_here, admin_there = authed(here, "admin", "chez-moi"), authed(there, "admin", "chez-eux")
-    _, temp = there.state.auth.create_user("lucie", None, "viewer")
-    lucie = there.state.auth.list_users()[-1]
+    app = create_app(settings)
+    here, there = served(app).auth, served(app, "voisins").auth
+    admin_here = authed(app, "admin", "chez-moi")
+    admin_there = authed(app, "admin", "chez-eux", instance="voisins")
+    lucie, temp = there.create_user("lucie", None, "viewer")
 
-    # un compte d'une autre instance n'existe pas ici : ni connexion, ni session, ni gestion
-    assert login(TestClient(here), "lucie", temp).status_code == 401
-    assert login(TestClient(there), "lucie", temp).status_code == 200
-    assert admin_here.get("/api/auth/me").status_code == 200
-    leaked = TestClient(there)
-    leaked.cookies.set(COOKIE, admin_here.cookies.get(COOKIE))
-    assert leaked.get("/api/auth/me").status_code == 401
+    # une seule page de connexion pour toutes les instances, mais une session ne vaut que dans la sienne
+    assert login(TestClient(app), "lucie", temp).status_code == 200
+    token = admin_here.cookies.get(COOKIE)
+    assert here.session_user(token) is not None and there.session_user(token) is None
+    # un compte d'une autre instance n'existe pas ici
     assert [u["username"] for u in admin_here.get("/api/users").json()] == ["chez-moi"]
+    assert [u["username"] for u in admin_there.get("/api/users").json()] == ["chez-eux", "lucie"]
     for method, url in (
         ("PATCH", f"/api/users/{lucie.id}"),
         ("DELETE", f"/api/users/{lucie.id}"),
@@ -229,10 +221,9 @@ def test_accounts_stay_in_their_instance(settings):
         assert admin_here.request(method, url, json={"name": "x"}).status_code == 404, url
     # identifiant et adresse e-mail sont uniques sur tout le serveur
     assert admin_here.post("/api/users", json={"username": "Lucie", "profile": "viewer"}).status_code == 409
-    there.state.auth.update_user(lucie.id, email="lucie@example.org", acting=lucie)
+    there.update_user(lucie.id, email="lucie@example.org", acting=lucie)
     r = admin_here.post("/api/users", json={"username": "lu", "email": "LUCIE@example.org", "profile": "viewer"})
     assert r.status_code == 409 and r.json()["detail"] == "email_taken"
-    assert admin_there.get("/api/users").status_code == 200
 
 
 def test_a_deleted_account_number_is_never_given_again(app):
@@ -328,7 +319,7 @@ def regular_user(app):
 
 def test_session_idle_timeout_and_background_refresh(app):
     t = [utcnow()]
-    timed = AuthService(app.state.core, app.state.auth.instance, idle_hours=12, max_days=7, now=lambda: t[0])
+    timed = AuthService(app.state.core, INSTANCE, idle_hours=12, max_days=7, now=lambda: t[0])
     user = regular_user(app)
 
     tok = timed.open_session(user, "1.1.1.1", None)

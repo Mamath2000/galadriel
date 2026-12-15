@@ -3,7 +3,7 @@
 from datetime import date, datetime
 
 import pytest
-from sqlalchemy import func, inspect, select
+from sqlalchemy import func, inspect, select, text
 from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.schema import CreateIndex, CreateTable
@@ -19,6 +19,7 @@ from app.db.models import (
     Folder,
     Photo,
     PhotoTag,
+    Share,
     Tag,
     TagCategory,
 )
@@ -92,6 +93,22 @@ def test_downgrade_then_upgrade(db):
     assert set(inspect(db.engine).get_table_names()) == {"alembic_version"}
     db.upgrade()
     db.check()
+
+
+def test_existing_shares_get_a_public_id_and_keep_their_scope(db):
+    """Migration 5c1e7a90b3d2 (homelab#459) : sans recréer la table, ce qui viderait share_scope et share_user."""
+    db.downgrade("d0d07b462d07")
+    with db.engine.begin() as c:
+        for i in (1, 2):
+            c.execute(
+                text("INSERT INTO share (id, name, created_at) VALUES (:i, 'x', '2026-12-01 00:00:00')").bindparams(i=i)
+            )
+            c.execute(text("INSERT INTO share_user (share_id, user_id) VALUES (:i, 7)").bindparams(i=i))
+    db.upgrade()
+    with db.session() as s:
+        shares = s.scalars(select(Share)).all()
+        assert len({x.uid for x in shares}) == 2 and all(len(x.uid) == 16 for x in shares)
+        assert [len(x.people) for x in shares] == [1, 1]
 
 
 # --- date de prise de vue ------------------------------------------------------------------------------------------
@@ -303,6 +320,6 @@ def test_queries_use_no_sqlite_specific_function(db):
         queries.count_by_decade(s)
     sql = [str(q.compile(dialect=d)) for q in stmts for d in (sqlite.dialect(), postgresql.dialect())] + seen
     assert len(seen) == 3
-    for text in sql:
-        low = text.lower()
-        assert not any(f in low for f in SQLITE_ONLY), text
+    for query in sql:
+        low = query.lower()
+        assert not any(f in low for f in SQLITE_ONLY), query

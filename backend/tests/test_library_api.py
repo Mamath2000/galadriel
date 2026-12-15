@@ -6,7 +6,7 @@ from pathlib import PurePosixPath
 from unittest.mock import ANY
 
 import pytest
-from conftest import authed
+from conftest import authed, inst
 from PIL import Image
 from sqlalchemy import select
 
@@ -21,7 +21,7 @@ from app.service import photo_id
 def app_client(paths, settings):
     paths.library.mkdir(parents=True, exist_ok=True)
     app = create_app(settings)
-    db = app.state.db
+    db = inst(app).db
     with db.session() as s:
         root = Folder(rel_path="", name="")
         s.add(root)
@@ -111,7 +111,7 @@ def test_bad_cursor(app_client):
 
 def test_thumbnails_cached(paths, app_client):
     client, settings = app_client
-    with client.app.state.db.session() as s:
+    with inst(client.app).db.session() as s:
         uid = s.scalar(select(Photo.uid).where(Photo.rel_path == "1985/a.jpg"))
     url = f"/api/library/photos/{uid}/thumb/320"
     assert client.get(url).status_code == 404  # pas encore générée
@@ -156,8 +156,8 @@ def scanned(paths, settings):
     _jpg(lib / "vrac" / "x.jpg")
     (lib / "vrac" / "x.dng").write_bytes(b"raw")
     app = create_app(settings)
-    Scanner(app.state.db, lib, paths.thumbs, make_thumbs=False).scan()
-    with app.state.db.session() as s:
+    Scanner(inst(app).db, lib, paths.thumbs, make_thumbs=False).scan()
+    with inst(app).db.session() as s:
         paul = s.scalar(select(Tag).where(Tag.name == "Paul"))
         s.add(Album(name="Paul", match=AlbumMatch.ANY, tags=[paul]))
         s.add(Album(name="Paul en 1985", match=AlbumMatch.ANY, tags=[paul], date_from=date(1985, 1, 1)))
@@ -166,7 +166,7 @@ def scanned(paths, settings):
 
 
 def uid_of(client, rel):
-    with client.app.state.db.session() as s:
+    with inst(client.app).db.session() as s:
         return s.scalar(select(Photo.uid).where(Photo.rel_path == rel))
 
 
@@ -213,7 +213,7 @@ def _search(client, q):
 )
 def test_search(scanned, q, expected):
     res = _search(scanned, q)
-    with scanned.app.state.db.session() as s:
+    with inst(scanned.app).db.session() as s:
         found = {s.scalar(select(Photo.rel_path).where(Photo.uid == p["uid"])) for p in res["items"]}
     assert found == expected
 
@@ -268,7 +268,7 @@ def test_image_and_original(paths, scanned, settings):
 
 def test_chronology_filters(app_client):
     client, _ = app_client
-    with client.app.state.db.session() as s:
+    with inst(client.app).db.session() as s:
         s.scalar(select(Photo).where(Photo.rel_path == "1970/jul10.jpg")).place = "Saint-Malo"
         s.scalar(select(Photo).where(Photo.rel_path == "1970/aug.jpg")).lat = 47.0
     get = lambda url: client.get(url).json()  # noqa: E731

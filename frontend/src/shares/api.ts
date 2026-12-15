@@ -5,7 +5,7 @@ import { call, json } from "../library/api";
 export type ShareStatus = "active" | "expired" | "disabled";
 
 export interface Share {
-  id: number;
+  id: string; // identifiant public, aléatoire
   name: string;
   description: string | null;
   created_by: string | null;
@@ -52,7 +52,7 @@ export interface SecretInput {
 }
 
 export interface PublicShare {
-  id: number;
+  id: string;
   name: string;
   description: string | null;
   allow_download: boolean;
@@ -98,19 +98,19 @@ async function openLink(token: string, password?: string): Promise<PublicShare> 
 
 export const shares = {
   list: () => call<Share[]>("/api/shares"),
-  get: (id: number) => call<Share>(`/api/shares/${id}`),
+  get: (id: string) => call<Share>(`/api/shares/${id}`),
   create: (body: ShareInput & { secret?: SecretInput | null }) =>
     coded<Share & { link_token: string | null }>("/api/shares", json("POST", body)),
-  update: (id: number, body: Partial<ShareInput>) => coded<Share>(`/api/shares/${id}`, json("PATCH", body)),
-  remove: (id: number) => coded<{ ok: true }>(`/api/shares/${id}`, { method: "DELETE" }),
+  update: (id: string, body: Partial<ShareInput>) => coded<Share>(`/api/shares/${id}`, json("PATCH", body)),
+  remove: (id: string) => coded<{ ok: true }>(`/api/shares/${id}`, { method: "DELETE" }),
   preview: (folders: number[], tags: number[]) => coded<ScopePreview>("/api/shares/preview", json("POST", { folders, tags })),
-  rotateSecret: (id: number, body: SecretInput) =>
+  rotateSecret: (id: string, body: SecretInput) =>
     coded<{ link_token: string; secret: Share["secret"] }>(`/api/shares/${id}/secret`, json("POST", body)),
-  dropSecret: (id: number) => coded<{ ok: true }>(`/api/shares/${id}/secret`, { method: "DELETE" }),
+  dropSecret: (id: string) => coded<{ ok: true }>(`/api/shares/${id}/secret`, { method: "DELETE" }),
   viewers: async () => (await auth.users.list()).filter((u) => u.profile === "viewer"),
   mine: () => call<MineShare[]>("/api/shares/mine"),
   openLink,
-  info: (id: number) => call<PublicShare>(`/api/shared/${id}/info`),
+  info: (id: string) => call<PublicShare>(`/api/shared/${id}/info`),
 };
 
 /** Lien à donner : la partie après `#` n'est jamais envoyée au serveur, donc jamais journalisée. */

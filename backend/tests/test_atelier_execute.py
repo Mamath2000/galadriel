@@ -2,7 +2,7 @@ import json
 import subprocess
 
 import pytest
-from conftest import authed, make_scan, make_slide
+from conftest import authed, inst, make_scan, make_slide
 from PIL import Image
 from sqlalchemy import select
 
@@ -41,7 +41,7 @@ def group(client, ids, **kw):
 def run(client, groups=None):
     r = client.post("/api/atelier/execute", json={"groups": groups})
     assert r.status_code == 202, r.text
-    client.app.state.plan_run.wait(60)
+    inst(client.app).plan_run.wait(60)
     st = client.get("/api/atelier/execute").json()
     assert st["running"] is False and st["status"]["error"] is None, st
     return st["status"]
@@ -114,7 +114,7 @@ def test_export_group(paths, client, settings):
         assert img.mode == "L" and img.height > img.width and img.height < 1200
 
     # Index à jour sans scan.
-    db: Database = client.app.state.db
+    db: Database = inst(client.app).db
     with db.session() as s:
         rows = list(s.scalars(select(Photo).order_by(Photo.rel_path)))
         assert [p.rel_path.rsplit("/", 1)[1] for p in rows] == [first.name, second.name]
@@ -141,7 +141,7 @@ def test_same_date_order_follows_file_name(paths, client, settings, tmp_path):
     ids = [put(paths, LOT, n, state="checked") for n in ("z", "y", "x")]
     g = group(client, ids)
     run(client, [g["id"]])
-    assert ordered(client.app.state.db) == ["001.jpg", "002.jpg", "003.jpg"]  # index mis à jour directement
+    assert ordered(inst(client.app).db) == ["001.jpg", "002.jpg", "003.jpg"]  # index mis à jour directement
     db = Database(f"sqlite:///{tmp_path / 'fresh.db'}")
     db.upgrade()
     Scanner(db, paths.library, tmp_path / "thumbs", make_thumbs=False).scan()

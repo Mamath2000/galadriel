@@ -31,13 +31,12 @@ Téléphone ──Syncthing──► boîte d'arrivée ──► atelier (trier,
 cp .env.example .env
 docker compose build
 docker compose run --rm console python -m app.console create-manager mathieu   # gestionnaire du serveur
-docker compose up -d console   # http://<serveur>:8010 (réseau local seulement) : créer l'instance et son propriétaire
-# GALADRIEL_INSTANCE=<id> dans .env, puis
-docker compose up -d
+docker compose up -d           # http://<serveur>:8010 (réseau local seulement) : créer l'instance et son propriétaire
 ```
 
 Il n'y a pas d'instance par défaut : la console crée l'instance et son propriétaire, dont le mot de passe temporaire
-n'est affiché qu'une fois.
+n'est affiché qu'une fois. Galadriel sert toutes les instances, étanches entre elles : chacun se connecte à la même
+adresse et arrive dans la sienne.
 
 L'interface est sur le port 8000 ; l'administration de Syncthing sur le port 8384.
 Sur Android, utilisez **Syncthing-Fork** et partagez le dossier de scans vers `data/instances/<id>/inbox`.
@@ -49,7 +48,7 @@ Prérequis : Python ≥ 3.11, Node.js ≥ 22, `exiftool` (`sudo apt install libi
 ```bash
 make install                              # venv Python (backend/.venv) + npm ci
 make instance-create ID=essai OWNER=moi   # crée une instance de test et son propriétaire
-echo 'INSTANCE := essai' >> .env.local    # instance servie en développement
+echo 'INSTANCE := essai' >> .env.local    # instance visée par make demo / scan / db-*
 make demo                                 # 3 scans fictifs dans sa boîte d'arrivée (ou vos propres scans, DNG compris)
 make dev                                  # API (rechargement auto) + interface ; Ctrl-C arrête tout
 ```

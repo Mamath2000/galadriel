@@ -1,12 +1,11 @@
 """Registre des instances, dans la base commune (homelab#457).
 
 Seule la console crée une instance (`python -m app.console create-instance`, puis son interface) : il n'y a pas
-d'instance par défaut. Galadriel lit le registre pour savoir quelle instance il sert.
+d'instance par défaut. Galadriel lit le registre pour savoir quelles instances il sert.
 """
 
 from __future__ import annotations
 
-import fcntl
 from pathlib import Path
 
 from sqlalchemy import select
@@ -39,15 +38,10 @@ class Registry:
             return s.get(InstanceRecord, instance_id)
 
     def require(self, instance_id: str) -> InstanceRecord:
-        """L'instance à servir ; sinon une erreur qui dit quoi faire."""
-        known = ", ".join(i.id for i in self.list()) or "aucune"
-        if not instance_id:
-            raise RegistryError(
-                f"GALADRIEL_INSTANCE n'est pas renseignée (instances du registre : {known}). "
-                "Créer une instance : python -m app.console create-instance <id> --owner <compte>"
-            )
+        """L'instance du registre ; sinon une erreur qui dit lesquelles existent."""
         found = self.get(instance_id)
         if found is None:
+            known = ", ".join(i.id for i in self.list()) or "aucune"
             raise RegistryError(f"instance inconnue : {instance_id!r} (instances du registre : {known})")
         return found
 
@@ -87,19 +81,15 @@ def open_core(settings: Settings) -> Database:
     """La base commune, migrée au passage. La console et Galadriel l'ouvrent tous les deux et peuvent démarrer en même
     temps : un verrou de fichier empêche de jouer deux fois la même migration."""
     core = Database(settings.core_url, "core")
-    with (settings.core_db.parent / "core.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        core.upgrade()
+    core.upgrade(lock=settings.core_db.parent / "core.lock")
     return core
 
 
-def served_instance(settings: Settings, core: Database | None = None) -> Instance:
-    """L'instance de `GALADRIEL_INSTANCE`, qui doit être inscrite au registre ; sinon `RegistryError`."""
-    own = core is None
-    core = core or open_core(settings)
+def open_instance(settings: Settings, instance_id: str) -> Instance:
+    """Une instance du registre pour une commande (`--instance`) ; `RegistryError` si elle est inconnue."""
+    core = open_core(settings)
     try:
-        Registry(core, settings.instances).require(settings.instance)
+        Registry(core, settings.instances).require(instance_id)
     finally:
-        if own:
-            core.dispose()
-    return Instance.open(settings.instances, settings.instance, trash_days=settings.trash_days)
+        core.dispose()
+    return Instance.open(settings.instances, instance_id, trash_days=settings.trash_days)

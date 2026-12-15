@@ -20,7 +20,7 @@ LABEL org.opencontainers.image.source="https://github.com/Mamath2000/galadriel" 
       org.opencontainers.image.licenses="PolyForm-Noncommercial-1.0.0"
 # Le conteneur peut tourner avec un autre uid (user: "99:100" sur Unraid) et un système de fichiers en lecture seule :
 # rien n'est écrit hors de /data et /tmp (HOME et bytecode compris).
-# /data : console/core.db, shared/geonames/, instances/<id>/ ; GALADRIEL_INSTANCE (l'instance servie) est à fournir.
+# /data : console/core.db, shared/geonames/, instances/<id>/
 ENV GALADRIEL_STATIC=/app/static \
     GALADRIEL_CONSOLE_STATIC=/app/static-console \
     GALADRIEL_DATA=/data \

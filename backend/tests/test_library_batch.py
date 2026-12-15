@@ -3,7 +3,7 @@
 from pathlib import Path
 
 import pytest
-from conftest import authed
+from conftest import authed, inst
 from PIL import Image
 from sqlalchemy import select
 
@@ -32,12 +32,12 @@ def app(paths, settings):
     jpeg(root / "autres" / "z.jpg")
     jpeg(root / DATED / "m1.jpg")  # daté par le chemin
     app = create_app(settings)
-    Scanner(app.state.db, root, paths.thumbs).scan()
+    Scanner(inst(app).db, root, paths.thumbs).scan()
     return app
 
 
 def photo(app, rel: str) -> Photo:
-    with app.state.db.session() as s:
+    with inst(app).db.session() as s:
         p = s.scalar(select(Photo).where(Photo.rel_path == rel))
         s.expunge(p)
         return p
@@ -62,7 +62,7 @@ def test_queue_hint_comes_from_dated_neighbours(paths, app, settings):
     mixed = paths.library / "mixte"
     jpeg(mixed / "sans.jpg")
     jpeg(mixed / "1985-07-14 - avec.jpg")
-    Scanner(app.state.db, paths.library, paths.thumbs).scan()
+    Scanner(inst(app).db, paths.library, paths.thumbs).scan()
     g = {g["rel_path"]: g for g in c.get("/api/library/undated").json()["groups"]}["mixte"]
     assert g["count"] == 1
     assert g["hint"]["dated"] == 1
@@ -88,7 +88,7 @@ def test_whole_folder_keeps_existing_dates_and_places_when_asked(app):
     c = authed(app)
     a = uids(app, f"{VRAC}/a.jpg")[0]
     assert c.post("/api/library/edit", json={"uids": [a], "date": "1970", "place": "Lorient"}).status_code == 200
-    with app.state.db.session() as s:
+    with inst(app).db.session() as s:
         fid = s.scalar(select(Folder.id).where(Folder.rel_path == VRAC))
     r = c.post(
         "/api/library/edit",
@@ -156,9 +156,9 @@ def test_viewer_cannot_edit_but_can_read_the_queue(app):
 
 def test_folder_target_can_leave_subfolders_alone(paths, app, settings):
     jpeg(paths.library / VRAC / "sous" / "d.jpg")
-    Scanner(app.state.db, paths.library, paths.thumbs).scan()
+    Scanner(inst(app).db, paths.library, paths.thumbs).scan()
     c = authed(app)
-    with app.state.db.session() as s:
+    with inst(app).db.session() as s:
         fid = s.scalar(select(Folder.id).where(Folder.rel_path == VRAC))
     r = c.post("/api/library/edit", json={"folder": fid, "direct": True, "place": "Brest"})
     assert r.json()["updated"] == 3

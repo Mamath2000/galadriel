@@ -6,7 +6,7 @@ sidebar_position: 4
 
 # Bibliothèque et scan
 
-Le scanner parcourt la bibliothèque de l'instance servie (`instances/<id>/library/`) et alimente
+Le scanner parcourt la bibliothèque d'une instance (`instances/<id>/library/`) et alimente
 l'[index](base-de-donnees.md). Il **ne modifie jamais les fichiers** : il lit les métadonnées (exiftool) et prépare des
 miniatures à côté, dans `instances/<id>/state/`.
 
@@ -15,7 +15,7 @@ make scan            # incrémental ; THUMBS=0 pour ne pas préparer les miniatu
 ```
 
 Depuis l'interface ou un script : `POST /api/library/scan` lance un scan en tâche de fond (`409` si un scan est déjà en
-cours), `GET /api/library/scan` donne la progression (`running`, `stats`, `error`). Le scan ne se lance pas tout seul
+cours), `GET /api/library/scan` donne la progression (`running`, `waiting` quand il attend son tour, `stats`, `error`). Le scan ne se lance pas tout seul
 au démarrage.
 
 ## Fichiers indexés

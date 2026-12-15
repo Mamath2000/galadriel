@@ -88,15 +88,41 @@ GALADRIEL_DATA/
 `app/instance.py` regroupe tout ce qui travaille sur une photothèque :
 
 - `InstancePaths` : l'arborescence d'une instance. **Tout chemin de fichier d'une instance se lit ici**, jamais dans
-  `Settings` ; elle dérive de `GALADRIEL_DATA/instances/<id>/` (`InstancePaths.under`). Tant que homelab#459 n'est pas
-  livré, un processus sert une seule instance, désignée par `GALADRIEL_INSTANCE`, qui doit être inscrite au registre.
+  `Settings` ; elle dérive de `GALADRIEL_DATA/instances/<id>/` (`InstancePaths.under`).
 - `Instance` : base, verrou d'écriture, scan, opérations sur les fichiers (`LibraryOps`), atelier, aperçus, exécution du
   plan, lieux récents, boîte d'arrivée.
 - **Un verrou d'écriture par bibliothèque** (`writer.write_lock(library)`) : scan, métadonnées, opérations et exécution
   du plan d'une instance s'excluent entre eux, mais n'attendent jamais une autre instance.
 
-La garde de l'API résoudra l'instance de la requête à partir de la session (homelab#459) ; les routes reçoivent les
-éléments de cette instance.
+## Une application par instance
+
+Un seul processus sert toutes les instances (homelab#459), mais **chaque instance a sa propre application FastAPI**
+(`app/instance_app.py`), construite avec ses seuls objets : base, dossiers, verrous, comptes. Une route n'a donc aucun moyen
+d'atteindre une autre instance, et il n'y a pas de filtre à ne pas oublier. Coût : environ 2 Mo par instance.
+
+| Requête | Qui répond |
+|---|---|
+| `/api/health`, `/api/auth/*`, `/api/account/password`, `/api/account/sessions*` | l'application frontale (`app/main.py`) : comptes de tout le serveur, connexion et sessions seulement |
+| `/api/shared/open` (lien secret) | l'application frontale : cherche l'instance du jeton dans chacune ; échecs comptés pour tout le serveur |
+| `/api/shared/<partage>/*` | l'instance qui possède le partage, quel que soit le compte connecté |
+| tout autre `/api/*` | l'instance du compte de la session ; sans session, `401` |
+| le reste | l'interface |
+
+- **L'aiguillage (`app/hub.py`) ne donne aucun droit** : l'application de l'instance vérifie de nouveau la session, avec un
+  service de comptes qui ne connaît que les siens, puis le profil (`auth/policy.py`).
+- **Ouverture** : toutes les instances au démarrage (migrations sous verrou de fichier, opérations interrompues défaites),
+  puis à la demande celles que la console crée ensuite. Une instance en panne répond `503` à ses comptes sans gêner les
+  autres, avec un nouvel essai toutes les 10 secondes. Un dossier d'instance absent n'est jamais recréé vide.
+- **Identifiant public des partages** : aléatoire (`share.uid`), car les numéros internes se répètent d'une base à
+  l'autre. Il n'est pas secret et ne donne aucun accès.
+- **Cache du navigateur** : l'identifiant d'une photo est l'empreinte de son chemin relatif, donc la même adresse peut
+  désigner deux photos dans deux instances. Les images portent `Vary: Cookie`.
+- **Scans** : `GALADRIEL_MAX_SCANS` à la fois sur le serveur (1 par défaut). Un scan qui attend ne bloque pas les écritures de
+  son instance (`ScanSlots`).
+- **Limite** : les instances partagent le processus ; un long développement de RAW chez l'une peut ralentir les autres.
+
+`tests/test_isolation.py` parcourt toutes les routes avec deux instances jumelles (mêmes chemins, mêmes numéros) : rien de
+l'une n'est lu ni modifié avec une session de l'autre. Une nouvelle route y entre d'elle-même.
 
 ## Partage entre instances
 
@@ -133,7 +159,7 @@ branche sur la couche d'accès aux fichiers de l'instance. homelab#465 à #468.
 | Objet `Instance`, chemins d'instance, verrou par bibliothèque | homelab#456 | fait ; l'accès aux fichiers n'est pas encore centralisé dans une couche unique |
 | Base commune et console | homelab#457 | fait : base commune, base GeoNames, base par instance, console (web et ligne de commande). E-mails et sauvegardes s'y ajouteront avec homelab#458 et homelab#462 |
 | E-mails | homelab#458 | à faire |
-| Plusieurs instances étanches | homelab#459 | à faire |
+| Plusieurs instances étanches | homelab#459 | fait : un processus, une application par instance, test d'étanchéité |
 | Rôles propriétaire, opérateur, lecteur | homelab#460 | à faire |
 | Partage entre instances | homelab#461 | à faire |
 | Sauvegarde PBS | homelab#462 | à faire |

@@ -58,9 +58,8 @@ export function Instances() {
           <TempPassword username={secret.username} password={secret.password} onClose={() => setSecret(null)} />
           {secret.created && (
             <p className="notice cs-next">
-              Instance « {secret.created.name} » créée. Galadriel sert une seule instance à la fois pour l'instant : pour servir
-              celle-ci, renseigner <code>GALADRIEL_INSTANCE={secret.created.id}</code> dans le <code>.env</code> du serveur, puis
-              relancer le service.
+              Instance « {secret.created.name} » créée. Son propriétaire peut se connecter à Galadriel dès maintenant, sans
+              redémarrage.
             </p>
           )}
         </>

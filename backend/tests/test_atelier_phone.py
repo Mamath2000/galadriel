@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from conftest import make_scan
+from conftest import inst, make_scan
 from PIL import Image, ImageOps
 
 from app.atelier.files import photo_id
@@ -78,7 +78,7 @@ def make_group(client, stems, **kw):
 
 def run(client):
     assert client.post("/api/atelier/execute", json={"groups": None}).status_code == 202
-    client.app.state.plan_run.wait(60)
+    inst(client.app).plan_run.wait(60)
     st = client.get("/api/atelier/execute").json()
     assert st["running"] is False and st["status"]["error"] is None, st
     return st["status"]
@@ -122,7 +122,7 @@ def test_opening_a_phone_lot_orders_it_by_date(paths, client, settings):
     inbox = paths.inbox / "vacances"
     phone_jpeg(inbox / "x.jpg", "2026:11:22 09:00:00")
     phone_jpeg(inbox / "y.jpg", "2026:11:20 09:00:00")
-    client.app.state.inbox.stable_seconds = 0  # fichiers déposés à l'instant : déjà stables
+    inst(client.app).inbox.stable_seconds = 0  # fichiers déposés à l'instant : déjà stables
     lid = next(lot["id"] for lot in client.get("/api/atelier/inbox").json())
     assert client.post(f"/api/atelier/inbox/{lid}/open", json={"kind": "phone"}).status_code == 200
     body = client.get(f"/api/atelier/lots/{lot_id('vacances')}").json()
@@ -133,7 +133,7 @@ def test_opening_without_a_kind_keeps_scans(paths, client, settings):
     inbox = paths.inbox / "scans"
     inbox.mkdir(parents=True)
     make_scan(inbox / "s.jpg", size=(300, 200))
-    client.app.state.inbox.stable_seconds = 0
+    inst(client.app).inbox.stable_seconds = 0
     lid = next(lot["id"] for lot in client.get("/api/atelier/inbox").json())
     assert client.post(f"/api/atelier/inbox/{lid}/open").status_code == 200
     assert client.get(f"/api/atelier/lots/{lot_id('scans')}").json()["lot"]["kind"] == "scans"

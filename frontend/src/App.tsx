@@ -279,7 +279,9 @@ function Sidebar({ route, summary, scan, onScan, canEdit }: { route: Route; summ
         </a>
       </div>
       <div className="side-foot">
-        {running && st ? (
+        {running && scan?.waiting ? (
+          <span role="status">Indexation en attente : le serveur termine une autre tâche…</span>
+        ) : running && st ? (
           <span role="status">
             Indexation : {fmt(st.seen)} vues, {fmt(st.added + st.updated)} lues, {fmt(st.thumbs)} miniatures…
           </span>

@@ -14,7 +14,7 @@ la racine des données à `/data`.
 | Variable | Défaut | Image Docker | Rôle |
 |---|---|---|---|
 | `GALADRIEL_DATA` | `./data` | `/data` | Racine des données : base commune, lieux GeoNames et instances, voir [Répertoires](#répertoires) |
-| `GALADRIEL_INSTANCE` | vide | à fournir | Instance servie par ce processus. Obligatoire : elle doit avoir été créée par la [console](comptes.md#console) (il n'y a pas d'instance par défaut) |
+| `GALADRIEL_MAX_SCANS` | `1` | idem | Scans de bibliothèque menés en même temps, toutes instances confondues ; les autres attendent leur tour |
 | `GALADRIEL_SESSION_IDLE_HOURS` / `GALADRIEL_SESSION_DAYS` | `12` / `7` | idem | Fin d'une session sans utilisation / fin absolue, voir [Comptes](comptes.md#sessions) |
 | `GALADRIEL_COOKIE_SECURE` | vide | vide | `true` / `false` forcent l'attribut `Secure` du cookie de session ; vide = selon la requête |
 | `GALADRIEL_TRUST_PROXY` | vide | vide | Adresse exacte du proxy inverse de confiance (`X-Forwarded-For`, `X-Forwarded-Proto`) |
@@ -61,9 +61,9 @@ override CONSOLE_PORT := 8010
 override CONSOLE_WEB_PORT := 5174
 ```
 
-La console utilise les mêmes variables de données, de session et de proxy, sans `GALADRIEL_INSTANCE`.
+La console utilise les mêmes variables de données, de session et de proxy.
 
-La racine des données et l'instance servie par `make dev` / `make start` se règlent de la même façon :
+La racine des données et l'instance visée par `make demo`, `make scan` et `make db-*` se règlent de la même façon :
 
 ```make
 DATA := /chemin/vers/data      # défaut : data/ à la racine du dépôt (gitignoré)

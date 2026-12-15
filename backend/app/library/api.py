@@ -168,7 +168,9 @@ def _etag(st: os.stat_result) -> str:
 
 def _file(path: Path, request: Request, media_type: str | None = None, filename: str | None = None) -> Response:
     st = path.stat()
-    headers = {"Cache-Control": CACHE, "ETag": _etag(st)}
+    # Vary : l'identifiant d'une photo est l'empreinte de son chemin relatif, donc deux instances peuvent donner la même
+    # adresse à deux photos différentes. Le cache du navigateur ne doit pas servir celle d'une autre session.
+    headers = {"Cache-Control": CACHE, "ETag": _etag(st), "Vary": "Cookie"}
     if headers["ETag"] in request.headers.get("if-none-match", ""):
         return Response(status_code=304, headers=headers)
     return FileResponse(path, media_type=media_type, headers=headers, filename=filename)

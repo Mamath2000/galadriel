@@ -123,7 +123,7 @@ gardée 10 minutes. **Le gestionnaire voit des tailles et des nombres, jamais le
 sont inscrites au **Journal** de la console (table `console_event`), sans aucun secret. La console ne supprime pas
 d'instance.
 
-Tant que homelab#459 n'est pas livré, Galadriel sert une seule instance : celle de `GALADRIEL_INSTANCE`.
+Une instance créée ici est servie aussitôt par Galadriel : son propriétaire se connecte sans redémarrage.
 
 | Route (session de gestionnaire) | Rôle |
 |---|---|

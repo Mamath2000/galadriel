@@ -7,15 +7,14 @@
 #   PUID=99 / PGID=100             uid et gid d'Unraid (nobody:users) : les fichiers créés restent à l'utilisateur d'Unraid
 #   GALADRIEL_DATA_DIR             racine des données : console/core.db, shared/geonames/, instances/<id>/
 #                                  défaut : /mnt/user/galadriel
-#   GALADRIEL_INSTANCE             instance servie (obligatoire), créée d'abord par la console
 #   GALADRIEL_PORT=8000            port publié sur Unraid
 #   GALADRIEL_CONSOLE_PORT=8010    port de la console, sur le réseau local : ne JAMAIS le publier derrière le proxy
 #
 # Premier démarrage (docs/architecture.md, homelab#457) : il n'y a pas d'instance par défaut, la console crée la première.
 #   docker compose run --rm console python -m app.console create-manager <identifiant>
-#   docker compose up -d console    puis, sur http://<serveur>:8010, créer l'instance et son propriétaire (mots de passe
+#   docker compose up -d            puis, sur http://<serveur>:8010, créer l'instance et son propriétaire (mots de passe
 #                                   temporaires affichés une seule fois)
-#   renseigner GALADRIEL_INSTANCE dans .env, puis docker compose up -d
+# Galadriel sert toutes les instances du registre, les nouvelles aussitôt créées (homelab#459).
 # Mot de passe perdu : docker compose exec console python -m app.console reset-manager <identifiant> (gestionnaire), ou
 # « Réinitialiser » dans la console (propriétaire d'une instance).
 #
@@ -23,7 +22,7 @@
 # la base de photos tant que l'on teste, jamais l'original.
 #
 # Première indexation, une fois le conteneur démarré :
-#   docker compose exec galadriel python -m app.library scan
+#   docker compose exec galadriel python -m app.library scan --instance <id>
 services:
   galadriel: &galadriel
     # `make publish` remplace :dev par :dev@sha256:… (une seule ligne image, pas de commentaire entre les deux)
@@ -35,7 +34,6 @@ services:
       - "${GALADRIEL_PORT:-8000}:8000"
     environment:
       TZ: Europe/Paris
-      GALADRIEL_INSTANCE: ${GALADRIEL_INSTANCE:-}
     volumes:
       - ${GALADRIEL_DATA_DIR:-/mnt/user/galadriel}:/data
     # conteneur durci : système de fichiers en lecture seule (hors volumes et /tmp), aucune capacité Linux

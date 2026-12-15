@@ -61,9 +61,9 @@ export function Shares() {
   const [list, setList] = useState<Share[] | null>(null);
   const [filter, setFilter] = useState<ShareStatus | "all">("all");
   const [error, setError] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<number | null>(null);
+  const [confirm, setConfirm] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [link, setLink] = useState<{ id: number; token: string } | null>(null);
+  const [link, setLink] = useState<{ id: string; token: string } | null>(null);
 
   const load = useCallback(() => {
     shares.list().then(setList).catch((e) => setError((e as Error).message));

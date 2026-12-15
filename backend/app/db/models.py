@@ -13,6 +13,7 @@ année et mois dénormalisés pour que les comptes soient de simples `GROUP BY` 
 from __future__ import annotations
 
 import enum
+import secrets
 from datetime import date, datetime
 
 from sqlalchemy import (
@@ -241,7 +242,10 @@ class Share(Base):
 
     __tablename__ = "share"
 
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)  # interne à cette base, jamais montré
+    # Identifiant public (adresses, cookies) : aléatoire, donc unique entre les instances d'un même serveur, dont les
+    # compteurs `id` se répètent (homelab#459). Ce n'est pas un secret : il ne donne aucun accès.
+    uid: Mapped[str] = mapped_column(String(16), unique=True, index=True, default=lambda: secrets.token_hex(8))
     name: Mapped[str] = mapped_column(String(120))
     description: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[str | None] = mapped_column(String(64))

@@ -36,8 +36,12 @@ Back **FastAPI** (`backend/`), front **React + Vite + TypeScript** (`frontend/`)
 - **Multi-instance** ([docs/architecture.md](docs/architecture.md), homelab#416) : instances étanches, le partage est le
   seul pont. Tout ce qui travaille sur une photothèque est porté par `app/instance.py` (`Instance`) ; **un chemin de
   fichier d'une instance se lit dans `InstancePaths`, jamais dans `Settings`**. Trois bases (commune `core`, `geo`,
-  `instance`), un arbre Alembic chacune ; pas d'instance par défaut : `GALADRIEL_INSTANCE` doit être inscrite au registre
-  (`make instance-create`).
+  `instance`), un arbre Alembic chacune ; pas d'instance par défaut (`make instance-create`).
+- **Une application FastAPI par instance** (`app/hub.py`, `app/instance_app.py`, homelab#459) : toute route qui touche une
+  photothèque va dans `instance_app.py` et ne reçoit que les objets de son instance ; `main.py` n'a que la connexion, les
+  sessions et l'ouverture d'un lien secret. Pas d'état global partagé entre instances. `tests/test_isolation.py` parcourt
+  toutes les routes : ajouter un corps valide dans `bodies()` pour chaque nouvelle écriture. Un partage est désigné par son
+  identifiant public (`Share.uid`), jamais par `Share.id`.
 
 ## Conception de l'interface
 

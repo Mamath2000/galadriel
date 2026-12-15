@@ -1,19 +1,20 @@
 """Partages (homelab#426, #427) : gestion, accès par comptes nommés et par lien secret, contrôle côté serveur."""
 
 import logging
+import re
 import subprocess
 import time
 from datetime import date, datetime, timedelta
 
 import pytest
-from conftest import authed
+from conftest import authed, inst
 from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy import select
 from test_scope import SUB, A, B, world  # noqa: F401
 
-from app.db.models import AuditEvent, Photo, Share, ShareGrant, ShareUser
-from app.shares import _end_of_day, _on
+from app.db.models import AuditEvent, Photo, ShareGrant, ShareUser
+from app.shares import _end_of_day, _on, share_of
 
 HASHED = "never"
 
@@ -145,6 +146,14 @@ def test_preview_of_a_scope(env):
     assert body["photos"] == 3 and body["with_gps"] == 3 and len(body["cover"]) == 3 and body["undated"] == 3
 
 
+def test_a_share_is_known_by_a_random_public_id(env):
+    """Les compteurs `id` se répètent d'une instance à l'autre : ils ne sortent jamais de l'API (homelab#459)."""
+    share = make(env)
+    assert re.fullmatch(r"[0-9a-f]{16}", share["id"]) and make(env)["id"] != share["id"]
+    assert env["admin"].get("/api/shares/1").status_code == 404
+    assert env["admin"].get("/api/shared/1/info").status_code == 404
+
+
 # --- accès par comptes nommés (#427) --------------------------------------------------------------------------------
 
 
@@ -250,8 +259,9 @@ def test_deleting_an_account_removes_it_from_its_shares(env):
     uid = env["users"]["claire"]
     # le compte est dans la base commune, le partage dans celle de l'instance : la suppression nettoie les deux
     assert env["admin"].delete(f"/api/users/{uid}").status_code == 200
-    with env["app"].state.db.session() as s:
-        assert s.scalar(select(ShareUser).where(ShareUser.share_id == share["id"])) is None
+    with inst(env["app"]).db.session() as s:
+        assert share_of(s, share["id"]) is not None
+        assert s.scalar(select(ShareUser)) is None
 
 
 # --- lien secret (#427) ---------------------------------------------------------------------------------------------
@@ -287,8 +297,8 @@ def test_the_token_is_shown_once_and_never_stored(env):
     token = share["link_token"]
     again = env["admin"].get(f"/api/shares/{share['id']}").json()
     assert "link_token" not in again and token not in str(env["admin"].get("/api/shares").json())
-    with env["app"].state.db.session() as s:
-        row = s.get(Share, share["id"])
+    with inst(env["app"]).db.session() as s:
+        row = share_of(s, share["id"])
         assert row.secret_hash != token and len(row.secret_hash) == 64
 
 
@@ -302,7 +312,7 @@ def test_the_token_never_reaches_logs_or_audit(env, caplog):
     open_link(anon, "x" + token)
     anon.get(f"/api/shared/{share['id']}/photos")
     assert token not in caplog.text and "un secret" not in caplog.text
-    with env["app"].state.db.session() as s:
+    with inst(env["app"]).db.session() as s:
         text = " ".join(e.summary for e in s.scalars(select(AuditEvent)))
     assert token not in text and "un secret" not in text
 
@@ -379,7 +389,7 @@ def test_rotating_or_dropping_the_link_closes_open_sessions(env):
     assert admin.delete(f"/api/shares/{sid}/secret").status_code == 200
     assert c2.get(f"/api/shared/{sid}/photos").status_code == 401
     assert open_link(TestClient(env["app"]), new).status_code == 403
-    with env["app"].state.db.session() as s:
+    with inst(env["app"]).db.session() as s:
         assert s.scalars(select(ShareGrant)).all() == []
 
 
@@ -436,7 +446,7 @@ def test_hiding_gps_cleans_browser_image_formats(env, tmp_path, suffix):
         check=True,
         capture_output=True,
     )
-    with env["app"].state.db.session() as s:
+    with inst(env["app"]).db.session() as s:
         photo = s.scalar(select(Photo).where(Photo.uid == env["a1"]))
         photo.rel_path = f"{A}/a1.{suffix}"
     r = env["claire"].get(f"/api/shared/{share['id']}/photos/{env['a1']}/image")
@@ -460,6 +470,8 @@ def test_shared_files_are_cached_privately(env):
     share = make(env)
     r = env["claire"].get(f"/api/shared/{share['id']}/photos/{env['a1']}/thumb/320")
     assert r.status_code == 200 and r.headers["cache-control"].startswith("private")
+    # deux instances peuvent avoir la même adresse pour deux photos : le cache du navigateur suit la session
+    assert r.headers["vary"] == "Cookie"
 
 
 # --- audit ----------------------------------------------------------------------------------------------------------
@@ -471,7 +483,7 @@ def test_everything_is_audited_without_secrets(env):
     open_link(env["anon"], share["link_token"], "mot de passe")
     env["admin"].patch(f"/api/shares/{sid}", json={"name": "Renommé"})
     env["admin"].delete(f"/api/shares/{sid}")
-    with env["app"].state.db.session() as s:
+    with inst(env["app"]).db.session() as s:
         events = [(e.kind, e.username, e.summary) for e in s.scalars(select(AuditEvent).order_by(AuditEvent.id))]
     kinds = [k for k, _, _ in events]
     assert kinds.count("share") == 3 and "access" in kinds
@@ -484,8 +496,8 @@ def test_named_access_is_audited_once_an_hour(env):
     share = make(env)
     for _ in range(3):
         env["claire"].get(f"/api/shared/{share['id']}/photos")
-    with env["app"].state.db.session() as s:
+    with inst(env["app"]).db.session() as s:
         accesses = [e for e in s.scalars(select(AuditEvent)) if e.kind == "access"]
         assert len(accesses) == 1 and accesses[0].username == "claire"
-        assert s.get(Share, share["id"]).access_count == 1
+        assert share_of(s, share["id"]).access_count == 1
     assert env["admin"].get(f"/api/shares/{share['id']}").json()["last_access_at"]

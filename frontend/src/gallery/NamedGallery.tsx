@@ -6,7 +6,7 @@ import { shares, type PublicShare } from "../shares/api";
 import { Gallery } from "./Gallery";
 import "../auth/auth.css";
 
-export function NamedGallery({ id }: { id: number }) {
+export function NamedGallery({ id }: { id: string }) {
   const { user, logout } = useAuth();
   const [info, setInfo] = useState<PublicShare | null>(null);
   const [failed, setFailed] = useState(false);

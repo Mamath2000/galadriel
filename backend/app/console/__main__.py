@@ -65,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
                         f"Propriétaire :   {user.username}",
                         f"Mot de passe :   {password}",
                         "Temporaire, affiché une seule fois : à remplacer à la première connexion.",
-                        f"Servir cette instance : GALADRIEL_INSTANCE={record.id}",
+                        "Galadriel la sert dès maintenant, sans redémarrage.",
                     ],
                 )
             case "list":

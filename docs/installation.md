@@ -17,11 +17,12 @@ cp .env.example .env
 docker compose build
 # le gestionnaire du serveur (mot de passe temporaire affiché une fois)
 docker compose run --rm console python -m app.console create-manager mathieu
-docker compose up -d console
-# pas d'instance par défaut : créer la première et son propriétaire sur http://<serveur>:8010,
-# renseigner GALADRIEL_INSTANCE=<id> dans .env, puis
 docker compose up -d
+# pas d'instance par défaut : créer la première et son propriétaire sur http://<serveur>:8010
 ```
+
+Galadriel sert **toutes les instances** du registre ; une instance créée par la console l'est aussitôt, sans
+redémarrage. Chacun se connecte à la même adresse (port 8000) et arrive dans son instance.
 
 **Le port 8010 reste sur le réseau local** : ne jamais le publier derrière le proxy inverse, qui n'expose que le 8000.
 
@@ -37,13 +38,17 @@ Un seul volume, `./data:/data`, la racine des données (`GALADRIEL_DATA`) :
 | `instances/<id>/archive/` | Originaux, RAW et JSON après export |
 | `instances/<id>/state/` | Base de l'instance (`galadriel.db`), miniatures (`thumbs/`, ~4 Go pour 48 000 photos), aperçus, sauvegardes JSON (`backups/`) |
 
-Syncthing reçoit dans `instances/${GALADRIEL_INSTANCE}/inbox`. Les comptes suivants se créent dans l'application, voir
+Syncthing ne doit voir que les boîtes d'arrivée, jamais une bibliothèque : pour chaque instance, ajouter au service
+`syncthing` la ligne `./data/instances/<id>/inbox:/var/syncthing/inbox/<id>`, puis créer le dossier dans son interface.
+
+Les comptes suivants se créent dans l'application, voir
 [Comptes](comptes.md#console) ; un mot de passe de propriétaire perdu se remplace
 depuis la console, celui d'un gestionnaire par
 `docker compose exec console python -m app.console reset-manager <identifiant>`.
 
-Les migrations des trois bases sont appliquées au démarrage du conteneur. L'indexation de la bibliothèque se lance à la
-demande : `docker compose exec galadriel python -m app.library scan` (voir [Bibliothèque et scan](bibliotheque.md)).
+Les migrations de toutes les bases sont appliquées au démarrage du conteneur. Une instance qui ne peut pas être ouverte
+(base illisible, dossier absent) est signalée dans les journaux et répond `503` à ses comptes ; les autres continuent. L'indexation de la bibliothèque se lance à la
+demande : `docker compose exec galadriel python -m app.library scan --instance <id>` (voir [Bibliothèque et scan](bibliotheque.md)).
 
 ## Unraid
 
@@ -51,16 +56,15 @@ Pour tester avec la base complète de photos, le dépôt fournit `compose.unraid
 Hub (`mathmath350/galadriel`) au lieu de la construire.
 
 1. Sur Unraid, créer le dossier du compose (par défaut `/mnt/user/appdata/galadriel`), y copier `compose.unraid.yml`
-   sous le nom `docker-compose.yml`, et un `.env` à côté (`GALADRIEL_DATA_DIR`, `GALADRIEL_INSTANCE`, `PUID`, `PGID`,
+   sous le nom `docker-compose.yml`, et un `.env` à côté (`GALADRIEL_DATA_DIR`, `PUID`, `PGID`,
    port : voir les commentaires du fichier).
 2. Créer le gestionnaire (`docker compose run --rm console python -m app.console create-manager <identifiant>`), lancer la
-   console (`docker compose up -d console`, port `GALADRIEL_CONSOLE_PORT`, 8010 par défaut), y créer l'instance, puis
-   renseigner `GALADRIEL_INSTANCE=<id>` dans le `.env`.
+   stack (`docker compose up -d`) et créer l'instance dans la console (port `GALADRIEL_CONSOLE_PORT`, 8010 par défaut).
 3. **Ne déposer dans `instances/<id>/library/` qu'une copie de la base de photos.** L'application écrit dans la
    bibliothèque (tags, dates, renommages, exports) : on ne teste pas sur l'original.
 4. Depuis le poste de dev, après une [release dev](developpement.md#release) : `make publish`. Il épingle l'image par son
    empreinte dans le compose du serveur, la récupère et relance la stack.
-5. Premier scan : `docker compose exec galadriel python -m app.library scan`.
+5. Premier scan : `docker compose exec galadriel python -m app.library scan --instance <id>`.
 
 Le conteneur tourne avec l'utilisateur d'Unraid (`99:100`, `nobody:users`), sans capacité Linux et avec un système de
 fichiers en lecture seule : les fichiers créés dans les partages restent à l'utilisateur d'Unraid. La racine des données

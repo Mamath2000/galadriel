@@ -4,7 +4,7 @@ import re
 import threading
 
 import pytest
-from conftest import PASSWORD, make_scan
+from conftest import PASSWORD, make_scan, served
 from fastapi.testclient import TestClient
 
 from app.auth.api import COOKIE as INSTANCE_COOKIE
@@ -125,7 +125,7 @@ def test_manager_and_instance_accounts_do_not_open_each_other(app, blank, manage
     temporary = create(manager, owner="mathieu").json()["temporary_password"]
     assert login(TestClient(app), "mathieu", temporary).status_code == 401
 
-    galadriel = create_galadriel(Settings(data=blank.data, instance="famille"))
+    galadriel = create_galadriel(Settings(data=blank.data))
     assert login(TestClient(galadriel), "mathieu", PASSWORD).status_code == 401
     owner = TestClient(galadriel)
     assert login(owner, "mathieu", temporary).status_code == 200
@@ -157,7 +157,7 @@ def test_create_an_instance_and_its_owner(manager, blank):
     assert "password" not in str(row).replace("must_change_password", "")
 
     # le propriétaire se connecte à Galadriel, pas à la console
-    galadriel = TestClient(create_galadriel(Settings(data=blank.data, instance="famille")))
+    galadriel = TestClient(create_galadriel(Settings(data=blank.data)))
     assert login(galadriel, "alice", made["temporary_password"]).status_code == 200
 
 
@@ -194,9 +194,9 @@ def test_rename_changes_the_name_never_the_identifier(manager, blank):
 
 def test_reset_an_owner_closes_their_sessions_and_spares_the_other_accounts(manager, app, blank):
     made = create(manager).json()
-    galadriel = create_galadriel(Settings(data=blank.data, instance="famille"))
+    galadriel = create_galadriel(Settings(data=blank.data))
     login(TestClient(galadriel), "alice", made["temporary_password"])
-    reader, _ = galadriel.state.auth.create_user("lecteur", None, "viewer")
+    reader, _ = served(galadriel, "famille").auth.create_user("lecteur", None, "viewer")
 
     url = "/api/instances/famille/owners/{}/reset-password"
     r = manager.post(url.format(made["owner"]["id"]))

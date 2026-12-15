@@ -10,25 +10,48 @@ from datetime import datetime
 from pathlib import Path
 
 from ..config import Settings
-from ..registry import RegistryError, served_instance
+from ..registry import Registry, RegistryError, open_core, open_instance
 from . import SCHEMAS, Database, backup, sqlite_url
+
+
+def upgrade_all(settings: Settings) -> int:
+    """Bases communes, puis celle de chaque instance du registre ; une instance en échec n'arrête pas les autres."""
+    core = open_core(settings)
+    ids = [record.id for record in Registry(core, settings.instances).list()]
+    core.dispose()
+    geo = Database(settings.geo_url, "geo")
+    geo.upgrade()
+    geo.dispose()
+    failed = 0
+    for instance_id in ids:
+        try:
+            open_instance(settings, instance_id).db.dispose()
+            print(f"{instance_id} : à jour")
+        except Exception as e:  # noqa: BLE001
+            failed += 1
+            print(f"{instance_id} : échec, {e}", file=sys.stderr)
+    return 1 if failed else 0
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m app.db")
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("upgrade", help="applique les migrations des trois bases (fait aussi au démarrage de l'API)")
+    sub.add_parser(
+        "upgrade", help="applique les migrations : bases communes et toutes les instances (fait aussi au démarrage)"
+    )
     c = sub.add_parser("check", help="vérifie que les modèles et les migrations concordent (les trois schémas)")
     c.add_argument("--schema", choices=sorted(SCHEMAS), help="un seul schéma")
     r = sub.add_parser("revision", help="génère une migration à partir des modèles d'un schéma")
     r.add_argument("--schema", choices=sorted(SCHEMAS), required=True)
     r.add_argument("-m", "--message", required=True)
-    sub.add_parser("reset", help="vide la base de l'instance servie et la recrée (développement)")
-    e = sub.add_parser("export", help="exporte albums et favoris de l'instance servie en JSON")
+    one = argparse.ArgumentParser(add_help=False)
+    one.add_argument("--instance", required=True, metavar="ID", help="instance visée (python -m app.console list)")
+    sub.add_parser("reset", parents=[one], help="vide la base de l'instance et la recrée (développement)")
+    e = sub.add_parser("export", parents=[one], help="exporte albums et favoris de l'instance en JSON")
     e.add_argument("file", nargs="?", type=Path)
-    i = sub.add_parser("import", help="réimporte albums et favoris dans l'instance servie depuis un JSON")
+    i = sub.add_parser("import", parents=[one], help="réimporte albums et favoris dans l'instance depuis un JSON")
     i.add_argument("file", type=Path)
-    sub.add_parser("rebuild", help="instance servie : sauvegarde, vide, recrée, rescanne et réimporte")
+    sub.add_parser("rebuild", parents=[one], help="sauvegarde, vide, recrée, rescanne et réimporte")
     args = p.parse_args(argv)
 
     settings = Settings.from_env()
@@ -52,13 +75,10 @@ def main(argv: list[str] | None = None) -> int:
                 scratch.dispose()
             return 0
         case "upgrade":
-            for url, schema in ((settings.core_url, "core"), (settings.geo_url, "geo")):
-                d = Database(url, schema)
-                d.upgrade()
-                d.dispose()
+            return upgrade_all(settings)
 
     try:
-        inst = served_instance(settings)
+        inst = open_instance(settings, args.instance)
     except RegistryError as err:
         print(err, file=sys.stderr)
         return 2
@@ -66,8 +86,6 @@ def main(argv: list[str] | None = None) -> int:
     backups = paths.backups
     try:
         match args.cmd:
-            case "upgrade":
-                pass  # Instance.open a migré la base de l'instance
             case "reset":
                 db.reset()
             case "export":

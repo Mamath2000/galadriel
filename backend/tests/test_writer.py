@@ -4,7 +4,7 @@ import json
 import subprocess
 
 import pytest
-from conftest import authed
+from conftest import authed, inst
 from PIL import Image
 from sqlalchemy import select
 
@@ -54,17 +54,17 @@ def lib(paths, settings):
     # RAW seul : XMP annexe créé, le RAW n'est jamais touché.
     (root / "1980" / "f.dng").write_bytes(b"raw")
     app = create_app(settings)
-    Scanner(app.state.db, root, paths.thumbs, make_thumbs=False).scan()
+    Scanner(inst(app).db, root, paths.thumbs, make_thumbs=False).scan()
     return app, root
 
 
 def ids(app, *rels):
-    with app.state.db.session() as s:
+    with inst(app).db.session() as s:
         return list(s.scalars(select(Photo.id).where(Photo.rel_path.in_(rels))))
 
 
 def db_tags(app, rel):
-    with app.state.db.session() as s:
+    with inst(app).db.session() as s:
         p = s.scalar(select(Photo).where(Photo.rel_path == rel))
         return sorted((t.category.value, t.name) for t in p.tags)
 
@@ -83,7 +83,7 @@ def test_add_writes_files_then_index(lib):
     app, root = lib
     before = (root / "1977/1977 - Noël/a.jpg").stat().st_mtime_ns
     r = apply_tags(
-        app.state.db,
+        inst(app).db,
         root,
         ids(app, "1977/1977 - Noël/a.jpg", "1977/1977 - Noël/b.jpg"),
         add=[(TagCategory.PERSON, "Paul"), (TagCategory.THEME, "Noël")],
@@ -98,20 +98,20 @@ def test_add_writes_files_then_index(lib):
     assert db_tags(app, "1977/1977 - Noël/b.jpg") == [("person", "Paul"), ("theme", "Noël"), ("theme", "Sapin")]
     # L'index suit le fichier modifié : un rescan ne relit rien et garde les tags.
     assert (root / "1977/1977 - Noël/a.jpg").stat().st_mtime_ns != before
-    st = Scanner(app.state.db, root, app.state.db and root.parent / "thumbs", make_thumbs=False).scan()
+    st = Scanner(inst(app).db, root, inst(app).db and root.parent / "thumbs", make_thumbs=False).scan()
     assert (st.updated, st.added) == (0, 0)
     assert db_tags(app, "1977/1977 - Noël/a.jpg") == [("person", "Paul"), ("theme", "Noël")]
     # Idempotent : réécrire le même tag ne crée pas de doublon.
-    apply_tags(app.state.db, root, ids(app, "1977/1977 - Noël/a.jpg"), add=[(TagCategory.THEME, "Noël")], remove=[])
+    apply_tags(inst(app).db, root, ids(app, "1977/1977 - Noël/a.jpg"), add=[(TagCategory.THEME, "Noël")], remove=[])
     assert file_tags(root / "1977/1977 - Noël/a.jpg")[0] == ["Noël", "Paul"]
 
 
 def test_remove_and_orphans(lib):
     app, root = lib
-    apply_tags(app.state.db, root, ids(app, "1980/d.jpg"), add=[(TagCategory.PLACE, "Bretagne")], remove=[])
-    apply_tags(app.state.db, root, ids(app, "1980/d.jpg"), add=[], remove=[(TagCategory.PLACE, "Bretagne")])
+    apply_tags(inst(app).db, root, ids(app, "1980/d.jpg"), add=[(TagCategory.PLACE, "Bretagne")], remove=[])
+    apply_tags(inst(app).db, root, ids(app, "1980/d.jpg"), add=[], remove=[(TagCategory.PLACE, "Bretagne")])
     assert file_tags(root / "1980/d.jpg") == ([], [], [])
-    with app.state.db.session() as s:
+    with inst(app).db.session() as s:
         assert s.scalar(select(Tag).where(Tag.name == "Bretagne")) is None  # tag orphelin retiré
 
 
@@ -120,7 +120,7 @@ def test_sidecars(lib):
     jpeg_before = (root / "1980/e.jpg").read_bytes()
     raw_before = (root / "1980/f.dng").read_bytes()
     r = apply_tags(
-        app.state.db, root, ids(app, "1980/e.jpg", "1980/f.dng"), add=[(TagCategory.THEME, "Mer")], remove=[]
+        inst(app).db, root, ids(app, "1980/e.jpg", "1980/f.dng"), add=[(TagCategory.THEME, "Mer")], remove=[]
     )
     assert r.updated == 2
     assert (root / "1980/e.jpg").read_bytes() == jpeg_before  # écrit dans e.xmp
@@ -128,14 +128,14 @@ def test_sidecars(lib):
     assert (root / "1980/f.dng").read_bytes() == raw_before  # RAW intact
     assert file_tags(root / "1980/f.xmp")[0] == ["Mer"]
     assert db_tags(app, "1980/f.dng") == [("theme", "Mer")]
-    st = Scanner(app.state.db, root, root.parent / "thumbs", make_thumbs=False).scan()
+    st = Scanner(inst(app).db, root, root.parent / "thumbs", make_thumbs=False).scan()
     assert st.updated == 0 and db_tags(app, "1980/e.jpg") == [("theme", "Mer"), ("theme", "Plage")]
 
 
 def test_missing_file_reported(lib):
     app, root = lib
     (root / "1980/d.jpg").unlink()
-    r = apply_tags(app.state.db, root, ids(app, "1980/d.jpg"), add=[(TagCategory.THEME, "X")], remove=[])
+    r = apply_tags(inst(app).db, root, ids(app, "1980/d.jpg"), add=[(TagCategory.THEME, "X")], remove=[])
     assert r.updated == 0 and r.failed[0]["error"] == "fichier absent de la bibliothèque"
 
 
@@ -143,7 +143,7 @@ def test_missing_file_reported(lib):
 
 
 def uid(app, rel):
-    with app.state.db.session() as s:
+    with inst(app).db.session() as s:
         return s.scalar(select(Photo.uid).where(Photo.rel_path == rel))
 
 
@@ -204,7 +204,7 @@ def test_sort_by_name_paginates(lib):
         cursor = body["next"]
         if not cursor:
             break
-    with app.state.db.session() as s:
+    with inst(app).db.session() as s:
         expected = list(s.scalars(select(Photo.uid).order_by(Photo.rel_path)))
     assert seen == expected
 
@@ -251,7 +251,7 @@ def test_edit_fields_in_file(lib):
         "EXIF:ImageDescription": "Plage",
     }
     # Un rescan ne relit rien ; la recherche trouve la description.
-    st = Scanner(app.state.db, root, root.parent / "thumbs", make_thumbs=False).scan()
+    st = Scanner(inst(app).db, root, root.parent / "thumbs", make_thumbs=False).scan()
     assert st.updated == 0
     assert [p["uid"] for p in c.get("/api/library/search", params={"q": "plage malo"}).json()["items"]] == [u]
 

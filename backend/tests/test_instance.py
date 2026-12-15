@@ -24,13 +24,12 @@ def test_paths_live_under_instances_id(paths, settings):
     assert all(d.is_dir() for d in (paths.library, paths.inbox, paths.atelier, paths.archive, paths.state))
 
 
-def test_the_app_runs_on_one_instance(paths, settings):
+def test_the_app_opens_the_instances_of_the_registry(paths, settings):
     app = create_app(settings)
-    inst = app.state.instance
-    assert isinstance(inst, Instance) and inst.id == "test"
-    assert app.state.ops is inst.ops and app.state.plan_run is inst.plan_run and app.state.inbox is inst.inbox
-    assert inst.write_lock is write_lock(paths.library)
-    assert app.state.db is inst.db and app.state.db is not app.state.core
+    (one,) = app.state.hub.all()
+    assert one.instance.id == one.auth.instance == "test"
+    assert one.instance.paths == paths and one.instance.write_lock is write_lock(paths.library)
+    assert one.instance.db is not app.state.core
 
 
 def test_one_lock_per_library(tmp_path):

@@ -29,7 +29,7 @@ export function useCanEdit(): boolean {
 type Phase = { name: "loading" } | { name: "out"; status: AuthStatus | null } | { name: "in"; user: Me };
 
 const NO_ACCOUNTS =
-  "Cette photothèque n'a encore aucun compte. Son propriétaire est créé par le gestionnaire du serveur, depuis la console de gestion des instances.";
+  "Ce serveur n'a encore aucune photothèque. La première, avec son propriétaire, est créée par le gestionnaire du serveur, depuis la console de gestion des instances.";
 
 interface GateProps {
   children: React.ReactNode;

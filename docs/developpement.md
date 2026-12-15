@@ -13,7 +13,7 @@ Back **FastAPI** (`backend/`), front **React + Vite + TypeScript** (`frontend/`)
 ```bash
 make install                              # venv Python (backend/.venv) + npm ci ; vérifie exiftool
 make instance-create ID=essai OWNER=moi   # pas d'instance par défaut : en créer une (mot de passe affiché une fois)
-echo 'INSTANCE := essai' >> .env.local    # instance servie par make dev / start / scan / db-*
+echo 'INSTANCE := essai' >> .env.local    # instance visée par make demo / scan / db-*
 make demo                                 # 3 scans fictifs dans data/instances/essai/inbox (ou ses propres scans)
 make dev                                  # API (rechargement auto) + interface ; Ctrl-C arrête tout
 ```
@@ -42,7 +42,7 @@ L'API écoute sur le port 8000 et l'interface sur le 5173 (voir [Configuration](
 | `make docker-direct` / `docker-prune` / `hardened-pin` | Contournement de Docker Hub par ssh / nettoyage du disque / empreinte d'une image publiée |
 | `make instance-create ID=… OWNER=…` / `instance-list` / `account-reset ACCOUNT=…` | Console en ligne de commande : créer une instance et son propriétaire / lister / mot de passe temporaire, voir [Comptes](comptes.md#console) |
 | `make db-upgrade` / `make db-check [SCHEMA=…]` | Applique les migrations des trois bases / vérifie modèles et migrations |
-| `make db-revision SCHEMA=core\|geo\|instance MSG="…"` / `make db-reset` | Génère une migration / recrée la base de l'instance servie |
+| `make db-revision SCHEMA=core\|geo\|instance MSG="…"` / `make db-reset` | Génère une migration / recrée la base de l'instance `INSTANCE` |
 | `make db-export` / `make db-import IN=…` / `make db-rebuild` | Voir [Base de données](base-de-donnees.md#sauvegarde-et-reconstruction) |
 | `make scan [THUMBS=0]` | Indexe la bibliothèque, voir [Bibliothèque et scan](bibliotheque.md) |
 | `make geonames-import [COUNTRIES=FR] [REFRESH=1]` | Importe les lieux GeoNames (coordonnées GPS des lieux), voir [Lieux GeoNames](atelier.md#lieux-geonames) |
@@ -52,18 +52,19 @@ L'API écoute sur le port 8000 et l'interface sur le 5173 (voir [Configuration](
 
 | Chemin | Contenu |
 |---|---|
-| `backend/app/main.py` | Routes FastAPI |
+| `backend/app/main.py` | Application frontale : connexion, sessions, ouverture d'un lien secret, interface |
+| `backend/app/hub.py`, `instance_app.py` | Ouverture des instances et aiguillage des requêtes ; application d'une instance (toutes les routes de sa photothèque), voir [Architecture](architecture.md#une-application-par-instance) |
 | `backend/app/service.py` | Boîte d'arrivée, aperçus, export |
 | `backend/app/images.py`, `dng.py` | Chargement des images et RAW, détection des bords, redressement |
 | `backend/app/metadata.py` | Écriture des métadonnées (exiftool) |
-| `backend/app/instance.py`, `registry.py` | Objet `Instance` et arborescence `InstancePaths` ; registre des instances dans la base commune, instance servie |
+| `backend/app/instance.py`, `registry.py` | Objet `Instance` et arborescence `InstancePaths` ; registre des instances dans la base commune |
 | `backend/app/auth/` | Comptes, garde et droits ; `sessions.py` : mots de passe, sessions et connexion, communs aux comptes et aux gestionnaires |
 | `backend/app/console/` | Console : application web (`app.py`), gestionnaires (`managers.py`), actions sur les instances (`hosting.py`), ligne de commande `python -m app.console` |
 | `backend/app/db/` | Trois bases : commune (`core.py`), GeoNames (`geo.py`), instance (`models.py`, requêtes, sauvegarde) ; un arbre Alembic par base (`migrations/<schéma>/`), commandes `python -m app.db` |
 | `backend/app/library/` | Scanner : parcours, règle de date (`dates.py`), exiftool en `-stay_open`, miniatures, tâche de fond de l'API, `python -m app.library scan` |
 | `backend/app/atelier/` | Fichiers de l'atelier : JSON par photo, `plan.json`, groupes (`groups.py`), ouverture (`inbox.py`), exécution du plan (`execute.py`), routes `/api/atelier` (`api.py`) |
 | `tools/bench_library.py` | Banc d'essai de l'API (`make bench`) |
-| `backend/tests/` | Tests pytest (les tests d'export sont ignorés sans exiftool) |
+| `backend/tests/` | Tests pytest (les tests d'export sont ignorés sans exiftool) ; `test_isolation.py` : étanchéité de toutes les routes entre deux instances |
 | `frontend/src/App.tsx`, `router.ts`, `theme.css` | Socle de l'interface : barre du haut, navigation (routage par `#/…`), colonne Bibliothèque, thème sombre |
 | `frontend/console.html`, `src/console/` | Interface de la console, construite à part (`vite build --mode console`), palette dans `console.css` |
 | `frontend/src/library/` | Consultation : Explorer (décennies, années, mois), chronologie (`Timeline.tsx`), recherche, pages dossier et tag, grille de photos à défilement continu, client de l'API |

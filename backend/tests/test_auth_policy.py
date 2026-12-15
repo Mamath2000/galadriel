@@ -3,7 +3,7 @@
 import re
 
 import pytest
-from conftest import authed
+from conftest import authed, front_operations, instance_operations, operations
 
 from app.auth.policy import ROUTES, authorize, level_of
 from app.main import create_app
@@ -25,20 +25,22 @@ def app(settings):
     return create_app(settings)
 
 
-def operations(app) -> set[tuple[str, str]]:
-    return {
-        (method.upper(), path)
-        for path, item in app.openapi()["paths"].items()
-        for method in item
-        if method.upper() != "HEAD"
-    }
-
-
 def test_every_route_is_classified_and_every_classified_route_exists(app):
     """Une nouvelle route doit recevoir un niveau ; une faute de frappe dans la table se voit aussi."""
     ops = operations(app)
     assert ops - set(ROUTES) == set(), "routes non classées dans auth/policy.py"
     assert set(ROUTES) - ops == set(), "routes classées qui n'existent pas"
+
+
+def test_the_front_app_has_no_route_of_an_instance(app):
+    """L'application frontale ne fait que connecter et ouvrir un lien secret : tout le reste est dans une instance,
+    qui ne connaît que ses données (homelab#459)."""
+    front = front_operations(app)
+    assert front & instance_operations(app) == set()
+    assert {path for _, path in front if not path.startswith(("/api/auth/", "/api/account/"))} == {
+        "/api/health",
+        "/api/shared/open",
+    }
 
 
 def test_unclassified_route_is_refused_to_everyone():

@@ -8,7 +8,7 @@ import { LinkReveal } from "./Shares";
 import "./shares.css";
 
 /** Créer ou modifier un partage : périmètre (dossiers, tags), nom, personnes, lien secret, options, aperçu. */
-export function ShareForm({ id, folder }: { id?: number; folder?: number }) {
+export function ShareForm({ id, folder }: { id?: string; folder?: number }) {
   const [folders, setFolders] = useState<FolderInfo[]>([]);
   const [tags, setTags] = useState<TagInfo[]>([]);
   const [viewers, setViewers] = useState<Me[]>([]);

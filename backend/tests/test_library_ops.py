@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 
 import pytest
-from conftest import authed
+from conftest import authed, inst
 from PIL import Image
 from sqlalchemy import select
 
@@ -48,8 +48,8 @@ def lib(paths, settings):
     jpeg(root / MONT / "1987-08 - Montagne - 001.jpg")
     jpeg(root / "vrac" / "a.jpg")
     app = create_app(settings)
-    Scanner(app.state.db, root, paths.thumbs).scan()
-    with app.state.db.session() as s:
+    Scanner(inst(app).db, root, paths.thumbs).scan()
+    with inst(app).db.session() as s:
         first = s.scalar(select(Photo).where(Photo.rel_path == f"{PLAGE}/1987-07-14 - Plage - 001.jpg"))
         s.add(Favorite(photo_id=first.id))
     return app
@@ -61,12 +61,12 @@ def files(root: Path) -> set[str]:
 
 
 def index(app) -> dict[str, str]:
-    with app.state.db.session() as s:
+    with inst(app).db.session() as s:
         return {p.rel_path: p.uid for p in s.scalars(select(Photo))}
 
 
 def folder_id(app, rel: str) -> int:
-    with app.state.db.session() as s:
+    with inst(app).db.session() as s:
         return s.scalar(select(Folder.id).where(Folder.rel_path == rel))
 
 
@@ -75,12 +75,12 @@ def uid(app, rel: str) -> str:
 
 
 def fav_paths(app) -> set[str]:
-    with app.state.db.session() as s:
+    with inst(app).db.session() as s:
         return set(s.scalars(select(Photo.rel_path).join(Favorite, Favorite.photo_id == Photo.id)))
 
 
 def ops(app) -> LibraryOps:
-    return app.state.ops
+    return inst(app).ops
 
 
 def snapshot(app, paths):
@@ -130,7 +130,7 @@ def test_rename_folder_renames_its_photos_and_keeps_favorites_tags_and_thumbs(pa
     idx = index(lib)
     rel = f"{new}/1987-07-14 - Plage de Quiberon - 001.jpg"
     assert rel in idx and f"{new}/Sous/s1.jpg" in idx and f"{PLAGE}/IMG_9.jpg" not in idx
-    with lib.state.db.session() as s:
+    with inst(lib).db.session() as s:
         p = s.scalar(select(Photo).where(Photo.rel_path == rel))
         assert p.raw_path == f"{new}/1987-07-14 - Plage de Quiberon - 001.dng"
         assert [t.name for t in p.tags] == ["plage"]  # le XMP annexe a suivi
@@ -151,7 +151,7 @@ def test_undo_of_a_rename_restores_files_index_and_thumbs(paths, lib, settings):
     assert snapshot(lib, paths) == before
     for u in before[1].values():
         assert thumbs.has_thumbs(paths.thumbs, u)
-    with lib.state.db.session() as s:
+    with inst(lib).db.session() as s:
         assert s.get(LibraryOp, op["id"]).status is OpStatus.UNDONE
     again = ops(lib).undo_preview(op["id"])
     assert not again["ok"] and "déjà annulée" in again["problems"][0]
@@ -166,7 +166,7 @@ def test_rename_to_an_existing_name_is_refused_and_changes_nothing(paths, lib, s
     with pytest.raises(OpError):
         ops(lib).run(req, "alice")
     assert snapshot(lib, paths) == before
-    with lib.state.db.session() as s:
+    with inst(lib).db.session() as s:
         assert s.scalar(select(LibraryOp)) is None  # refusée avant d'être journalisée
 
 
@@ -192,7 +192,7 @@ def test_move_folder_and_refuse_moving_into_itself(lib, settings):
     assert op["target"] == moved
     assert f"{moved}/1987-07-14 - Plage - 001.jpg" in index(lib)  # nom du dossier inchangé : photos aussi
     assert f"{moved}/Sous/s1.jpg" in index(lib)
-    with lib.state.db.session() as s:
+    with inst(lib).db.session() as s:
         f = s.scalar(select(Folder).where(Folder.rel_path == moved))
         assert f.parent_id == folder_id(lib, "vrac")
 
@@ -211,7 +211,7 @@ def test_merge_renumbers_moves_everything_and_removes_the_source(paths, lib, set
 
 def test_merge_refuses_a_subfolder_collision(paths, lib, settings):
     jpeg(paths.library / MONT / "Sous" / "x.jpg")
-    Scanner(lib.state.db, paths.library, paths.thumbs).scan()
+    Scanner(inst(lib).db, paths.library, paths.thumbs).scan()
     preview = ops(lib).preview(Request("merge_folders", folder=folder_id(lib, MONT), into=folder_id(lib, PLAGE)))
     assert not preview["ok"] and "Sous" in preview["errors"][0]
 
@@ -238,7 +238,7 @@ def test_delete_folder_goes_to_the_trash_and_undo_restores_with_favorites(paths,
     assert not any(r.startswith(PLAGE) for r in index(lib)) and fav_paths(lib) == set()
     assert op["trash_until"] is not None and op["photos"] == 4  # 001, 002, IMG_9 et Sous/s1
     # le scan ne voit pas la corbeille
-    Scanner(lib.state.db, paths.library, paths.thumbs).scan()
+    Scanner(inst(lib).db, paths.library, paths.thumbs).scan()
     assert not any(TRASH in r for r in index(lib))
 
     ops(lib).undo(op["id"], "alice")
@@ -258,8 +258,8 @@ def test_delete_photos_and_restore(paths, lib, settings):
 
 def test_expired_trash_is_emptied_and_the_deletion_can_no_longer_be_undone(paths, lib, settings):
     op = ops(lib).run(Request("delete_folder", folder=folder_id(lib, "vrac")), "alice")
-    lib.state.ops.trash_days = 0
-    with lib.state.db.session() as s:
+    inst(lib).ops.trash_days = 0
+    with inst(lib).db.session() as s:
         s.get(LibraryOp, op["id"]).created_at = ops_mod.now().replace(year=2000)
     assert ops(lib).purge() == 1
     assert not any(f.startswith(TRASH) for f in files(paths.library))
@@ -301,7 +301,7 @@ def test_swapping_two_names_and_undoing_it(paths, lib, settings):
     root = paths.library
     jpeg(root / "swap" / "swap - 001.jpg", (1, 1, 1))
     jpeg(root / "swap" / "swap - 002.jpg", (250, 250, 250))
-    Scanner(lib.state.db, root, paths.thumbs).scan()
+    Scanner(inst(lib).db, root, paths.thumbs).scan()
     before = snapshot(lib, paths)
     first, second = uid(lib, "swap/swap - 001.jpg"), uid(lib, "swap/swap - 002.jpg")
     op = ops(lib).run(Request("reorder", folder=folder_id(lib, "swap"), uids=[second, first]), "alice")
@@ -347,7 +347,7 @@ def test_a_failure_in_the_middle_puts_every_file_back(paths, lib, settings, monk
     with pytest.raises(OpError, match="disque plein"):
         ops(lib).run(Request("rename_folder", folder=folder_id(lib, PLAGE), name="Nouveau"), "alice")
     assert snapshot(lib, paths) == before
-    with lib.state.db.session() as s:
+    with inst(lib).db.session() as s:
         op = s.scalar(select(LibraryOp))
         assert op.status is OpStatus.FAILED and "disque plein" in op.error
 
@@ -379,7 +379,7 @@ def test_an_interrupted_operation_is_undone_at_the_next_start(paths, lib, settin
     monkeypatch.undo()
     restarted = create_app(settings)  # au démarrage : reprise
     assert snapshot(restarted, paths) == before
-    with restarted.state.db.session() as s:
+    with inst(restarted).db.session() as s:
         op = s.scalar(select(LibraryOp))
         assert op.status is OpStatus.FAILED and "interrompue" in op.error
 
@@ -415,7 +415,7 @@ def test_one_operation_at_a_time(paths, lib, settings):
 def test_a_created_folder_stays_in_the_index_after_a_scan_and_undo_removes_it(paths, lib, settings):
     op = ops(lib).run(Request("create_folder", parent=folder_id(lib, "1987"), name="1987-12 - Noël"), "alice")
     assert op["target"] == "1987/1987-12 - Noël"
-    Scanner(lib.state.db, paths.library, paths.thumbs).scan()
+    Scanner(inst(lib).db, paths.library, paths.thumbs).scan()
     assert folder_id(lib, "1987/1987-12 - Noël") is not None  # vide mais présent sur disque
     ops(lib).undo(op["id"], "alice")
     assert not (paths.library / "1987" / "1987-12 - Noël").exists()
@@ -460,7 +460,7 @@ def test_history_is_admin_only(lib):
 
 def test_journal_data_keeps_what_undo_needs(lib):
     op = ops(lib).run(Request("delete_folder", folder=folder_id(lib, "vrac")), "alice")
-    with lib.state.db.session() as s:
+    with inst(lib).db.session() as s:
         data = json.loads(s.get(LibraryOp, op["id"]).data)
     assert data["deleted"]["photos"] == ["vrac/a.jpg"] and data["deleted"]["trash"]
 
@@ -522,7 +522,7 @@ def test_folder_tags_are_journaled_as_one_operation(lib):
     op = c.get("/api/library/ops").json()[0]
     assert op["kind"] == "edit" and op["photos"] == 4 and "du dossier" in op["summary"]
     assert c.post(f"/api/library/ops/{op['id']}/undo").status_code == 200
-    with lib.state.db.session() as s:
+    with inst(lib).db.session() as s:
         assert "été" not in {t.name for p in s.scalars(select(Photo)) for t in p.tags}
 
 

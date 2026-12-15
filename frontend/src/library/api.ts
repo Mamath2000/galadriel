@@ -152,6 +152,7 @@ export interface TagInfo {
 
 export interface ScanStatus {
   running: boolean;
+  waiting?: boolean; // lancé, mais un autre scan ou une écriture est en cours sur le serveur
   error: string | null;
   stats: {
     seen: number;
@@ -169,6 +170,7 @@ export interface ScanStatus {
 async function failure(r: Response): Promise<Error> {
   const body = await r.json().catch(() => ({}));
   const d = body.detail;
+  if (d === "instance_unavailable") return new Error("Votre photothèque est momentanément indisponible : prévenez le gestionnaire du serveur.");
   if (Array.isArray(d)) return new Error(d.map((e: { msg?: string }) => e.msg ?? String(e)).join(" ; "));
   return new Error(typeof d === "string" ? d : r.statusText);
 }
@@ -241,7 +243,7 @@ function readClient(base: string) {
 export type ReadClient = ReturnType<typeof readClient>;
 
 /** Client d'un partage : les mêmes lectures, plus le téléchargement (si le partage l'autorise). */
-export function sharedClient(id: number) {
+export function sharedClient(id: string) {
   const base = `/api/shared/${id}`;
   return { ...readClient(base), download: (uid: string) => `${base}/photos/${uid}/download` };
 }

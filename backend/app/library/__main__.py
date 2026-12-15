@@ -1,4 +1,4 @@
-"""Commandes de la bibliothèque : `python -m app.library scan` (voir `make scan`)."""
+"""Commandes de la bibliothèque : `python -m app.library scan --instance <id>` (voir `make scan`)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import logging
 import sys
 
 from ..config import Settings
-from ..registry import RegistryError, served_instance
+from ..registry import RegistryError, open_instance
 from . import Scanner, ScanStats
 
 
@@ -16,12 +16,13 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m app.library")
     sub = p.add_subparsers(dest="cmd", required=True)
     sc = sub.add_parser("scan", help="indexe la bibliothèque (incrémental, reprenable)")
+    sc.add_argument("--instance", required=True, metavar="ID", help="instance à scanner (python -m app.console list)")
     sc.add_argument("--no-thumbs", action="store_true", help="ne prépare pas les miniatures")
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
 
     try:
-        inst = served_instance(Settings.from_env())
+        inst = open_instance(Settings.from_env(), args.instance)
     except RegistryError as e:
         print(e, file=sys.stderr)
         return 2
