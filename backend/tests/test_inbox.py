@@ -138,8 +138,8 @@ def test_unknown_lot(dirs):
         inbox_at(dirs).open("0123456789abcdef")
 
 
-def test_api(client, settings):
-    d = fill(settings.inbox / LOT, "a.jpg")
+def test_api(paths, client, settings):
+    d = fill(paths.inbox / LOT, "a.jpg")
     old = time.time() - LATER
     os.utime(d / "a.jpg", (old, old))
     lots = client.get("/api/atelier/inbox").json()

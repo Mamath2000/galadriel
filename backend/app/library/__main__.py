@@ -8,8 +8,7 @@ import logging
 import sys
 
 from ..config import Settings
-from ..db import Database
-from ..instance import InstancePaths
+from ..registry import RegistryError, served_instance
 from . import Scanner, ScanStats
 
 
@@ -21,10 +20,13 @@ def main(argv: list[str] | None = None) -> int:
     args = p.parse_args(argv)
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(message)s")
 
-    settings = Settings.from_env()
-    db = Database(settings.database_url)
     try:
-        db.upgrade()
+        inst = served_instance(Settings.from_env())
+    except RegistryError as e:
+        print(e, file=sys.stderr)
+        return 2
+    db, paths = inst.db, inst.paths
+    try:
 
         def progress(st: ScanStats) -> None:
             print(
@@ -35,7 +37,6 @@ def main(argv: list[str] | None = None) -> int:
                 flush=True,
             )
 
-        paths = InstancePaths.from_settings(settings)
         scanner = Scanner(db, paths.library, paths.thumbs, make_thumbs=not args.no_thumbs)
         stats = scanner.scan(progress=progress if sys.stderr.isatty() else None)
         print(file=sys.stderr)

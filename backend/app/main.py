@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 from pathlib import Path
 
@@ -17,29 +18,44 @@ from .auth.service import AuthService
 from .config import Settings
 from .db import Database
 from .errors import readable
-from .instance import Instance
 from .library.api import create_router as library_router
 from .library.ops_api import create_router as ops_router
 from .library.scope_api import create_router as scope_router
 from .metadata import exiftool_available
+from .registry import open_core, served_instance
 from .shares import Shares
 from .shares import create_router as shares_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
-    # Index de la bibliothèque : migrations appliquées au démarrage (une seule instance de l'API).
-    db = Database(settings.database_url)
-    db.upgrade()
-    auth = AuthService(db, idle_hours=settings.session_idle_hours, max_days=settings.session_max_days)
+    # Trois bases, migrées au démarrage : la base commune (registre, comptes, sessions), les lieux GeoNames (communs,
+    # lus seulement) et celle de l'instance servie (GALADRIEL_INSTANCE, qui doit être inscrite au registre).
+    core = open_core(settings)
+    geo = Database(settings.geo_url, "geo")
+    geo.upgrade()
+    # L'instance : la photothèque et tout ce qui travaille dessus (homelab#456). Une seule par processus (#459).
+    instance = served_instance(settings, core)
+    db = instance.db
+    auth = AuthService(
+        core,
+        instance.id,
+        forget=instance.forget_user,
+        idle_hours=settings.session_idle_hours,
+        max_days=settings.session_max_days,
+    )
     # Garde globale : chaque route de l'API est classée dans auth/policy.py, tout le reste est refusé.
     app = FastAPI(title="Galadriel", version="0.1.0", dependencies=[Depends(guard(auth, settings))])
+    app.state.core = core
+    app.state.geo = geo
     app.state.db = db
     app.state.auth = auth
     app.include_router(auth_router(auth, settings))
     auth.purge_expired()
-    # Premier démarrage (aucun compte) : mot de passe à usage unique du superadmin, écrit dans les journaux.
-    auth.bootstrap_superadmin(reset=settings.reset_superadmin)
+    if auth.count_accounts() == 0:
+        logging.getLogger("galadriel").warning(
+            "l'instance %r n'a aucun compte : personne ne peut s'y connecter", instance.id
+        )
 
     @app.exception_handler(RequestValidationError)
     async def validation_error(_: Request, exc: RequestValidationError):
@@ -50,8 +66,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status_code=422,
         )
 
-    # L'instance : la photothèque et tout ce qui travaille dessus (homelab#456). Une seule pour l'instant (#459).
-    instance = Instance.from_settings(settings, db)
     instance.recover()  # une opération interrompue par un arrêt est défaite au démarrage
     paths = instance.paths
     app.state.instance = instance
@@ -73,11 +87,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             scopes=instance.scopes,
         )
     )
-    app.include_router(scope_router(db, instance.scopes))
+    app.include_router(scope_router(db, instance.scopes, auth))
 
     # Partages (homelab#426, #427) : administration, ouverture d'un lien, et la consultation en lecture seule limitée
     # au périmètre du partage (le même code que la bibliothèque, monté une seconde fois sans ses routes d'écriture).
-    shares = Shares(db, settings)
+    shares = Shares(db, auth, settings)
     shares_admin, shares_public, shares_info = shares_router(shares)
     app.include_router(shares_admin)
     app.include_router(shares_public)
@@ -96,7 +110,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         dependencies=[Depends(shares.guard)],
     )
     app.include_router(ops_router(instance.ops))
-    app.include_router(atelier_router(instance.inbox, instance.previews, paths.library, runner, instance.recent_places))
+    app.include_router(
+        atelier_router(instance.inbox, instance.previews, paths.library, runner, instance.recent_places, geonames=geo)
+    )
 
     @app.get("/api/health")
     def health():

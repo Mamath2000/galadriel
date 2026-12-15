@@ -11,10 +11,10 @@ LOT_B = "2026-11-28 14:05"
 
 
 @pytest.fixture
-def photos(settings):
+def photos(paths, settings):
     """Deux lots : a1, a2, a3 (vérifiées sauf a3) et b1 (vérifiée)."""
     for lot, names in ((LOT_A, ("a1", "a2", "a3")), (LOT_B, ("b1",))):
-        d = settings.atelier / lot
+        d = paths.atelier / lot
         d.mkdir(parents=True)
         for n in names:
             make_scan(d / f"{n}.jpg", size=(120, 90))
@@ -29,11 +29,11 @@ def new_group(client, **kw):
     return r.json()
 
 
-def test_create_and_list(client, photos, settings):
+def test_create_and_list(paths, client, photos, settings):
     g = new_group(client, place="Bourges")
     assert g["name"] == "1987-12-24 - Noël" and g["path"] == "1987/1987-12-24 - Noël" and g["place"] == "Bourges"
     assert g["photos"] == [] and g["exists"] is False
-    (settings.library / g["path"]).mkdir(parents=True)
+    (paths.library / g["path"]).mkdir(parents=True, exist_ok=True)
     new_group(client, date="1965", label="Mariage")
     body = client.get("/api/atelier/plan").json()
     assert [x["path"] for x in body["groups"]] == ["1965/1965-xx-xx - Mariage", "1987/1987-12-24 - Noël"]
@@ -85,44 +85,44 @@ def test_group_detail_and_photo_rank(client, photos):
     assert client.get("/api/atelier/groups/inconnu").status_code == 404
 
 
-def test_edit_and_delete(client, photos, settings):
+def test_edit_and_delete(paths, client, photos, settings):
     g = new_group(client)
     client.post(f"/api/atelier/groups/{g['id']}/photos", json={"ids": [photos["a1"]]})
     r = client.patch(f"/api/atelier/groups/{g['id']}", json={"date": "1987-12-xx", "place": "Tours"})
     assert r.status_code == 200 and r.json()["name"] == "1987-12-xx - Noël" and r.json()["place"] == "Tours"
     assert client.patch(f"/api/atelier/groups/{g['id']}", json={"label": ""}).status_code == 422
     assert client.delete(f"/api/atelier/groups/{g['id']}").status_code == 204
-    assert Atelier(settings.atelier).read_plan().groups == []
+    assert Atelier(paths.atelier).read_plan().groups == []
     assert client.delete(f"/api/atelier/groups/{g['id']}").status_code == 404
 
 
-def test_missing_photo_and_unreadable_plan(client, photos, settings):
+def test_missing_photo_and_unreadable_plan(paths, client, photos, settings):
     g = new_group(client)
     client.post(f"/api/atelier/groups/{g['id']}/photos", json={"ids": [photos["a1"], photos["a2"]]})
-    (settings.atelier / LOT_A / "a2.jpg").unlink()
-    (settings.atelier / LOT_A / "a2.json").unlink()
+    (paths.atelier / LOT_A / "a2.jpg").unlink()
+    (paths.atelier / LOT_A / "a2.json").unlink()
     body = client.get("/api/atelier/plan").json()["groups"][0]
     assert body["photos"] == [photos["a1"]] and body["missing"] == [f"{LOT_A}/a2"]
-    (settings.atelier / "plan.json").write_text("{")
+    (paths.atelier / "plan.json").write_text("{")
     assert client.get("/api/atelier/plan").json()["plan_error"]
     assert client.post("/api/atelier/groups", json={"date": "1990", "label": "X"}).status_code == 409
-    assert (settings.atelier / "plan.json").read_text() == "{"
+    assert (paths.atelier / "plan.json").read_text() == "{"
 
 
-def test_lot_order(client, photos, settings):
+def test_lot_order(paths, client, photos, settings):
     from app.atelier.inbox import lot_id
 
     lid = lot_id(LOT_A)
     r = client.put(f"/api/atelier/lots/{lid}/order", json={"ids": [photos["a3"], photos["a1"], photos["a2"]]})
     assert r.status_code == 200, r.text
     assert [p["name"] for p in r.json()["photos"]] == ["a3", "a1", "a2"]
-    assert json.loads((settings.atelier / "plan.json").read_text())["lots"] == {LOT_A: ["a3", "a1", "a2"]}
+    assert json.loads((paths.atelier / "plan.json").read_text())["lots"] == {LOT_A: ["a3", "a1", "a2"]}
     assert client.get(f"/api/atelier/photos/{photos['a1']}").json()["rank"] == 1
     # Ordre repris partout : photos vérifiées de tous les lots (Regrouper).
     names = [p["name"] for p in client.get("/api/atelier/photos?state=checked").json()["photos"]]
     assert names == ["a1", "a2", "b1"]
     # Photo arrivée après le tri : à la fin.
-    make_scan(settings.atelier / LOT_A / "a0.jpg", size=(120, 90))
+    make_scan(paths.atelier / LOT_A / "a0.jpg", size=(120, 90))
     assert [p["name"] for p in client.get(f"/api/atelier/lots/{lid}").json()["photos"]] == ["a3", "a1", "a2", "a0"]
     # Exactement les photos du lot.
     assert client.put(f"/api/atelier/lots/{lid}/order", json={"ids": [photos["a1"]]}).status_code == 409
@@ -130,10 +130,10 @@ def test_lot_order(client, photos, settings):
     assert client.put("/api/atelier/lots/inconnu/order", json={"ids": [photos["a1"]]}).status_code == 404
 
 
-def test_check_lot(client, photos, settings):
+def test_check_lot(paths, client, photos, settings):
     from app.atelier.inbox import lot_id
 
-    (settings.atelier / LOT_A / "a2.json").write_text(json.dumps({"version": 1, "state": "discarded"}))
+    (paths.atelier / LOT_A / "a2.json").write_text(json.dumps({"version": 1, "state": "discarded"}))
     r = client.post(f"/api/atelier/lots/{lot_id(LOT_A)}/check").json()
     assert r == {"updated": 1, "failed": []}  # a3 (à vérifier) ; a1 déjà vérifiée, a2 écartée inchangées
     states = {p["name"]: p["state"] for p in client.get(f"/api/atelier/lots/{lot_id(LOT_A)}").json()["photos"]}

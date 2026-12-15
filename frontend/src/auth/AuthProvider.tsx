@@ -1,6 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { auth, type AuthStatus, type Me } from "./api";
-import { Accounts } from "./Accounts";
 import { PASSWORD_CHANGE, UNAUTHORIZED } from "./http";
 import { Login } from "./Login";
 import { PasswordForm } from "./PasswordForm";
@@ -74,14 +73,6 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
           <p className="sub">Vous êtes connecté avec un mot de passe temporaire : choisissez le vôtre avant de continuer.</p>
           <PasswordForm forced onDone={refresh} />
         </Simple>
-      ) : user.profile === "superadmin" ? (
-        <Simple title="Comptes" onLogout={logout} wide>
-          <p className="sub">
-            Compte du premier démarrage : il ne gère que les comptes. Créez un compte administrateur, connectez-vous avec, puis ce
-            mot de passe à usage unique n'est plus valable.
-          </p>
-          <Accounts />
-        </Simple>
       ) : (
         children
       )}
@@ -89,7 +80,7 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   );
 }
 
-/** Écran réduit (sans la navigation de l'application) : mot de passe temporaire, superadmin. */
+/** Écran réduit (sans la navigation de l'application) : mot de passe temporaire. */
 function Simple({ title, onLogout, wide, children }: { title: string; onLogout: () => void; wide?: boolean; children: React.ReactNode }) {
   return (
     <div className="shell">

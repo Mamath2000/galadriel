@@ -1,26 +1,31 @@
 # Makefile pour Galadriel — `make` ou `make help` liste les commandes
 .PHONY: help install dev start stop logs demo lint fmt test build check audit clean version \
         docker-build docker-prune hardened-pin docker-release docker-release-minor docker-release-major docker-promote docker-direct publish \
-        db-upgrade db-check db-revision db-reset db-export db-import db-rebuild scan bench geonames-import
+        db-upgrade db-check db-revision db-reset db-export db-import db-rebuild scan bench geonames-import \
+        instance-create instance-list account-reset
 .DEFAULT_GOAL := help
 
 # Source unique de la version : backend/pyproject.toml (aligné par les releases sur frontend/package.json)
 VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' backend/pyproject.toml | head -1)
-# Réglages propres à cette machine (gitignoré) : ports figés par `override`, ex. :
+# Réglages propres à cette machine (gitignoré) : ports figés par `override` et instance servie, ex. :
 #   override PORT := 8000
 #   override WEB_PORT := 5173
+#   INSTANCE := essai
 -include .env.local
 # Ne jamais passer PORT / WEB_PORT en ligne de commande : les fixer dans .env.local.
 PORT     ?= 8000
 WEB_PORT ?= 5173
 LOG      ?= info
+# Racine des données (docs/architecture.md) : console/core.db, shared/geonames/, instances/<id>/
 DATA     ?= $(CURDIR)/data
-# Bibliothèque indexée (référence, jamais modifiée par l'index) ; exemple local dans data-images/ (gitignoré)
-LIBRARY  ?= $(CURDIR)/data-images
+# Instance servie (homelab#457) : à créer d'abord avec `make instance-create`, puis à fixer dans .env.local
+INSTANCE ?=
+INSTANCE_DIR = $(DATA)/instances/$(INSTANCE)
 LOG_FILE ?= $(DATA)/galadriel.log
 VENV     := $(CURDIR)/backend/.venv
 PY       := $(VENV)/bin/python
-RUN_ENV  := export GALADRIEL_INBOX=$(DATA)/inbox GALADRIEL_DATA=$(DATA)/state GALADRIEL_LIBRARY=$(LIBRARY) GALADRIEL_ATELIER=$(DATA)/atelier GALADRIEL_ARCHIVE=$(DATA)/archive GALADRIEL_API=http://127.0.0.1:$(PORT);
+RUN_ENV  = export GALADRIEL_DATA=$(DATA) GALADRIEL_INSTANCE=$(INSTANCE) GALADRIEL_API=http://127.0.0.1:$(PORT);
+NEED_INSTANCE = @[ -n "$(INSTANCE)" ] || { echo "INSTANCE non renseignée : make instance-create ID=… OWNER=…, puis INSTANCE := <id> dans .env.local"; exit 1; }
 
 help: ## Affiche cette aide
 	@grep -hE '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[32m%-22s\033[0m %s\n", $$1, $$2}'
@@ -41,15 +46,15 @@ install: ## Installe les dépendances (venv Python backend/.venv, npm ci du fron
 
 dev: ## Lance l'API (rechargement auto) + l'interface Vite ; Ctrl-C arrête tout
 	@[ -x $(PY) ] || { echo "Dépendances absentes : make install"; exit 1; }
-	@mkdir -p $(DATA)/inbox $(DATA)/state $(DATA)/atelier $(DATA)/archive
-	@echo "api : http://localhost:$(PORT)   ·   interface : http://localhost:$(WEB_PORT)   ·   scans à déposer dans $(DATA)/inbox"
+	$(NEED_INSTANCE)
+	@echo "api : http://localhost:$(PORT)   ·   interface : http://localhost:$(WEB_PORT)   ·   scans à déposer dans $(INSTANCE_DIR)/inbox"
 	@$(RUN_ENV) trap 'trap - INT TERM; kill 0' INT TERM; \
 		(cd backend && $(PY) -m uvicorn app.main:create_app --factory --reload --host 0.0.0.0 --port $(PORT) --log-level $(LOG)) & \
 		(cd frontend && npm run dev -- --host 0.0.0.0 --port $(WEB_PORT) --strictPort) & \
 		wait
 
 start: build ## Build du front puis API seule comme en production (interface servie sur le port de l'API)
-	@mkdir -p $(DATA)/inbox $(DATA)/state $(DATA)/atelier $(DATA)/archive
+	$(NEED_INSTANCE)
 	@$(RUN_ENV) export GALADRIEL_STATIC=$(CURDIR)/frontend/dist; \
 		cd backend && $(PY) -m uvicorn app.main:create_app --factory --host 0.0.0.0 --port $(PORT) --log-level $(LOG) 2>&1 | tee -a $(LOG_FILE)
 
@@ -63,51 +68,69 @@ stop: ## Arrête l'API et l'interface lancées par make dev / make start (proces
 	if [ -z "$$pids" ]; then echo "Rien à arrêter"; exit 0; fi; \
 	kill $$pids 2>/dev/null; sleep 1; echo "Arrêté :" $$pids
 
-demo: ## Dépose 3 scans fictifs dans la boîte d'arrivée (data/inbox) pour voir l'interface
-	@mkdir -p $(DATA)/inbox
-	$(PY) tools/demo_scans.py $(DATA)/inbox
+demo: ## Dépose 3 scans fictifs dans la boîte d'arrivée de l'instance servie pour voir l'interface
+	$(NEED_INSTANCE)
+	@mkdir -p $(INSTANCE_DIR)/inbox
+	$(PY) tools/demo_scans.py $(INSTANCE_DIR)/inbox
+
+# --- Instances (console en ligne de commande, homelab#457) --------------------
+
+instance-create: ## Crée une instance et son propriétaire : make instance-create ID=essai OWNER=moi [NAME="Essai"] [EMAIL=…]
+	@[ -n "$(ID)" ] && [ -n "$(OWNER)" ] || { echo 'ID=… et OWNER=… requis'; exit 1; }
+	@export GALADRIEL_DATA=$(DATA); cd backend && $(PY) -m app.console create-instance "$(ID)" --owner "$(OWNER)" \
+		$(if $(NAME),--name "$(NAME)") $(if $(EMAIL),--email "$(EMAIL)")
+
+instance-list: ## Liste les instances du registre et leur nombre de comptes
+	@export GALADRIEL_DATA=$(DATA); cd backend && $(PY) -m app.console list
+
+account-reset: ## Nouveau mot de passe temporaire pour un compte (récupération) : make account-reset ACCOUNT=…
+	@[ -n "$(ACCOUNT)" ] || { echo "ACCOUNT=… requis"; exit 1; }
+	@export GALADRIEL_DATA=$(DATA); cd backend && $(PY) -m app.console reset-password "$(ACCOUNT)"
 
 # --- Bibliothèque ------------------------------------------------------------
 
-scan: ## Indexe la bibliothèque (incrémental, reprenable) et prépare les miniatures ; make scan [THUMBS=0]
+scan: ## Indexe la bibliothèque de l'instance servie (incrémental, reprenable) et prépare les miniatures ; make scan [THUMBS=0]
+	$(NEED_INSTANCE)
 	@$(RUN_ENV) cd backend && $(PY) -m app.library scan $(if $(filter 0,$(THUMBS)),--no-thumbs)
 
-# Lieux GeoNames (hors ligne) : pays complets (lieux habités) + villes du monde (> 500 habitants). Fichiers gardés en
-# cache dans data/state/geonames ; REFRESH=1 les retélécharge (mise à jour). Données GeoNames, licence CC BY 4.0.
+# Lieux GeoNames (hors ligne) : pays complets (lieux habités) + villes du monde (> 500 habitants), communs à toutes les
+# instances. Fichiers et base dans data/shared/geonames ; REFRESH=1 les retélécharge. Données GeoNames, CC BY 4.0.
 COUNTRIES ?= FR
 CITIES    ?= cities500
-geonames-import: ## Importe les lieux GeoNames dans l'index (coordonnées GPS des lieux) : make geonames-import [COUNTRIES=FR,BE] [REFRESH=1]
+geonames-import: ## Importe les lieux GeoNames dans la base commune (coordonnées GPS des lieux) : make geonames-import [COUNTRIES=FR,BE] [REFRESH=1]
 	@$(RUN_ENV) cd backend && $(PY) -m app.geo import --countries "$(COUNTRIES)" --cities "$(CITIES)" $(if $(filter 1,$(REFRESH)),--refresh)
 
 PHOTOS ?= 50000
 bench: ## Temps de réponse de l'API sur une bibliothèque fictive (index seul) : make bench [PHOTOS=50000]
 	@cd backend && $(PY) ../tools/bench_library.py --photos $(PHOTOS)
 
-# --- Base de données (index de la bibliothèque) ------------------------------
-# Chaque changement de schéma ajoute une migration (make db-revision MSG="..."), appliquée au démarrage de l'API :
-# une base existante se met à jour sans être recréée (règle depuis le 2026-11-29, homelab#414).
+# --- Bases de données ---------------------------------------------------------
+# Trois schémas, chacun avec son arbre de migrations : core (base commune), geo (GeoNames), instance (index d'une
+# bibliothèque). Chaque changement de schéma ajoute une migration (make db-revision SCHEMA=… MSG="..."), appliquée au
+# démarrage de l'API : une base existante se met à jour sans être recréée (règle depuis le 2026-11-29, homelab#414).
 
-db-upgrade: ## Applique les migrations (aussi fait au démarrage de l'API)
+db-upgrade: ## Applique les migrations des trois bases (aussi fait au démarrage de l'API)
+	$(NEED_INSTANCE)
 	@$(RUN_ENV) cd backend && $(PY) -m app.db upgrade
 
-db-check: ## Vérifie que les modèles et les migrations concordent
-	@$(RUN_ENV) cd backend && $(PY) -m app.db check
+db-check: ## Vérifie que les modèles et les migrations concordent (les trois schémas) : make db-check [SCHEMA=core|geo|instance]
+	@cd backend && $(PY) -m app.db check $(if $(SCHEMA),--schema $(SCHEMA))
 
-db-revision: ## Génère une migration depuis les modèles : make db-revision MSG="..."
-	@[ -n "$(MSG)" ] || { echo 'MSG="..." requis'; exit 1; }
-	@$(RUN_ENV) cd backend && $(PY) -m app.db revision -m "$(MSG)" && $(PY) -m ruff format app/db/migrations/versions
+db-revision: ## Génère une migration depuis les modèles : make db-revision SCHEMA=core|geo|instance MSG="..."
+	@[ -n "$(MSG)" ] && [ -n "$(SCHEMA)" ] || { echo 'SCHEMA=… et MSG="..." requis'; exit 1; }
+	@cd backend && $(PY) -m app.db revision --schema $(SCHEMA) -m "$(MSG)" && $(PY) -m ruff format app/db/migrations/$(SCHEMA)/versions
 
-db-reset: ## Vide la base locale et la recrée (perd albums et favoris : voir db-rebuild)
+db-reset: ## Vide la base de l'instance servie et la recrée (perd albums, favoris, partages : voir db-rebuild)
 	@$(RUN_ENV) cd backend && $(PY) -m app.db reset
 
-db-export: ## Exporte albums et favoris en JSON (data/state/backups/ par défaut) : make db-export [OUT=fichier]
+db-export: ## Exporte albums et favoris de l'instance servie en JSON (state/backups/ par défaut) : make db-export [OUT=fichier]
 	@$(RUN_ENV) cd backend && $(PY) -m app.db export $(OUT)
 
 db-import: ## Réimporte albums et favoris : make db-import IN=fichier
 	@[ -n "$(IN)" ] || { echo 'IN=fichier requis'; exit 1; }
 	@$(RUN_ENV) cd backend && $(PY) -m app.db import "$(abspath $(IN))"
 
-db-rebuild: ## Reconstruit la base : sauvegarde albums et favoris, vide, recrée, rescanne, réimporte
+db-rebuild: ## Reconstruit la base de l'instance servie : sauvegarde albums et favoris, vide, recrée, rescanne, réimporte
 	@$(RUN_ENV) cd backend && $(PY) -m app.db rebuild
 
 # --- Qualité -------------------------------------------------------------------

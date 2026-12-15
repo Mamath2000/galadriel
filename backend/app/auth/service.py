@@ -1,11 +1,15 @@
-"""Comptes et sessions (repris de homelab-manager : `auth.ts`, `superadmin.ts`)."""
+"""Comptes et sessions d'une instance (repris de homelab-manager : `auth.ts`), dans la base commune.
+
+Le service est lié à l'instance servie : il ne voit, ne crée et n'ouvre de session que pour les comptes de cette
+instance. Un compte d'une autre instance qui tente de se connecter ici reçoit le même refus qu'un compte inconnu.
+Le premier compte d'une instance (son propriétaire) est créé par la console, pas ici.
+"""
 
 from __future__ import annotations
 
 import hashlib
 import logging
 import re
-import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 
@@ -13,7 +17,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from ..db import Database
-from ..db.models import AuthSession, User, UserProfile
+from ..db.core import AuthSession, User, UserProfile
 from .limits import LoginLimits, account_key
 from .passwords import (
     hash_password,
@@ -25,12 +29,10 @@ from .passwords import (
 
 log = logging.getLogger("galadriel.auth")
 
-SUPERADMIN = "superadmin"
-# Session du superadmin : courte, il ne sert qu'à créer les premiers comptes.
-SUPERADMIN_SESSION = timedelta(minutes=15)
 # Une utilisation déplace le délai d'inactivité au plus une fois par minute : une écriture, pas une par requête.
 TOUCH_EVERY = timedelta(seconds=60)
 _USERNAME = re.compile(r"^[a-z0-9][a-z0-9._@-]{1,63}$")
+_EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]+$")
 
 
 class AuthError(Exception):
@@ -54,13 +56,18 @@ class AuthService:
     def __init__(
         self,
         db: Database,
+        instance: str,
         *,
+        forget: Callable[[int], None] | None = None,
         idle_hours: float = 12,
         max_days: float = 7,
         now: Callable[[], datetime] = utcnow,
         limits: LoginLimits | None = None,
     ):
-        self.db = db
+        self.db = db  # base commune
+        self.instance = instance
+        # Appelé après la suppression d'un compte : nettoie ce qui le désigne dans la base de l'instance.
+        self.forget = forget
         self.idle = timedelta(hours=idle_hours)
         self.max = timedelta(days=max_days)
         self.now = now
@@ -68,69 +75,103 @@ class AuthService:
 
     # --- comptes -------------------------------------------------------------------------------------------
 
+    def _mine(self, s, user_id: int) -> User:
+        user = s.get(User, user_id)
+        if user is None or user.instance_id != self.instance:
+            raise AuthError("user_not_found", 404)
+        return user
+
     def count_accounts(self) -> int:
-        """Comptes réels (hors superadmin) : 0 = premier démarrage."""
+        """Comptes de l'instance : 0 = instance créée sans propriétaire."""
         with self.db.session() as s:
-            return s.scalar(select(func.count()).select_from(User).where(User.profile != UserProfile.SUPERADMIN)) or 0
+            return s.scalar(select(func.count()).select_from(User).where(User.instance_id == self.instance)) or 0
 
     def list_users(self) -> list[User]:
         with self.db.session() as s:
-            return list(s.scalars(select(User).order_by(User.username)))
+            return list(s.scalars(select(User).where(User.instance_id == self.instance).order_by(User.username)))
+
+    def users(self, ids: list[int] | set[int]) -> list[User]:
+        """Les comptes de l'instance parmi `ids` (les autres sont ignorés)."""
+        if not ids:
+            return []
+        with self.db.session() as s:
+            return list(
+                s.scalars(
+                    select(User).where(User.id.in_(sorted(ids)), User.instance_id == self.instance).order_by(User.id)
+                )
+            )
 
     def get_user(self, user_id: int) -> User:
         with self.db.session() as s:
-            user = s.get(User, user_id)
-        if user is None:
-            raise AuthError("user_not_found", 404)
-        return user
+            return self._mine(s, user_id)
 
     @staticmethod
     def _clean_username(username: str) -> str:
         name = account_key(username)
-        if not _USERNAME.match(name) or name == SUPERADMIN:
+        if not _USERNAME.match(name):
             raise AuthError("invalid_username", 422)
         return name
 
     @staticmethod
-    def _profile(profile: str) -> UserProfile:
-        try:
-            value = UserProfile(profile)
-        except ValueError:
-            raise AuthError("invalid_profile", 422) from None
-        if value is UserProfile.SUPERADMIN:
-            raise AuthError("invalid_profile", 422)
+    def _clean_email(email: str | None) -> str | None:
+        value = (email or "").strip().lower()
+        if not value:
+            return None
+        if len(value) > 254 or not _EMAIL.match(value):
+            raise AuthError("invalid_email", 422)
         return value
 
-    def create_user(self, username: str, name: str | None, profile: str) -> tuple[User, str]:
+    @staticmethod
+    def _profile(profile: str) -> UserProfile:
+        try:
+            return UserProfile(profile)
+        except ValueError:
+            raise AuthError("invalid_profile", 422) from None
+
+    def create_user(self, username: str, name: str | None, profile: str, email: str | None = None) -> tuple[User, str]:
         """Crée un compte avec un mot de passe temporaire, affiché une seule fois, à remplacer à la connexion."""
-        username, prof = self._clean_username(username), self._profile(profile)
+        username, prof, email = self._clean_username(username), self._profile(profile), self._clean_email(email)
         password = temporary_password()
         user = User(
             username=username,
+            email=email,
             name=(name or "").strip() or None,
+            instance_id=self.instance,
             profile=prof,
             password_hash=hash_password(password),
             must_change_password=True,
         )
-        try:
-            with self.db.session() as s:
-                s.add(user)
-        except IntegrityError:
-            raise AuthError("username_taken", 409) from None
+        with self.db.session() as s:
+            if s.scalar(select(User.id).where(User.username == username)) is not None:
+                raise AuthError("username_taken", 409)
+            if email and s.scalar(select(User.id).where(User.email == email)) is not None:
+                raise AuthError("email_taken", 409)
+            s.add(user)
+            try:
+                s.flush()
+            except IntegrityError:
+                raise AuthError("username_taken", 409) from None
         return user, password
 
     def _admins(self, s) -> int:
-        return s.scalar(select(func.count()).select_from(User).where(User.profile == UserProfile.ADMIN)) or 0
+        return (
+            s.scalar(
+                select(func.count())
+                .select_from(User)
+                .where(User.instance_id == self.instance, User.profile == UserProfile.ADMIN)
+            )
+            or 0
+        )
 
-    def update_user(self, user_id: int, *, name=None, username=None, profile=None, acting: User) -> User:
+    def update_user(self, user_id: int, *, name=None, username=None, profile=None, email=None, acting: User) -> User:
         with self.db.session() as s:
-            user = s.get(User, user_id)
-            if user is None or user.profile is UserProfile.SUPERADMIN:
-                raise AuthError("user_not_found", 404)
+            user = self._mine(s, user_id)
             if name is not None:
                 user.name = name.strip() or None
             if username is not None:
                 user.username = self._clean_username(username)
+            if email is not None:
+                user.email = self._clean_email(email)
             if profile is not None:
                 new = self._profile(profile)
                 if new is not user.profile:
@@ -141,36 +182,32 @@ class AuthService:
                     s.query(AuthSession).filter(AuthSession.user_id == user.id).delete()
             try:
                 s.flush()
-            except IntegrityError:
-                raise AuthError("username_taken", 409) from None
+            except IntegrityError as e:
+                raise AuthError("email_taken" if "email" in str(e.orig) else "username_taken", 409) from None
             return user
 
     def delete_user(self, user_id: int, *, acting: User) -> None:
         with self.db.session() as s:
-            user = s.get(User, user_id)
-            if user is None or user.profile is UserProfile.SUPERADMIN:
-                raise AuthError("user_not_found", 404)
+            user = self._mine(s, user_id)
             if user.id == acting.id:
                 raise AuthError("cannot_delete_self", 409)
             if user.profile is UserProfile.ADMIN and self._admins(s) <= 1:
                 raise AuthError("last_admin", 409)
             s.delete(user)
+        if self.forget:
+            self.forget(user_id)
 
     def reset_password(self, user_id: int) -> str:
         """Nouveau mot de passe temporaire ; ferme les sessions ouvertes du compte."""
         password = temporary_password()
         with self.db.session() as s:
-            user = s.get(User, user_id)
-            if user is None or user.profile is UserProfile.SUPERADMIN:
-                raise AuthError("user_not_found", 404)
+            user = self._mine(s, user_id)
             user.password_hash = hash_password(password)
             user.must_change_password = True
             s.query(AuthSession).filter(AuthSession.user_id == user.id).delete()
         return password
 
     def change_password(self, user: User, current: str | None, new: str, keep_session: str | None) -> None:
-        if user.profile is UserProfile.SUPERADMIN:
-            raise AuthError("forbidden", 403)
         # avec un mot de passe temporaire, l'utilisateur vient de s'authentifier avec : pas besoin de le retaper
         if not user.must_change_password and not verify_password(current or "", user.password_hash):
             raise AuthError("invalid_credentials", 403)
@@ -178,7 +215,7 @@ class AuthService:
         if problem:
             raise AuthError(problem, 422)
         with self.db.session() as s:
-            row = s.get(User, user.id)
+            row = self._mine(s, user.id)
             row.password_hash = hash_password(new)
             row.must_change_password = False
             # changer son mot de passe ferme ses autres sessions
@@ -186,91 +223,13 @@ class AuthService:
             if keep_session:
                 q = q.filter(AuthSession.id != keep_session)
             q.delete()
-        # un compte a dépassé son mot de passe temporaire : celui du premier démarrage a fait son travail
-        if user.must_change_password:
-            self.consume_superadmin_password()
-
-    # --- superadmin ----------------------------------------------------------------------------------------
-
-    def issue_superadmin_password(self, validity_minutes: float) -> str:
-        """Mot de passe à usage unique du compte intégré `superadmin`, qui ne gère que les comptes. Un nouveau
-        remplace le précédent et ferme une session superadmin en cours."""
-        password = random_token(12)
-        with self.db.session() as s:
-            admin = s.scalar(select(User).where(User.username == SUPERADMIN))
-            if admin is not None and admin.profile is not UserProfile.SUPERADMIN:
-                raise RuntimeError(f'un compte ordinaire s\'appelle "{SUPERADMIN}"')
-            if admin is None:
-                admin = User(username=SUPERADMIN, profile=UserProfile.SUPERADMIN)
-                s.add(admin)
-                s.flush()
-            admin.password_hash = hash_password(password)
-            admin.password_expires_at = self.now() + timedelta(minutes=validity_minutes)
-            s.query(AuthSession).filter(AuthSession.user_id == admin.id).delete()
-        return password
-
-    def consume_superadmin_password(self) -> None:
-        with self.db.session() as s:
-            admin = s.scalar(select(User).where(User.profile == UserProfile.SUPERADMIN))
-            if admin is None:
-                return
-            admin.password_hash = None
-            admin.password_expires_at = None
-            s.query(AuthSession).filter(AuthSession.user_id == admin.id).delete()
-
-    def bootstrap_superadmin(self, reset: bool = False, out=None) -> None:
-        """Premier démarrage (aucun compte) ou récupération : écrit un mot de passe à usage unique, en clair, dans les
-        journaux (lisible avec `docker compose logs`). Un mot de passe émis et non expiré survit aux redémarrages."""
-        out = out or sys.stdout
-        if reset:
-            password = self.issue_superadmin_password(15)
-            self._banner(
-                out,
-                "réinitialisation demandée",
-                password,
-                "Usage unique, valable 15 min : désactiver ensuite GALADRIEL_RESET_SUPERADMIN.",
-            )
-            return
-        if self.count_accounts() > 0:
-            return
-        with self.db.session() as s:
-            admin = s.scalar(select(User).where(User.profile == UserProfile.SUPERADMIN))
-            active = bool(
-                admin and admin.password_hash and admin.password_expires_at and admin.password_expires_at > self.now()
-            )
-        if active:
-            self._banner(
-                out,
-                "aucun compte, le mot de passe du premier démarrage est toujours valable",
-                None,
-                "Il n'est affiché qu'une fois ; perdu : python -m app.auth superadmin (dans le conteneur).",
-            )
-            return
-        password = self.issue_superadmin_password(24 * 60)
-        self._banner(
-            out,
-            "premier démarrage, aucun compte",
-            password,
-            "Usage unique, valable 24 h : créer ensuite les comptes depuis Administration › Comptes.\n"
-            "  (perdu : python -m app.auth superadmin dans le conteneur ; expiré : redémarrer)",
-        )
-
-    @staticmethod
-    def _banner(out, title: str, password: str | None, note: str) -> None:
-        bar = "=" * 64
-        lines = ["", bar, f"  Galadriel : {title}"]
-        if password:
-            lines += [f"  Connexion :      {SUPERADMIN}", f"  Mot de passe :   {password}"]
-        lines += [f"  {note}", bar, ""]
-        out.write("\n".join(lines) + "\n")
-        out.flush()
 
     # --- sessions ------------------------------------------------------------------------------------------
 
     def open_session(self, user: User, ip: str | None, user_agent: str | None) -> str:
         token = random_token()
         now = self.now()
-        ends = now + (SUPERADMIN_SESSION if user.profile is UserProfile.SUPERADMIN else self.max)
+        ends = now + self.max
         with self.db.session() as s:
             s.add(
                 AuthSession(
@@ -304,7 +263,7 @@ class AuthService:
             if row is None or row.expires_at <= now:
                 return None
             user = s.get(User, row.user_id)
-            if user is None:
+            if user is None or user.instance_id != self.instance:
                 return None
             if not background and now - row.last_seen_at >= TOUCH_EVERY:
                 row.last_seen_at = now
@@ -348,18 +307,10 @@ class AuthService:
         if wait:
             raise AuthError("too_many_attempts", 429, retry_after=max(1, int(wait + 0.999)))
         with self.db.session() as s:
-            user = s.scalar(select(User).where(User.username == account))
-        # scrypt s'exécute que le compte existe, ait un mot de passe ou soit un superadmin expiré : même coût
-        # (homelab#292)
-        usable = (
-            user is not None
-            and bool(user.password_hash)
-            and bool(password)
-            and not (
-                user.profile is UserProfile.SUPERADMIN
-                and not (user.password_expires_at and user.password_expires_at > self.now())
-            )
-        )
+            # un compte d'une autre instance n'existe pas ici
+            user = s.scalar(select(User).where(User.username == account, User.instance_id == self.instance))
+        # scrypt s'exécute que le compte existe ou ait un mot de passe : même coût (homelab#292)
+        usable = user is not None and bool(user.password_hash) and bool(password)
         ok = verify_password(password, user.password_hash if usable else None)
         if not (usable and ok):
             self.limits.failed(account, ip)

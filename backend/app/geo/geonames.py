@@ -1,4 +1,4 @@
-"""Import des fichiers de GeoNames (https://download.geonames.org/export/dump/) dans l'index.
+"""Import des fichiers de GeoNames (https://download.geonames.org/export/dump/) dans la base GeoNames commune.
 
 - `<PAYS>.zip` (ex. `FR.zip`) : tous les lieux du pays ; seuls les lieux habités (classe P : villes, villages,
   hameaux, lieux-dits habités) sont gardés ;
@@ -6,8 +6,9 @@
 - `admin1CodesASCII.txt`, `admin2Codes.txt`, `countryInfo.txt` : noms des régions, départements et pays, pour
   distinguer les homonymes (« Neuville-de-Poitou — Vienne, Nouvelle-Aquitaine »).
 
-Les fichiers sont gardés dans un cache (`GALADRIEL_DATA/geonames/`) et retéléchargés seulement sur demande. L'import
-remplace tout le contenu des tables `geoplace` et `geoname`, dans une seule transaction.
+Les fichiers sont gardés dans un cache (`GALADRIEL_DATA/shared/geonames/`, à côté de `geonames.db`) et retéléchargés
+seulement sur demande. L'import remplace tout le contenu des tables `geoplace` et `geoname`, dans une seule transaction.
+Les instances ne font que lire cette base.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ from pathlib import Path
 from sqlalchemy import delete, insert
 
 from ..db import Database
-from ..db.models import GeoName, GeoPlace
+from ..db.geo import GeoName, GeoPlace
 from .names import normalize
 
 log = logging.getLogger("galadriel.geo")
@@ -157,7 +158,7 @@ def load(
 
 
 def reload_last(db: Database, cache: Path) -> ImportStats | None:
-    """Refait le dernier import depuis le cache (après une reconstruction de l'index) ; None s'il n'y en a pas eu."""
+    """Refait le dernier import depuis le cache (base GeoNames recréée) ; None s'il n'y en a pas eu."""
     try:
         last = json.loads((cache / LAST).read_text(encoding="utf-8"))
     except (OSError, ValueError):

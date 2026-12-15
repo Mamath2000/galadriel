@@ -35,8 +35,8 @@ def jpeg(path: Path, color=(120, 90, 60)) -> Path:
 
 
 @pytest.fixture
-def lib(settings):
-    root = settings.library
+def lib(paths, settings):
+    root = paths.library
     jpeg(root / PLAGE / "1987-07-14 - Plage - 001.jpg")
     (root / PLAGE / "1987-07-14 - Plage - 001.dng").write_bytes(b"raw")
     (root / PLAGE / "1987-07-14 - Plage - 001.xmp").write_text(XMP)
@@ -48,7 +48,7 @@ def lib(settings):
     jpeg(root / MONT / "1987-08 - Montagne - 001.jpg")
     jpeg(root / "vrac" / "a.jpg")
     app = create_app(settings)
-    Scanner(app.state.db, root, settings.thumbs).scan()
+    Scanner(app.state.db, root, paths.thumbs).scan()
     with app.state.db.session() as s:
         first = s.scalar(select(Photo).where(Photo.rel_path == f"{PLAGE}/1987-07-14 - Plage - 001.jpg"))
         s.add(Favorite(photo_id=first.id))
@@ -83,8 +83,8 @@ def ops(app) -> LibraryOps:
     return app.state.ops
 
 
-def snapshot(app, settings):
-    return files(settings.library), index(app), fav_paths(app)
+def snapshot(app, paths):
+    return files(paths.library), index(app), fav_paths(app)
 
 
 # --- noms -------------------------------------------------------------------------------------------------------------
@@ -103,14 +103,14 @@ def test_folder_name_spaces_are_normalized():
 # --- renommer un dossier (#421) --------------------------------------------------------------------------------
 
 
-def test_rename_folder_renames_its_photos_and_keeps_favorites_tags_and_thumbs(lib, settings):
-    root = settings.library
-    before = snapshot(lib, settings)
+def test_rename_folder_renames_its_photos_and_keeps_favorites_tags_and_thumbs(paths, lib, settings):
+    root = paths.library
+    before = snapshot(lib, paths)
     old_uid = uid(lib, f"{PLAGE}/1987-07-14 - Plage - 001.jpg")
     req = Request("rename_folder", folder=folder_id(lib, PLAGE), name="1987-07-14 - Plage de Quiberon")
     preview = ops(lib).preview(req)
     assert preview["ok"] and preview["renamed"] == 2 and preview["files"] == 4  # 2 JPEG, le RAW, le XMP
-    assert before == snapshot(lib, settings)  # l'aperçu ne touche à rien
+    assert before == snapshot(lib, paths)  # l'aperçu ne touche à rien
 
     op = ops(lib).run(req, "alice")
     new = "1987/1987-07-14 - Plage de Quiberon"
@@ -138,19 +138,19 @@ def test_rename_folder_renames_its_photos_and_keeps_favorites_tags_and_thumbs(li
         assert s.scalar(select(Folder.name).where(Folder.rel_path == new)) == "1987-07-14 - Plage de Quiberon"
         assert s.scalar(select(Folder.id).where(Folder.rel_path == PLAGE)) is None
     assert fav_paths(lib) == {rel}  # le favori a suivi
-    assert thumbs.has_thumbs(settings.thumbs, idx[rel]) and not thumbs.has_thumbs(settings.thumbs, old_uid)
+    assert thumbs.has_thumbs(paths.thumbs, idx[rel]) and not thumbs.has_thumbs(paths.thumbs, old_uid)
     assert op["status"] == "done" and op["user"] == "alice" and op["undoable"]
 
 
-def test_undo_of_a_rename_restores_files_index_and_thumbs(lib, settings):
-    before = snapshot(lib, settings)
+def test_undo_of_a_rename_restores_files_index_and_thumbs(paths, lib, settings):
+    before = snapshot(lib, paths)
     op = ops(lib).run(Request("rename_folder", folder=folder_id(lib, PLAGE), name="Autre nom"), "alice")
     assert ops(lib).undo_preview(op["id"])["ok"]
     undo = ops(lib).undo(op["id"], "alice")
     assert undo["kind"] == "undo" and undo["undo_of"] == op["id"]
-    assert snapshot(lib, settings) == before
+    assert snapshot(lib, paths) == before
     for u in before[1].values():
-        assert thumbs.has_thumbs(settings.thumbs, u)
+        assert thumbs.has_thumbs(paths.thumbs, u)
     with lib.state.db.session() as s:
         assert s.get(LibraryOp, op["id"]).status is OpStatus.UNDONE
     again = ops(lib).undo_preview(op["id"])
@@ -158,14 +158,14 @@ def test_undo_of_a_rename_restores_files_index_and_thumbs(lib, settings):
     assert not ops(lib).undo_preview(undo["id"])["ok"]  # une annulation ne s'annule pas
 
 
-def test_rename_to_an_existing_name_is_refused_and_changes_nothing(lib, settings):
-    before = snapshot(lib, settings)
+def test_rename_to_an_existing_name_is_refused_and_changes_nothing(paths, lib, settings):
+    before = snapshot(lib, paths)
     req = Request("rename_folder", folder=folder_id(lib, PLAGE), name="1987-08 - montagne")  # casse différente
     preview = ops(lib).preview(req)
     assert not preview["ok"] and "existe déjà" in preview["errors"][0]
     with pytest.raises(OpError):
         ops(lib).run(req, "alice")
-    assert snapshot(lib, settings) == before
+    assert snapshot(lib, paths) == before
     with lib.state.db.session() as s:
         assert s.scalar(select(LibraryOp)) is None  # refusée avant d'être journalisée
 
@@ -197,72 +197,72 @@ def test_move_folder_and_refuse_moving_into_itself(lib, settings):
         assert f.parent_id == folder_id(lib, "vrac")
 
 
-def test_merge_renumbers_moves_everything_and_removes_the_source(lib, settings):
-    before = snapshot(lib, settings)
+def test_merge_renumbers_moves_everything_and_removes_the_source(paths, lib, settings):
+    before = snapshot(lib, paths)
     req = Request("merge_folders", folder=folder_id(lib, MONT), into=folder_id(lib, PLAGE))
     assert ops(lib).preview(req)["ok"]
     op = ops(lib).run(req, "alice")
     assert f"{PLAGE}/1987-07-14 - Plage - 003.jpg" in index(lib)  # après le 002
-    assert not (settings.library / MONT).exists() and folder_id(lib, MONT) is None
+    assert not (paths.library / MONT).exists() and folder_id(lib, MONT) is None
     ops(lib).undo(op["id"], "alice")
-    assert snapshot(lib, settings) == before
+    assert snapshot(lib, paths) == before
     assert folder_id(lib, MONT) is not None
 
 
-def test_merge_refuses_a_subfolder_collision(lib, settings):
-    jpeg(settings.library / MONT / "Sous" / "x.jpg")
-    Scanner(lib.state.db, settings.library, settings.thumbs).scan()
+def test_merge_refuses_a_subfolder_collision(paths, lib, settings):
+    jpeg(paths.library / MONT / "Sous" / "x.jpg")
+    Scanner(lib.state.db, paths.library, paths.thumbs).scan()
     preview = ops(lib).preview(Request("merge_folders", folder=folder_id(lib, MONT), into=folder_id(lib, PLAGE)))
     assert not preview["ok"] and "Sous" in preview["errors"][0]
 
 
-def test_move_photos_into_another_folder(lib, settings):
+def test_move_photos_into_another_folder(paths, lib, settings):
     u = uid(lib, f"{PLAGE}/1987-07-14 - Plage - 002.jpg")
     i9 = uid(lib, f"{PLAGE}/IMG_9.jpg")
     ops(lib).run(Request("move_photos", uids=[u, i9], into=folder_id(lib, MONT)), "alice")
     idx = index(lib)
     assert f"{MONT}/1987-08 - Montagne - 002.jpg" in idx and f"{MONT}/IMG_9.jpg" in idx
-    assert (settings.library / MONT / "IMG_9.MOV").is_file()  # la vidéo du même nom a suivi
+    assert (paths.library / MONT / "IMG_9.MOV").is_file()  # la vidéo du même nom a suivi
 
 
 # --- corbeille et restauration (#423) --------------------------------------------------------------------------------
 
 
-def test_delete_folder_goes_to_the_trash_and_undo_restores_with_favorites(lib, settings):
-    before = snapshot(lib, settings)
+def test_delete_folder_goes_to_the_trash_and_undo_restores_with_favorites(paths, lib, settings):
+    before = snapshot(lib, paths)
     op = ops(lib).run(Request("delete_folder", folder=folder_id(lib, PLAGE)), "alice")
-    assert not (settings.library / PLAGE).exists()
-    trashed = [f for f in files(settings.library) if f.startswith(TRASH + "/")]
-    assert (settings.library / ".galadriel" / ".ppignore").read_text() == "*\n"  # PhotoPrism ignore la corbeille
+    assert not (paths.library / PLAGE).exists()
+    trashed = [f for f in files(paths.library) if f.startswith(TRASH + "/")]
+    assert (paths.library / ".galadriel" / ".ppignore").read_text() == "*\n"  # PhotoPrism ignore la corbeille
     assert any(f.endswith("1987-07-14 - Plage - 001.dng") for f in trashed)
     assert not any(r.startswith(PLAGE) for r in index(lib)) and fav_paths(lib) == set()
     assert op["trash_until"] is not None and op["photos"] == 4  # 001, 002, IMG_9 et Sous/s1
     # le scan ne voit pas la corbeille
-    Scanner(lib.state.db, settings.library, settings.thumbs).scan()
+    Scanner(lib.state.db, paths.library, paths.thumbs).scan()
     assert not any(TRASH in r for r in index(lib))
 
     ops(lib).undo(op["id"], "alice")
-    files_after, idx_after, favs_after = snapshot(lib, settings)
+    files_after, idx_after, favs_after = snapshot(lib, paths)
     assert {f for f in files_after if not f.startswith(TRASH)} == before[0]
     assert idx_after == before[1] and favs_after == before[2]
 
 
-def test_delete_photos_and_restore(lib, settings):
+def test_delete_photos_and_restore(paths, lib, settings):
     rel = f"{PLAGE}/1987-07-14 - Plage - 001.jpg"
     op = ops(lib).run(Request("delete_photos", uids=[uid(lib, rel)]), "alice")
     assert rel not in index(lib)
-    assert not (settings.library / PLAGE / "1987-07-14 - Plage - 001.dng").exists()  # le RAW part avec
+    assert not (paths.library / PLAGE / "1987-07-14 - Plage - 001.dng").exists()  # le RAW part avec
     ops(lib).undo(op["id"], "alice")
     assert rel in index(lib) and fav_paths(lib) == {rel}
 
 
-def test_expired_trash_is_emptied_and_the_deletion_can_no_longer_be_undone(lib, settings):
+def test_expired_trash_is_emptied_and_the_deletion_can_no_longer_be_undone(paths, lib, settings):
     op = ops(lib).run(Request("delete_folder", folder=folder_id(lib, "vrac")), "alice")
     lib.state.ops.trash_days = 0
     with lib.state.db.session() as s:
         s.get(LibraryOp, op["id"]).created_at = ops_mod.now().replace(year=2000)
     assert ops(lib).purge() == 1
-    assert not any(f.startswith(TRASH) for f in files(settings.library))
+    assert not any(f.startswith(TRASH) for f in files(paths.library))
     check = ops(lib).undo_preview(op["id"])
     assert not check["ok"] and "corbeille vidée" in check["problems"][0]
 
@@ -270,8 +270,8 @@ def test_expired_trash_is_emptied_and_the_deletion_can_no_longer_be_undone(lib, 
 # --- ordre des photos (#422) ----------------------------------------------------------------------------------------
 
 
-def test_reorder_renumbers_in_the_given_order_and_undo_restores_the_names(lib, settings):
-    before = snapshot(lib, settings)
+def test_reorder_renumbers_in_the_given_order_and_undo_restores_the_names(paths, lib, settings):
+    before = snapshot(lib, paths)
     direct = [
         uid(lib, f"{PLAGE}/IMG_9.jpg"),
         uid(lib, f"{PLAGE}/1987-07-14 - Plage - 002.jpg"),
@@ -281,7 +281,7 @@ def test_reorder_renumbers_in_the_given_order_and_undo_restores_the_names(lib, s
     assert preview["files"] == 5  # IMG_9 et sa vidéo, 001 avec son RAW et son XMP : une fois chacun
     op = ops(lib).run(Request("reorder", folder=folder_id(lib, PLAGE), uids=direct), "alice")
     assert op["files"] == 5
-    on_disk = files(settings.library)
+    on_disk = files(paths.library)
     assert {
         f"{PLAGE}/1987-07-14 - Plage - 001.jpg",
         f"{PLAGE}/1987-07-14 - Plage - 001.MOV",  # ex IMG_9 et sa vidéo
@@ -293,34 +293,34 @@ def test_reorder_renumbers_in_the_given_order_and_undo_restores_the_names(lib, s
     assert not any(".galadriel-ordre" in f for f in on_disk)
     assert fav_paths(lib) == {f"{PLAGE}/1987-07-14 - Plage - 003.jpg"}
     ops(lib).undo(op["id"], "alice")
-    assert snapshot(lib, settings) == before
+    assert snapshot(lib, paths) == before
 
 
-def test_swapping_two_names_and_undoing_it(lib, settings):
+def test_swapping_two_names_and_undoing_it(paths, lib, settings):
     """001 et 002 échangent leur nom : l'annulation doit passer par des noms libérés au fil de l'eau."""
-    root = settings.library
+    root = paths.library
     jpeg(root / "swap" / "swap - 001.jpg", (1, 1, 1))
     jpeg(root / "swap" / "swap - 002.jpg", (250, 250, 250))
-    Scanner(lib.state.db, root, settings.thumbs).scan()
-    before = snapshot(lib, settings)
+    Scanner(lib.state.db, root, paths.thumbs).scan()
+    before = snapshot(lib, paths)
     first, second = uid(lib, "swap/swap - 001.jpg"), uid(lib, "swap/swap - 002.jpg")
     op = ops(lib).run(Request("reorder", folder=folder_id(lib, "swap"), uids=[second, first]), "alice")
     with Image.open(root / "swap" / "swap - 001.jpg") as im:
         assert im.getpixel((0, 0))[0] > 200  # l'ancienne 002 est devenue 001
     assert ops(lib).undo_preview(op["id"])["ok"]
     ops(lib).undo(op["id"], "alice")
-    assert snapshot(lib, settings) == before
+    assert snapshot(lib, paths) == before
 
 
-def test_chained_operations_are_undone_in_reverse_order(lib, settings):
-    before = snapshot(lib, settings)
+def test_chained_operations_are_undone_in_reverse_order(paths, lib, settings):
+    before = snapshot(lib, paths)
     a = ops(lib).run(Request("rename_folder", folder=folder_id(lib, MONT), name="Alpes"), "alice")
     b = ops(lib).run(Request("rename_folder", folder=folder_id(lib, "1987/Alpes"), name="Pyrénées"), "alice")
     blocked = ops(lib).undo_preview(a["id"])
     assert not blocked["ok"] and "n'existe plus" in blocked["problems"][0]  # annuler d'abord la suivante
     ops(lib).undo(b["id"], "alice")
     ops(lib).undo(a["id"], "alice")
-    assert snapshot(lib, settings) == before
+    assert snapshot(lib, paths) == before
 
 
 def test_reorder_needs_every_photo_of_the_folder_once(lib):
@@ -332,8 +332,8 @@ def test_reorder_needs_every_photo_of_the_folder_once(lib):
 # --- quand ça tourne mal ------------------------------------------------------------------------------------------
 
 
-def test_a_failure_in_the_middle_puts_every_file_back(lib, settings, monkeypatch):
-    before = snapshot(lib, settings)
+def test_a_failure_in_the_middle_puts_every_file_back(paths, lib, settings, monkeypatch):
+    before = snapshot(lib, paths)
     real = ops_mod.Executor.do
     calls = {"n": 0}
 
@@ -346,14 +346,14 @@ def test_a_failure_in_the_middle_puts_every_file_back(lib, settings, monkeypatch
     monkeypatch.setattr(ops_mod.Executor, "do", flaky)
     with pytest.raises(OpError, match="disque plein"):
         ops(lib).run(Request("rename_folder", folder=folder_id(lib, PLAGE), name="Nouveau"), "alice")
-    assert snapshot(lib, settings) == before
+    assert snapshot(lib, paths) == before
     with lib.state.db.session() as s:
         op = s.scalar(select(LibraryOp))
         assert op.status is OpStatus.FAILED and "disque plein" in op.error
 
 
-def test_an_index_failure_puts_every_file_back(lib, settings, monkeypatch):
-    before = snapshot(lib, settings)
+def test_an_index_failure_puts_every_file_back(paths, lib, settings, monkeypatch):
+    before = snapshot(lib, paths)
 
     def broken(self, idx, reverse):
         raise RuntimeError("base verrouillée")
@@ -361,11 +361,11 @@ def test_an_index_failure_puts_every_file_back(lib, settings, monkeypatch):
     monkeypatch.setattr(ops_mod.Index, "apply", broken)
     with pytest.raises(OpError, match="base verrouillée"):
         ops(lib).run(Request("merge_folders", folder=folder_id(lib, MONT), into=folder_id(lib, PLAGE)), "alice")
-    assert snapshot(lib, settings) == before
+    assert snapshot(lib, paths) == before
 
 
-def test_an_interrupted_operation_is_undone_at_the_next_start(lib, settings, monkeypatch):
-    before = snapshot(lib, settings)
+def test_an_interrupted_operation_is_undone_at_the_next_start(paths, lib, settings, monkeypatch):
+    before = snapshot(lib, paths)
 
     def crash(self, idx, reverse):
         raise KeyboardInterrupt  # arrêt brutal : ni retour en arrière ni statut « échouée »
@@ -373,20 +373,20 @@ def test_an_interrupted_operation_is_undone_at_the_next_start(lib, settings, mon
     monkeypatch.setattr(ops_mod.Index, "apply", crash)
     with pytest.raises(KeyboardInterrupt):
         ops(lib).run(Request("rename_folder", folder=folder_id(lib, PLAGE), name="Coupé"), "alice")
-    lock = write_lock(settings.library)
+    lock = write_lock(paths.library)
     lock.release() if lock.locked() else None
-    assert (settings.library / "1987" / "Coupé").is_dir()  # à moitié fait
+    assert (paths.library / "1987" / "Coupé").is_dir()  # à moitié fait
     monkeypatch.undo()
     restarted = create_app(settings)  # au démarrage : reprise
-    assert snapshot(restarted, settings) == before
+    assert snapshot(restarted, paths) == before
     with restarted.state.db.session() as s:
         op = s.scalar(select(LibraryOp))
         assert op.status is OpStatus.FAILED and "interrompue" in op.error
 
 
-def test_undo_is_refused_when_a_file_changed_since(lib, settings):
+def test_undo_is_refused_when_a_file_changed_since(paths, lib, settings):
     op = ops(lib).run(Request("rename_folder", folder=folder_id(lib, MONT), name="Alpes"), "alice")
-    target = settings.library / "1987" / "Alpes" / "Alpes - 001.jpg"
+    target = paths.library / "1987" / "Alpes" / "Alpes - 001.jpg"
     target.write_bytes(target.read_bytes() + b"\0")  # modifié après l'opération
     os.utime(target, ns=(1, 1))
     check = ops(lib).undo_preview(op["id"])
@@ -396,14 +396,14 @@ def test_undo_is_refused_when_a_file_changed_since(lib, settings):
     assert target.is_file()
 
 
-def test_undo_is_refused_when_the_old_name_is_taken_again(lib, settings):
+def test_undo_is_refused_when_the_old_name_is_taken_again(paths, lib, settings):
     op = ops(lib).run(Request("rename_folder", folder=folder_id(lib, MONT), name="Alpes"), "alice")
-    (settings.library / MONT).mkdir()
+    (paths.library / MONT).mkdir()
     assert not ops(lib).undo_preview(op["id"])["ok"]
 
 
-def test_one_operation_at_a_time(lib, settings):
-    lock = write_lock(settings.library)
+def test_one_operation_at_a_time(paths, lib, settings):
+    lock = write_lock(paths.library)
     lock.acquire()
     try:
         with pytest.raises(OpBusy):
@@ -412,13 +412,13 @@ def test_one_operation_at_a_time(lib, settings):
         lock.release()
 
 
-def test_a_created_folder_stays_in_the_index_after_a_scan_and_undo_removes_it(lib, settings):
+def test_a_created_folder_stays_in_the_index_after_a_scan_and_undo_removes_it(paths, lib, settings):
     op = ops(lib).run(Request("create_folder", parent=folder_id(lib, "1987"), name="1987-12 - Noël"), "alice")
     assert op["target"] == "1987/1987-12 - Noël"
-    Scanner(lib.state.db, settings.library, settings.thumbs).scan()
+    Scanner(lib.state.db, paths.library, paths.thumbs).scan()
     assert folder_id(lib, "1987/1987-12 - Noël") is not None  # vide mais présent sur disque
     ops(lib).undo(op["id"], "alice")
-    assert not (settings.library / "1987" / "1987-12 - Noël").exists()
+    assert not (paths.library / "1987" / "1987-12 - Noël").exists()
     assert folder_id(lib, "1987/1987-12 - Noël") is None
 
 
@@ -479,11 +479,11 @@ def read(path: Path, *tags: str) -> dict:
     return row
 
 
-def test_editing_date_place_and_description_is_journaled_and_undone_in_the_file(lib, settings):
+def test_editing_date_place_and_description_is_journaled_and_undone_in_the_file(paths, lib, settings):
     c = authed(lib)
     rel = f"{PLAGE}/1987-07-14 - Plage - 002.jpg"
     u = uid(lib, rel)
-    path = settings.library / rel
+    path = paths.library / rel
     before_file = read(path, "XMP:all", "EXIF:all")
     before = c.get(f"/api/library/photos/{u}").json()
 
@@ -499,11 +499,11 @@ def test_editing_date_place_and_description_is_journaled_and_undone_in_the_file(
     assert read(path, "XMP:all", "EXIF:all") == before_file  # le fichier lui-même est revenu
 
 
-def test_adding_tags_into_a_sidecar_and_undoing(lib, settings):
+def test_adding_tags_into_a_sidecar_and_undoing(paths, lib, settings):
     c = authed(lib)
     rel = f"{PLAGE}/1987-07-14 - Plage - 001.jpg"
     u = uid(lib, rel)
-    side = settings.library / PLAGE / "1987-07-14 - Plage - 001.xmp"
+    side = paths.library / PLAGE / "1987-07-14 - Plage - 001.xmp"
     r = c.post("/api/library/tags/apply", json={"uids": [u], "add": [{"name": "Soleil", "category": "theme"}]})
     assert r.json()["updated"] == 1
     assert read(side, "XMP-dc:Subject")["XMP-dc:Subject"] == ["plage", "Soleil"]
@@ -554,13 +554,13 @@ def test_an_edit_follows_a_later_rename_only_by_refusing(lib, settings):
     assert ops(lib).undo_preview(edit["id"])["ok"]
 
 
-def test_rotate_and_mirror_write_the_orientation_only_and_remake_thumbs(lib, settings):
+def test_rotate_and_mirror_write_the_orientation_only_and_remake_thumbs(paths, lib, settings):
     """Éditeur de photo (maquette 13) : rotation et miroir par l'orientation EXIF, pixels intacts, miniatures refaites,
     annulables depuis l'historique."""
     c = authed(lib)
     rel = f"{PLAGE}/1987-07-14 - Plage - 002.jpg"
     u = uid(lib, rel)
-    path = settings.library / rel
+    path = paths.library / rel
     pixels = path.read_bytes()
     assert (c.get(f"/api/library/photos/{u}").json()["width"], c.get(f"/api/library/photos/{u}").json()["height"]) == (
         64,
@@ -570,7 +570,7 @@ def test_rotate_and_mirror_write_the_orientation_only_and_remake_thumbs(lib, set
     d = c.patch(f"/api/library/photos/{u}", json={"rotate": 90}).json()
     assert read(path, "Orientation") == {"IFD0:Orientation": "Rotate 90 CW"}
     assert (d["width"], d["height"]) == (48, 64)  # dimensions affichées
-    with Image.open(thumbs.thumb_path(settings.thumbs, u, min(thumbs.SIZES))) as t:
+    with Image.open(thumbs.thumb_path(paths.thumbs, u, min(thumbs.SIZES))) as t:
         assert t.height > t.width  # miniature refaite, portrait
     assert path.read_bytes() != pixels  # seul le EXIF a changé : les pixels restent à 64 × 48
     with Image.open(path) as im:
@@ -588,7 +588,7 @@ def test_rotate_and_mirror_write_the_orientation_only_and_remake_thumbs(lib, set
     assert c.post(f"/api/library/ops/{rot['id']}/undo").status_code == 200
     d = c.get(f"/api/library/photos/{u}").json()
     assert (d["width"], d["height"]) == (64, 48)
-    with Image.open(thumbs.thumb_path(settings.thumbs, u, min(thumbs.SIZES))) as t:
+    with Image.open(thumbs.thumb_path(paths.thumbs, u, min(thumbs.SIZES))) as t:
         assert t.width > t.height  # miniature remise d'équerre par l'annulation
 
 

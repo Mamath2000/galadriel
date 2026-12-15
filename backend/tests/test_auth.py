@@ -1,11 +1,12 @@
-"""Comptes : connexion, mot de passe temporaire, superadmin, garde-fous, sessions, limitation des tentatives."""
+"""Comptes : connexion, mot de passe temporaire, propriétaire créé par la console, comptes limités à leur instance,
+garde-fous, sessions, limitation des tentatives."""
 
 import dataclasses
 import re
 from datetime import timedelta
 
 import pytest
-from conftest import PASSWORD, authed
+from conftest import PASSWORD, authed, make_instance
 from fastapi.testclient import TestClient
 
 from app.auth.api import COOKIE
@@ -17,9 +18,11 @@ from app.auth.passwords import (
     temporary_password,
     verify_password,
 )
-from app.auth.service import AuthError, AuthService, utcnow
-from app.db.models import User
+from app.auth.service import AuthService, utcnow
+from app.console.__main__ import main as console
+from app.db.core import User
 from app.main import create_app
+from app.registry import Registry, RegistryError, open_core
 
 
 @pytest.fixture
@@ -130,66 +133,114 @@ def test_status_is_public_and_tells_about_a_fresh_install(anon):
     assert r.json()["authenticated"] is False and r.json()["no_accounts"] is True
 
 
-def test_fresh_install_superadmin_flow(settings, capsys):
-    app = create_app(settings)
-    password = re.search(r"Mot de passe :\s+(\S+)", capsys.readouterr().out).group(1)
-    c = TestClient(app)
-    r = login(c, "superadmin", password)
-    assert r.status_code == 200 and r.json()["profile"] == "superadmin"
+def run_console(settings, monkeypatch, capsys, *args: str) -> str:
+    monkeypatch.setenv("GALADRIEL_DATA", str(settings.data))
+    assert console(list(args)) == 0
+    return capsys.readouterr().out
 
-    # le superadmin ne gère que les comptes
-    assert c.get("/api/library/summary").status_code == 403
-    assert c.get("/api/users").json() == []
-    created = c.post("/api/users", json={"username": "Alice", "name": "Alice Martin", "profile": "admin"})
-    assert created.status_code == 201
-    temp = created.json()["temporary_password"]
-    assert created.json()["user"]["username"] == "alice" and created.json()["user"]["must_change_password"] is True
 
-    # le premier compte se connecte avec le mot de passe temporaire, qu'il doit remplacer avant tout
+def test_an_instance_and_its_owner_come_from_the_console(settings, monkeypatch, capsys):
+    out = run_console(
+        settings, monkeypatch, capsys, "create-instance", "famille", "--name", "Famille", "--owner", "Alice",
+        "--email", "Alice@Example.org",
+    )  # fmt: skip
+    password = re.search(r"Mot de passe :\s+(\S+)", out).group(1)
+    assert "GALADRIEL_INSTANCE=famille" in out
+    assert (settings.data / "instances" / "famille" / "state" / "galadriel.db").is_file()
+    app = create_app(dataclasses.replace(settings, instance="famille"))
+
+    # le propriétaire se connecte avec le mot de passe temporaire, qu'il doit remplacer avant tout
     alice = TestClient(app)
-    assert login(alice, "ALICE", temp).json()["must_change_password"] is True
+    me = login(alice, "ALICE", password).json()
+    assert me["must_change_password"] is True and me["profile"] == "admin" and me["email"] == "alice@example.org"
     blocked = alice.get("/api/library/summary")
     assert blocked.status_code == 403 and blocked.json()["detail"] == "password_change_required"
-    assert alice.get("/api/auth/me").status_code == 200
     assert alice.post("/api/account/password", json={"new_password": "court"}).status_code == 422
-    ok = alice.post("/api/account/password", json={"new_password": "un-excellent-mot-de-passe-42"})
-    assert ok.status_code == 200
+    assert alice.post("/api/account/password", json={"new_password": "un-excellent-mot-de-passe-42"}).status_code == 200
     assert alice.get("/api/library/summary").status_code == 200
+    assert [u["username"] for u in alice.get("/api/users").json()] == ["alice"]
 
-    # le mot de passe du premier démarrage a fait son travail : il est consommé
-    assert login(TestClient(app), "superadmin", password).status_code == 401
-    assert c.get("/api/users").status_code == 401  # et sa session est fermée
-
-
-def test_superadmin_password_survives_a_restart_and_is_not_shown_again(settings, capsys):
-    create_app(settings)
-    first = capsys.readouterr().out
-    assert "Mot de passe :" in first
-    create_app(settings)
-    second = capsys.readouterr().out
-    assert "toujours valable" in second and "Mot de passe :" not in second
+    # récupération par la console : nouveau mot de passe temporaire, sessions fermées
+    out = run_console(settings, monkeypatch, capsys, "reset-password", "alice")
+    assert "Instance :       famille" in out
+    assert alice.get("/api/auth/me").status_code == 401
+    temp = re.search(r"Mot de passe :\s+(\S+)", out).group(1)
+    assert login(TestClient(app), "alice", temp).json()["must_change_password"] is True
+    assert "famille\tFamille\t1 compte(s)" in run_console(settings, monkeypatch, capsys, "list")
 
 
-def test_superadmin_password_expires(app):
-    auth: AuthService = app.state.auth
-    password = auth.issue_superadmin_password(15)
-    later = AuthService(auth.db, now=lambda: utcnow() + timedelta(minutes=16))
-    with pytest.raises(AuthError) as e:
-        later.login("superadmin", password, "1.1.1.1", None)
-    assert e.value.code == "invalid_credentials"
-    auth.login("superadmin", password, "1.1.1.1", None)  # encore valable à l'heure
+def test_the_console_refuses_bad_or_taken_names(settings, monkeypatch, capsys):
+    monkeypatch.setenv("GALADRIEL_DATA", str(settings.data))
+    assert console(["create-instance", "Avec Espace", "--owner", "bob"]) == 2
+    assert console(["create-instance", "test", "--owner", "bob"]) == 2  # déjà inscrite
+    run_console(settings, monkeypatch, capsys, "create-instance", "autre", "--owner", "bob")
+    assert console(["create-instance", "encore", "--owner", "BOB"]) == 2  # identifiant de connexion déjà pris
+    core = open_core(settings)
+    assert Registry(core, settings.instances).get("encore") is None  # rien n'est créé sans propriétaire
+    core.dispose()
 
 
-def test_recovery_issues_a_new_superadmin_password_and_closes_its_session(app):
-    auth: AuthService = app.state.auth
-    old = auth.issue_superadmin_password(15)
-    user, token = auth.login("superadmin", old, "1.1.1.1", None)
-    new = auth.issue_superadmin_password(15)
-    assert new != old
-    assert auth.session_user(token) is None
-    with pytest.raises(AuthError):
-        auth.login("superadmin", old, "1.1.1.1", None)
-    auth.login("superadmin", new, "1.1.1.1", None)
+@pytest.mark.parametrize("bad", ["a", "-x", "x-", "Majuscule", "avec_souligne", "x" * 33, "../evasion", ""])
+def test_instance_ids_are_short_fixed_names(settings, bad):
+    core = open_core(settings)
+    with pytest.raises(RegistryError):
+        Registry(core, settings.instances).create(bad)
+    core.dispose()
+
+
+def test_an_existing_folder_is_never_adopted(settings):
+    (settings.instances / "orpheline").mkdir(parents=True)
+    (settings.instances / "orpheline" / "photo.jpg").write_bytes(b"x")
+    core = open_core(settings)
+    with pytest.raises(RegistryError, match="pas vide"):
+        Registry(core, settings.instances).create("orpheline")
+    core.dispose()
+
+
+def test_the_app_only_serves_a_registered_instance(settings):
+    with pytest.raises(RegistryError, match="inconnue"):
+        create_app(dataclasses.replace(settings, instance="absente"))
+    with pytest.raises(RegistryError, match="GALADRIEL_INSTANCE"):
+        create_app(dataclasses.replace(settings, instance=""))
+
+
+def test_accounts_stay_in_their_instance(settings):
+    make_instance(settings, "voisins")
+    here = create_app(settings)
+    there = create_app(dataclasses.replace(settings, instance="voisins"))
+    admin_here, admin_there = authed(here, "admin", "chez-moi"), authed(there, "admin", "chez-eux")
+    _, temp = there.state.auth.create_user("lucie", None, "viewer")
+    lucie = there.state.auth.list_users()[-1]
+
+    # un compte d'une autre instance n'existe pas ici : ni connexion, ni session, ni gestion
+    assert login(TestClient(here), "lucie", temp).status_code == 401
+    assert login(TestClient(there), "lucie", temp).status_code == 200
+    assert admin_here.get("/api/auth/me").status_code == 200
+    leaked = TestClient(there)
+    leaked.cookies.set(COOKIE, admin_here.cookies.get(COOKIE))
+    assert leaked.get("/api/auth/me").status_code == 401
+    assert [u["username"] for u in admin_here.get("/api/users").json()] == ["chez-moi"]
+    for method, url in (
+        ("PATCH", f"/api/users/{lucie.id}"),
+        ("DELETE", f"/api/users/{lucie.id}"),
+        ("POST", f"/api/users/{lucie.id}/reset-password"),
+        ("GET", f"/api/users/{lucie.id}/scope"),
+    ):
+        assert admin_here.request(method, url, json={"name": "x"}).status_code == 404, url
+    # identifiant et adresse e-mail sont uniques sur tout le serveur
+    assert admin_here.post("/api/users", json={"username": "Lucie", "profile": "viewer"}).status_code == 409
+    there.state.auth.update_user(lucie.id, email="lucie@example.org", acting=lucie)
+    r = admin_here.post("/api/users", json={"username": "lu", "email": "LUCIE@example.org", "profile": "viewer"})
+    assert r.status_code == 409 and r.json()["detail"] == "email_taken"
+    assert admin_there.get("/api/users").status_code == 200
+
+
+def test_a_deleted_account_number_is_never_given_again(app):
+    admin = authed(app, "admin")
+    first = admin.post("/api/users", json={"username": "un", "profile": "viewer"}).json()["user"]["id"]
+    assert admin.delete(f"/api/users/{first}").status_code == 200
+    again = admin.post("/api/users", json={"username": "deux", "profile": "viewer"}).json()["user"]["id"]
+    assert again > first
 
 
 def test_login_sets_a_strict_http_only_cookie(app, anon):
@@ -271,13 +322,13 @@ def test_the_client_address_is_only_trusted_from_the_declared_proxy(settings):
 def regular_user(app):
     """Un compte ordinaire (viewer) déjà en base, pour ouvrir des sessions à date choisie."""
     authed(app, "viewer")
-    with app.state.db.session() as s:
+    with app.state.core.session() as s:
         return s.query(User).filter(User.username == "test-viewer").one()
 
 
 def test_session_idle_timeout_and_background_refresh(app):
     t = [utcnow()]
-    timed = AuthService(app.state.db, idle_hours=12, max_days=7, now=lambda: t[0])
+    timed = AuthService(app.state.core, app.state.auth.instance, idle_hours=12, max_days=7, now=lambda: t[0])
     user = regular_user(app)
 
     tok = timed.open_session(user, "1.1.1.1", None)
@@ -302,16 +353,6 @@ def test_session_idle_timeout_and_background_refresh(app):
         t[0] += timedelta(hours=23)
         timed.session_user(tok)
     assert timed.session_user(tok) is None
-
-
-def test_the_superadmin_session_is_short(app):
-    auth: AuthService = app.state.auth
-    t = [utcnow()]
-    timed = AuthService(auth.db, now=lambda: t[0])
-    _, token = timed.login("superadmin", auth.issue_superadmin_password(60), "1.1.1.1", None)
-    assert timed.session_user(token) is not None
-    t[0] += timedelta(minutes=16)
-    assert timed.session_user(token) is None
 
 
 def test_list_and_close_own_sessions(app):
@@ -350,18 +391,21 @@ def test_only_admins_manage_accounts(app):
     assert admin.post("/api/users", json={"username": "x1", "profile": "viewer"}).status_code == 201
 
 
-@pytest.mark.parametrize("bad", ["a", "avec espace", "", "superadmin", "Superadmin", "x" * 70, "é-accent"])
+@pytest.mark.parametrize("bad", ["a", "avec espace", "", "x" * 70, "é-accent"])
 def test_invalid_usernames(app, bad):
     r = authed(app, "admin").post("/api/users", json={"username": bad, "profile": "viewer"})
     assert r.status_code == 422, bad
 
 
-def test_superadmin_profile_cannot_be_created_or_assigned(app):
+def test_unknown_profiles_and_bad_emails_are_refused(app):
     admin = authed(app, "admin")
     assert admin.post("/api/users", json={"username": "bob", "profile": "superadmin"}).status_code == 422
     assert admin.post("/api/users", json={"username": "bob", "profile": "nimporte"}).status_code == 422
+    assert admin.post("/api/users", json={"username": "bob", "email": "pas-une-adresse"}).status_code == 422
     uid = admin.post("/api/users", json={"username": "bob", "profile": "viewer"}).json()["user"]["id"]
     assert admin.patch(f"/api/users/{uid}", json={"profile": "superadmin"}).status_code == 422
+    assert admin.patch(f"/api/users/{uid}", json={"email": "bob@example.org"}).json()["email"] == "bob@example.org"
+    assert admin.patch(f"/api/users/{uid}", json={"email": ""}).json()["email"] is None
 
 
 def test_usernames_are_unique_ignoring_case(app):
@@ -383,14 +427,6 @@ def test_cannot_delete_oneself_nor_the_last_admin(app):
     viewer = admin.post("/api/users", json={"username": "lecteur", "profile": "viewer"}).json()["user"]
     assert admin.delete(f"/api/users/{viewer['id']}").status_code == 200
     assert admin.delete("/api/users/99999").status_code == 404
-
-
-def test_the_last_admin_cannot_be_deleted_by_a_superadmin_either(app):
-    admin = authed(app, "admin")
-    me = admin.get("/api/auth/me").json()
-    with pytest.raises(AuthError) as e:
-        app.state.auth.delete_user(me["id"], acting=app.state.auth.get_user(1))
-    assert e.value.code == "last_admin"
 
 
 def test_changing_a_profile_logs_the_user_out(app):
@@ -416,7 +452,7 @@ def test_reset_password_closes_sessions_and_forces_a_change(app):
 def test_users_list_never_exposes_secrets(app):
     admin = authed(app, "admin")
     text = admin.get("/api/users").text
-    assert "password_hash" not in text and "scrypt" not in text and "superadmin" not in text
+    assert "password_hash" not in text and "scrypt" not in text
 
 
 def test_change_password_needs_the_current_one_and_closes_other_sessions(app):
@@ -453,12 +489,6 @@ def test_a_new_password_cannot_be_the_username_or_a_leaked_one(app):
     r = c.post("/api/account/password", json={"new_password": leaked})
     assert r.status_code == 422 and r.json()["detail"] == "password_too_common"
     assert c.post("/api/account/password", json={"new_password": "x" * 20 + "-ok-ok"}).status_code == 200
-
-
-def test_the_superadmin_cannot_change_its_password(app):
-    c = authed(app, "superadmin")
-    r = c.post("/api/account/password", json={"new_password": "un-excellent-mot-de-passe-42"})
-    assert r.status_code == 403
 
 
 def test_password_hash_never_leaves_the_server(app):

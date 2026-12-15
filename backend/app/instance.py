@@ -2,8 +2,9 @@
 
 Ce que l'application construisait une seule fois pour LA bibliothèque est regroupé ici : chemins, base, verrou
 d'écriture, scan, opérations sur les fichiers, atelier, boîte d'arrivée. Deux instances ne partagent rien de tout cela.
-Pour l'instant il n'y en a qu'une, construite depuis la configuration ; plusieurs instances, chacune dans son dossier
-`instances/<id>/` avec sa base, toutes créées par la console (pas d'instance par défaut), viennent avec homelab#459.
+Chaque instance vit dans `GALADRIEL_DATA/instances/<id>/` avec sa base ; toutes sont créées par la console (pas
+d'instance par défaut, `registry.py`). Un processus sert l'instance `GALADRIEL_INSTANCE` (homelab#457) ; plusieurs
+instances, résolues par la session, viennent avec homelab#459.
 
 Règle : un chemin de fichier d'une instance se lit dans `InstancePaths`, jamais dans `Settings` directement.
 """
@@ -18,8 +19,7 @@ from .atelier import Atelier
 from .atelier.execute import PlanRun
 from .atelier.inbox import Inbox
 from .atelier.previews import Previews
-from .config import Settings
-from .db import Database
+from .db import Database, sqlite_url
 from .geo.recent import RecentPlaces
 from .library import Scanner
 from .library.job import ScanJob
@@ -27,13 +27,10 @@ from .library.ops import LibraryOps
 from .library.scope import Scopes
 from .library.writer import write_lock
 
-DEFAULT_ID = "default"  # provisoire : l'instance unique d'avant homelab#459, qui n'aura pas d'instance par défaut
-
 
 @dataclass(frozen=True)
 class InstancePaths:
-    """Arborescence d'une instance. Tous ses chemins de fichiers en dérivent : c'est le seul endroit à changer pour la
-    ranger sous `instances/<id>/`."""
+    """Arborescence d'une instance. Tous ses chemins de fichiers en dérivent."""
 
     library: Path  # bibliothèque : arborescence de référence, indexée par la base
     inbox: Path  # boîte d'arrivée : scans et photos du téléphone reçus
@@ -61,23 +58,33 @@ class InstancePaths:
     def backups(self) -> Path:
         return self.state / "backups"
 
+    @property
+    def database(self) -> Path:
+        """Base de l'instance : l'index de sa bibliothèque, ses albums, favoris, partages et journal."""
+        return self.state / "galadriel.db"
+
     @classmethod
-    def from_settings(cls, settings: Settings) -> InstancePaths:
-        """L'instance unique d'avant le multi-instance : les dossiers de la configuration."""
+    def under(cls, instances: Path, instance_id: str) -> InstancePaths:
+        """L'arborescence `instances/<id>/{library,inbox,atelier,archive,state}`."""
+        base = instances / instance_id
         return cls(
-            library=settings.library,
-            inbox=settings.inbox,
-            atelier=settings.atelier,
-            archive=settings.archive,
-            state=settings.data,
+            library=base / "library",
+            inbox=base / "inbox",
+            atelier=base / "atelier",
+            archive=base / "archive",
+            state=base / "state",
         )
+
+    def create(self) -> None:
+        for d in (self.library, self.inbox, self.atelier, self.archive, self.state):
+            d.mkdir(parents=True, exist_ok=True)
 
 
 class Instance:
     """Une photothèque et tout ce qui travaille dessus. Les routes de l'API reçoivent ses éléments, jamais des chemins
     globaux."""
 
-    def __init__(self, paths: InstancePaths, db: Database, *, trash_days: float = 30, id: str = DEFAULT_ID):
+    def __init__(self, paths: InstancePaths, db: Database, *, id: str, trash_days: float = 30):
         self.id = id
         self.paths = paths
         self.db = db
@@ -110,5 +117,19 @@ class Instance:
             self.ops.maybe_purge()
 
     @classmethod
-    def from_settings(cls, settings: Settings, db: Database) -> Instance:
-        return cls(InstancePaths.from_settings(settings), db, trash_days=settings.trash_days)
+    def open(cls, instances: Path, instance_id: str, *, trash_days: float = 30) -> Instance:
+        """Ouvre une instance du registre : sa base est créée ou migrée au passage."""
+        paths = InstancePaths.under(instances, instance_id)
+        paths.create()
+        db = Database(sqlite_url(paths.database), "instance")
+        db.upgrade()
+        return cls(paths, db, id=instance_id, trash_days=trash_days)
+
+    def forget_user(self, user_id: int) -> None:
+        """Un compte de la base commune a été supprimé : ce qui le désigne ici disparaît (pas de clé étrangère entre
+        les deux bases)."""
+        from .db.models import ShareUser, UserScope
+
+        with self.db.session() as s:
+            s.query(UserScope).filter(UserScope.user_id == user_id).delete()
+            s.query(ShareUser).filter(ShareUser.user_id == user_id).delete()

@@ -2,34 +2,35 @@
 
 from __future__ import annotations
 
-import dataclasses
 import threading
 
 from PIL import Image
 
-from app.db import Database
-from app.instance import Instance, InstancePaths
+from app.instance import Instance
 from app.library.ops import Request
 from app.library.writer import write_lock
 from app.main import create_app
 
 
-def test_paths_come_from_the_settings(settings):
-    paths = InstancePaths.from_settings(settings)
-    assert paths.library == settings.library and paths.inbox == settings.inbox
-    assert paths.atelier == settings.atelier and paths.archive == settings.archive
-    assert paths.thumbs == settings.thumbs  # emplacement des miniatures inchangé
-    assert paths.library_previews == settings.data / "library-previews"
-    assert paths.atelier_previews == settings.data / "atelier-previews"
-    assert paths.recent_places == settings.data / "places.json"
+def test_paths_live_under_instances_id(paths, settings):
+    base = settings.data / "instances" / "test"
+    assert paths.library == base / "library" and paths.inbox == base / "inbox"
+    assert paths.atelier == base / "atelier" and paths.archive == base / "archive" and paths.state == base / "state"
+    assert paths.thumbs == base / "state" / "thumbs"
+    assert paths.library_previews == paths.state / "library-previews"
+    assert paths.atelier_previews == paths.state / "atelier-previews"
+    assert paths.recent_places == paths.state / "places.json"
+    assert paths.database == paths.state / "galadriel.db"
+    assert all(d.is_dir() for d in (paths.library, paths.inbox, paths.atelier, paths.archive, paths.state))
 
 
-def test_the_app_runs_on_one_instance(settings):
+def test_the_app_runs_on_one_instance(paths, settings):
     app = create_app(settings)
     inst = app.state.instance
-    assert isinstance(inst, Instance)
+    assert isinstance(inst, Instance) and inst.id == "test"
     assert app.state.ops is inst.ops and app.state.plan_run is inst.plan_run and app.state.inbox is inst.inbox
-    assert inst.write_lock is write_lock(settings.library)
+    assert inst.write_lock is write_lock(paths.library)
+    assert app.state.db is inst.db and app.state.db is not app.state.core
 
 
 def test_one_lock_per_library(tmp_path):
@@ -40,25 +41,15 @@ def test_one_lock_per_library(tmp_path):
 
 
 def instance(root, name: str) -> Instance:
-    base = root / name
-    paths = InstancePaths(
-        library=base / "library",
-        inbox=base / "inbox",
-        atelier=base / "atelier",
-        archive=base / "archive",
-        state=base / "state",
-    )
-    (paths.library / "2020").mkdir(parents=True)
+    inst = Instance.open(root, name)
+    paths = inst.paths
+    (paths.library / "2020").mkdir(parents=True, exist_ok=True)
     Image.new("RGB", (32, 24), "gray").save(paths.library / "2020" / f"{name}.jpg", "JPEG")
-    paths.state.mkdir(parents=True)
-    db = Database(f"sqlite:///{paths.state / 'galadriel.db'}")
-    db.upgrade()
-    inst = Instance(paths, db, id=name)
     inst.scanner(make_thumbs=False).scan()
     return inst
 
 
-def test_a_write_in_one_instance_does_not_block_another(tmp_path):
+def test_a_write_in_one_instance_does_not_block_another(paths, tmp_path):
     one, two = instance(tmp_path, "one"), instance(tmp_path, "two")
     assert one.write_lock is not two.write_lock
     with two.db.session() as s:
@@ -85,9 +76,3 @@ def test_a_write_in_one_instance_does_not_block_another(tmp_path):
         t.join()
     one.db.dispose()
     two.db.dispose()
-
-
-def test_settings_replace_keeps_working(settings):
-    # Les tests et la CLI construisent encore la configuration à la main : l'instance suit ces dossiers.
-    moved = dataclasses.replace(settings, library=settings.library.parent / "autre")
-    assert InstancePaths.from_settings(moved).library == moved.library

@@ -12,17 +12,17 @@ from PIL import Image
 from sqlalchemy import select
 from test_scope import SUB, A, B, world  # noqa: F401
 
-from app.db.models import AuditEvent, Photo, Share, ShareGrant, ShareUser, User
+from app.db.models import AuditEvent, Photo, Share, ShareGrant, ShareUser
 from app.shares import _end_of_day, _on
 
 HASHED = "never"
 
 
 @pytest.fixture
-def env(world):  # noqa: F811
+def env(paths, world):  # noqa: F811
     app, ids, uids, settings = world
     # Un vrai fichier JPEG, avec GPS, pour une photo d'Alpha.
-    src = settings.library / A / "a1.jpg"
+    src = paths.library / A / "a1.jpg"
     src.parent.mkdir(parents=True, exist_ok=True)
     Image.new("RGB", (64, 48), (120, 90, 60)).save(src, "JPEG")
     subprocess.run(
@@ -47,6 +47,7 @@ def env(world):  # noqa: F811
         "ids": ids,
         "uids": uids,
         "settings": settings,
+        "paths": paths,
         "admin": admin,
         "claire": claire,
         "paul": paul,
@@ -247,8 +248,8 @@ def test_removing_a_person_or_the_scope_applies_at_once(env):
 def test_deleting_an_account_removes_it_from_its_shares(env):
     share = make(env)
     uid = env["users"]["claire"]
-    with env["app"].state.db.session() as s:
-        s.delete(s.get(User, uid))
+    # le compte est dans la base commune, le partage dans celle de l'instance : la suppression nettoie les deux
+    assert env["admin"].delete(f"/api/users/{uid}").status_code == 200
     with env["app"].state.db.session() as s:
         assert s.scalar(select(ShareUser).where(ShareUser.share_id == share["id"])) is None
 
@@ -414,13 +415,13 @@ def test_hiding_the_exact_place_removes_gps_everywhere(env, tmp_path):
     clean = exif(c.get(f"/api/shared/{hidden['id']}/photos/{a1}/image").content, tmp_path)
     assert "GPSLatitude" not in clean and clean["Make"] == "Samsung"  # seules les coordonnées partent
     # la photo de la bibliothèque, elle, garde son GPS
-    assert exif((env["settings"].library / A / "a1.jpg").read_bytes(), tmp_path)["GPSLatitude"] > 47
+    assert exif((env["paths"].library / A / "a1.jpg").read_bytes(), tmp_path)["GPSLatitude"] > 47
 
 
 @pytest.mark.parametrize("suffix", ["png", "webp"])
 def test_hiding_gps_cleans_browser_image_formats(env, tmp_path, suffix):
     share = make(env, hide_gps=True)
-    src = env["settings"].library / A / f"a1.{suffix}"
+    src = env["paths"].library / A / f"a1.{suffix}"
     Image.new("RGB", (64, 48), (120, 90, 60)).save(src)
     subprocess.run(
         [

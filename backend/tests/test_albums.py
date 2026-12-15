@@ -13,8 +13,8 @@ from app.service import photo_id
 
 
 @pytest.fixture
-def client(settings):
-    settings.library.mkdir(parents=True)
+def client(paths, settings):
+    paths.library.mkdir(parents=True, exist_ok=True)
     app = create_app(settings)
     with app.state.db.session() as s:
         root = Folder(rel_path="", name="")

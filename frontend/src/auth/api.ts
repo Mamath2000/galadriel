@@ -1,10 +1,11 @@
 import { call, json } from "../library/api";
 
-export type Profile = "admin" | "viewer" | "superadmin";
+export type Profile = "admin" | "viewer";
 
 export interface Me {
   id: number;
   username: string;
+  email: string | null;
   name: string | null;
   profile: Profile;
   must_change_password: boolean;
@@ -76,9 +77,9 @@ export const auth = {
   },
   users: {
     list: () => call<Me[]>("/api/users"),
-    create: (body: { username: string; name?: string; profile: Profile }) =>
+    create: (body: { username: string; name?: string; email?: string; profile: Profile }) =>
       coded<{ user: Me; temporary_password: string }>("/api/users", json("POST", body)),
-    update: (id: number, body: { username?: string; name?: string; profile?: Profile }) =>
+    update: (id: number, body: { username?: string; name?: string; email?: string; profile?: Profile }) =>
       coded<Me>(`/api/users/${id}`, json("PATCH", body)),
     remove: (id: number) => coded<{ ok: true }>(`/api/users/${id}`, { method: "DELETE" }),
     resetPassword: (id: number) => coded<{ temporary_password: string }>(`/api/users/${id}/reset-password`, { method: "POST" }),
@@ -92,6 +93,8 @@ const MESSAGES: Record<string, string> = {
   password_too_common: "Ce mot de passe figure dans une liste de mots de passe divulgués : choisissez-en un autre.",
   password_same_as_username: "Le mot de passe ne peut pas être l'identifiant.",
   username_taken: "Cet identifiant existe déjà.",
+  email_taken: "Cette adresse e-mail est déjà utilisée par un compte.",
+  invalid_email: "Adresse e-mail invalide.",
   invalid_username: "Identifiant invalide : 2 à 64 caractères, lettres minuscules, chiffres, . _ @ -",
   invalid_profile: "Profil invalide.",
   last_admin: "Il faut garder au moins un administrateur.",

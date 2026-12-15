@@ -49,8 +49,8 @@ def pid(stem: str) -> str:
 
 
 @pytest.fixture
-def lot(settings):
-    d = settings.atelier / LOT
+def lot(paths, settings):
+    d = paths.atelier / LOT
     phone_jpeg(d / "c.jpg", "2026:11:21 18:03:00")
     phone_jpeg(d / "a.jpg", "2026:11:20 10:15:00")
     phone_jpeg(d / "b.jpg", "2026:11:20 10:42:10", gps=False)
@@ -62,9 +62,9 @@ def set_kind(client, kind="phone"):
     return client.put(f"/api/atelier/lots/{lot_id(LOT)}/kind", json={"kind": kind})
 
 
-def check(settings, *stems, **extra):
+def check(paths, *stems, **extra):
     for s in stems:
-        p = settings.atelier / LOT / f"{s}.json"
+        p = paths.atelier / LOT / f"{s}.json"
         data = json.loads(p.read_text()) if p.exists() else {"version": 1}
         p.write_text(json.dumps({**data, "state": "checked", **extra}))
 
@@ -84,8 +84,8 @@ def run(client):
     return st["status"]
 
 
-def exported(settings) -> dict[str, Path]:
-    return {p.name: p for p in sorted((settings.library / "2026").rglob("*.jpg"))}
+def exported(paths) -> dict[str, Path]:
+    return {p.name: p for p in sorted((paths.library / "2026").rglob("*.jpg"))}
 
 
 # --- nature du lot, ordre par date de prise de vue ------------------------------------------------------------------
@@ -118,8 +118,8 @@ def test_sort_by_date_puts_undated_photos_last(client, lot):
     assert [p["rank"] for p in r.json()["photos"]] == [0, 1, 2, 3]
 
 
-def test_opening_a_phone_lot_orders_it_by_date(client, settings):
-    inbox = settings.inbox / "vacances"
+def test_opening_a_phone_lot_orders_it_by_date(paths, client, settings):
+    inbox = paths.inbox / "vacances"
     phone_jpeg(inbox / "x.jpg", "2026:11:22 09:00:00")
     phone_jpeg(inbox / "y.jpg", "2026:11:20 09:00:00")
     client.app.state.inbox.stable_seconds = 0  # fichiers déposés à l'instant : déjà stables
@@ -129,8 +129,8 @@ def test_opening_a_phone_lot_orders_it_by_date(client, settings):
     assert body["lot"]["kind"] == "phone" and [p["name"] for p in body["photos"]] == ["y", "x"]
 
 
-def test_opening_without_a_kind_keeps_scans(client, settings):
-    inbox = settings.inbox / "scans"
+def test_opening_without_a_kind_keeps_scans(paths, client, settings):
+    inbox = paths.inbox / "scans"
     inbox.mkdir(parents=True)
     make_scan(inbox / "s.jpg", size=(300, 200))
     client.app.state.inbox.stable_seconds = 0
@@ -142,15 +142,15 @@ def test_opening_without_a_kind_keeps_scans(client, settings):
 # --- export : EXIF gardé, sans ré-encodage --------------------------------------------------------------------------
 
 
-def test_untouched_phone_jpeg_is_copied_with_its_exif(client, settings, lot):
+def test_untouched_phone_jpeg_is_copied_with_its_exif(paths, client, settings, lot):
     src = lot / "a.jpg"
     before = exif(src, "-Make", "-Model", "-FNumber", "-ISO", "-DateTimeOriginal", "-GPSLatitude", "-GPSLongitude")
     pixels = np.asarray(Image.open(src))
     set_kind(client)
-    check(settings, "a", "b")
+    check(paths, "a", "b")
     make_group(client, ["a", "b"], tags=[{"category": "theme", "name": "week-end"}], place="Quiberon")
     run(client)
-    out = exported(settings)
+    out = exported(paths)
     assert len(out) == 2
     f = next(p for p in out.values() if p.name.endswith("001.jpg"))
     after = exif(f, "-Make", "-Model", "-FNumber", "-ISO", "-DateTimeOriginal", "-GPSLatitude", "-GPSLongitude")
@@ -160,12 +160,12 @@ def test_untouched_phone_jpeg_is_copied_with_its_exif(client, settings, lot):
     assert "week-end" in str(exif(f, "-XMP-dc:Subject"))
 
 
-def test_photo_gps_prevails_over_the_group_place(client, settings, lot):
+def test_photo_gps_prevails_over_the_group_place(paths, client, settings, lot):
     set_kind(client)
-    check(settings, "a", "b")
+    check(paths, "a", "b")
     make_group(client, ["a", "b"], place="Paris", geo={"lat": 48.85, "lon": 2.35, "id": 2988507})
     run(client)
-    files = exported(settings)
+    files = exported(paths)
     a, b = (files[n] for n in sorted(files))
     ga = exif(a, "-GPSLatitude", "-GPSLongitude")
     assert (round(ga["GPSLatitude"], 2), round(ga["GPSLongitude"], 2)) == (47.48, -3.1)  # la photo a ses coordonnées
@@ -174,44 +174,44 @@ def test_photo_gps_prevails_over_the_group_place(client, settings, lot):
     assert exif(a, "-XMP-iptcCore:Location")["Location"] == "Paris"
 
 
-def test_exif_date_is_kept_but_a_photo_without_one_gets_the_group_date(client, settings, lot):
+def test_exif_date_is_kept_but_a_photo_without_one_gets_the_group_date(paths, client, settings, lot):
     set_kind(client)
-    check(settings, "a", "z")
+    check(paths, "a", "z")
     make_group(client, ["a", "z"])
     run(client)
-    a, z = (exported(settings)[n] for n in sorted(exported(settings)))
+    a, z = (exported(paths)[n] for n in sorted(exported(paths)))
     assert exif(a, "-DateTimeOriginal")["DateTimeOriginal"] == "2026:11:20 10:15:00"
     assert str(exif(z, "-DateTimeOriginal")["DateTimeOriginal"]).startswith("2026:11:01")  # date du groupe, mois seul
 
 
-def test_a_photo_with_its_own_date_overrides_the_exif_date(client, settings, lot):
+def test_a_photo_with_its_own_date_overrides_the_exif_date(paths, client, settings, lot):
     set_kind(client)
-    check(settings, "a", date={"year": 1987, "month": 7, "day": 14})
+    check(paths, "a", date={"year": 1987, "month": 7, "day": 14})
     make_group(client, ["a"], date="1987-07-xx")
     run(client)
-    (f,) = (settings.library / "1987").rglob("*.jpg")
+    (f,) = (paths.library / "1987").rglob("*.jpg")
     assert str(exif(f, "-DateTimeOriginal")["DateTimeOriginal"]).startswith("1987:07:14")
 
 
-def test_scan_lots_still_lose_their_exif(client, settings, lot):
-    check(settings, "a")  # lot non marqué « téléphone »
+def test_scan_lots_still_lose_their_exif(paths, client, settings, lot):
+    check(paths, "a")  # lot non marqué « téléphone »
     make_group(client, ["a"])
     run(client)
-    (f,) = exported(settings).values()
+    (f,) = exported(paths).values()
     assert "Make" not in exif(f, "-Make")
 
 
 # --- rotation par l'orientation, recadrage ---------------------------------------------------------------------------
 
 
-def test_rotation_only_changes_the_orientation_not_the_pixels(client, settings, lot):
+def test_rotation_only_changes_the_orientation_not_the_pixels(paths, client, settings, lot):
     src = lot / "a.jpg"
     pixels = np.asarray(Image.open(src))
     set_kind(client)
-    check(settings, "a", rotate=90)
+    check(paths, "a", rotate=90)
     make_group(client, ["a"])
     run(client)
-    (f,) = exported(settings).values()
+    (f,) = exported(paths).values()
     assert np.array_equal(np.asarray(Image.open(f)), pixels)  # pixels intacts
     assert exif(f, "-Orientation")["Orientation"] == 6
     assert ImageOps.exif_transpose(Image.open(f)).size == (600, 800)  # affichée en portrait
@@ -233,25 +233,25 @@ def test_orientation_for_matches_a_real_rotation(base, rotate, flip):
     assert got.size == want.size and got.tobytes() == want.tobytes()
 
 
-def test_rotation_follows_an_existing_exif_orientation(client, settings):
-    d = settings.atelier / LOT
+def test_rotation_follows_an_existing_exif_orientation(paths, client, settings):
+    d = paths.atelier / LOT
     src = phone_jpeg(d / "p.jpg", "2026:11:20 10:00:00", orientation=6)  # prise en portrait, stockée couchée
     expected = ImageOps.exif_transpose(Image.open(src)).transpose(Image.Transpose.ROTATE_180)  # avant l'archivage
     set_kind(client)
-    check(settings, "p", rotate=180)
+    check(paths, "p", rotate=180)
     make_group(client, ["p"])
     run(client)
-    (f,) = exported(settings).values()
+    (f,) = exported(paths).values()
     # affichage final = affichage d'origine tourné de 180°
     assert np.array_equal(np.asarray(ImageOps.exif_transpose(Image.open(f))), np.asarray(expected))
 
 
-def test_cropped_phone_photo_is_reencoded_but_keeps_its_exif(client, settings, lot):
+def test_cropped_phone_photo_is_reencoded_but_keeps_its_exif(paths, client, settings, lot):
     set_kind(client)
-    check(settings, "a", corners=CORNERS)
+    check(paths, "a", corners=CORNERS)
     make_group(client, ["a"])
     run(client)
-    (f,) = exported(settings).values()
+    (f,) = exported(paths).values()
     e = exif(f, "-Make", "-Model", "-DateTimeOriginal", "-GPSLatitude", "-Orientation", "-ExifImageWidth")
     assert e["Make"] == "Samsung" and e["DateTimeOriginal"] == "2026:11:20 10:15:00"
     assert round(e["GPSLatitude"], 2) == 47.48 and e["Orientation"] == 1
@@ -259,19 +259,19 @@ def test_cropped_phone_photo_is_reencoded_but_keeps_its_exif(client, settings, l
     assert "ExifImageWidth" not in e  # taille d'origine non recopiée
 
 
-def test_black_and_white_phone_photo_is_reencoded(client, settings, lot):
+def test_black_and_white_phone_photo_is_reencoded(paths, client, settings, lot):
     set_kind(client)
-    check(settings, "a", bw=True)
+    check(paths, "a", bw=True)
     make_group(client, ["a"])
     run(client)
-    (f,) = exported(settings).values()
+    (f,) = exported(paths).values()
     assert Image.open(f).mode == "L" and exif(f, "-Make")["Make"] == "Samsung"
 
 
-def test_export_summary_tells_what_is_kept(client, settings, lot):
+def test_export_summary_tells_what_is_kept(paths, client, settings, lot):
     set_kind(client)
-    check(settings, "a", "b", corners=None)
-    check(settings, "b", corners=CORNERS)
+    check(paths, "a", "b", corners=None)
+    check(paths, "b", corners=CORNERS)
     g = make_group(client, ["a", "b"])
     files = {
         f["name"]: f for f in client.get(f"/api/atelier/execute/preview?group={g['id']}").json()["groups"][0]["files"]

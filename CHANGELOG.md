@@ -6,6 +6,8 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). L'h
 
 ### Modifié
 
+- **Base commune et instances** : les comptes et les sessions passent dans une base commune (`GALADRIEL_DATA/console/core.db`) avec le registre des instances, les lieux GeoNames dans une base partagée (`shared/geonames/`), et chaque instance a son dossier et sa base (`instances/<id>/`). Il n'y a plus d'instance par défaut : une instance et son propriétaire se créent par la console (`python -m app.console create-instance`, `make instance-create`), et Galadriel sert l'instance `GALADRIEL_INSTANCE`. Les variables `GALADRIEL_LIBRARY`, `GALADRIEL_INBOX`, `GALADRIEL_ATELIER`, `GALADRIEL_ARCHIVE` et `GALADRIEL_DB_URL` disparaissent. Les comptes ont une adresse e-mail facultative, unique sur le serveur. Schéma repris à zéro : les données existantes ne sont pas reprises. Voir [Architecture multi-instance](docs/architecture.md). (homelab#457)
+- **Superadmin retiré** : le compte intégré du premier démarrage disparaît ; le propriétaire d'une instance est créé par la console, et un mot de passe perdu se réinitialise avec `python -m app.console reset-password` (`make account-reset`). (homelab#457)
 - **Socle multi-instance** : tout ce qui travaille sur une photothèque (chemins, base, scan, opérations sur les fichiers, atelier, boîte d'arrivée) est regroupé dans un objet `Instance`, et le verrou d'écriture devient propre à chaque bibliothèque. Aucun changement visible. Voir [Architecture multi-instance](docs/architecture.md). (homelab#455, homelab#456)
 
 ### Corrigé

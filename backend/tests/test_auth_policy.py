@@ -9,7 +9,7 @@ from app.auth.policy import ROUTES, authorize, level_of
 from app.main import create_app
 
 # Valeur factice pour chaque paramètre de chemin : on teste la garde, pas la route.
-PARAMS = {"{size}": "320", "{year}": "1990"}
+PARAMS = {"{size}": "320", "{year}": "1990", "{user_id}": "99999"}  # jamais le compte testé
 
 
 # Fermerait la session du compte testé, donc toutes les requêtes suivantes seraient refusées.
@@ -43,7 +43,7 @@ def test_every_route_is_classified_and_every_classified_route_exists(app):
 
 def test_unclassified_route_is_refused_to_everyone():
     assert level_of("GET", "/api/inconnue") is None
-    for profile in ("admin", "viewer", "superadmin"):
+    for profile in ("admin", "viewer"):
         assert authorize(profile, "GET", "/api/inconnue") is False
 
 
@@ -86,15 +86,10 @@ def test_admin_can_reach_every_route(app):
         assert r.status_code not in (401, 403), (method, pattern, r.status_code)
 
 
-def test_superadmin_only_manages_accounts(app):
-    superadmin = authed(app, "superadmin")
-    for method, pattern in sorted(operations(app) - {LOGOUT}):
-        level = ROUTES[(method, pattern)]
-        r = superadmin.request(method, concrete(pattern))
-        if level in ("public", "session", "accounts", "shared"):
-            assert r.status_code not in (401, 403), (method, pattern, r.status_code)
-        else:
-            assert r.status_code == 403, (method, pattern, r.status_code)
+def test_no_route_manages_instances(app):
+    """La gestion des instances appartient à la console, une autre application : Galadriel n'en a aucune route."""
+    assert not [p for _, p in operations(app) if "instance" in p or "console" in p]
+    assert authorize("superadmin", "GET", "/api/users") is False
 
 
 def test_originals_and_the_atelier_are_not_for_viewers(app):

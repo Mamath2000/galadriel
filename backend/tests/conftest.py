@@ -6,20 +6,24 @@ from PIL import Image, ImageDraw
 from app.auth.api import COOKIE
 from app.auth.passwords import hash_password
 from app.config import Settings
-from app.db.models import User, UserProfile
+from app.db.core import User, UserProfile
+from app.instance import InstancePaths
 from app.main import create_app
+from app.registry import Registry, open_core
 
 PASSWORD = "correct horse battery staple"
 
 
 def authed(app, profile: str = "admin", username: str | None = None) -> TestClient:
-    """Client de test connecté : compte créé en base (sans mot de passe temporaire), cookie de session posé."""
+    """Client de test connecté : compte de l'instance servie créé dans la base commune (sans mot de passe temporaire),
+    cookie de session posé."""
     username = username or f"test-{profile}"
-    with app.state.db.session() as s:
+    with app.state.core.session() as s:
         user = s.query(User).filter(User.username == username).one_or_none()
         if user is None:
             user = User(
                 username=username,
+                instance_id=app.state.auth.instance,
                 profile=UserProfile(profile),
                 password_hash=hash_password(PASSWORD),
                 must_change_password=False,
@@ -31,15 +35,33 @@ def authed(app, profile: str = "admin", username: str | None = None) -> TestClie
     return client
 
 
+INSTANCE = "test"
+
+
+def make_instance(settings: Settings, instance_id: str = INSTANCE) -> InstancePaths:
+    """Inscrit une instance au registre (comme la console) et renvoie son arborescence."""
+    core = open_core(settings)
+    try:
+        registry = Registry(core, settings.instances)
+        if registry.get(instance_id) is None:
+            registry.create(instance_id, f"Instance {instance_id}")
+        return registry.paths(instance_id)
+    finally:
+        core.dispose()
+
+
 @pytest.fixture
 def settings(tmp_path):
-    return Settings(
-        inbox=tmp_path / "inbox",
-        data=tmp_path / "state",
-        library=tmp_path / "library",
-        atelier=tmp_path / "atelier",
-        archive=tmp_path / "archive",
-    )
+    """Configuration d'une instance `test` déjà inscrite au registre, sous `tmp_path`."""
+    s = Settings(data=tmp_path / "data", instance=INSTANCE)
+    make_instance(s)
+    return s
+
+
+@pytest.fixture
+def paths(settings) -> InstancePaths:
+    """Les dossiers de l'instance de test."""
+    return InstancePaths.under(settings.instances, settings.instance)
 
 
 @pytest.fixture

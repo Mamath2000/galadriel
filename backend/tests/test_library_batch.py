@@ -25,14 +25,14 @@ def jpeg(path: Path) -> Path:
 
 
 @pytest.fixture
-def app(settings):
-    root = settings.library
+def app(paths, settings):
+    root = paths.library
     for n in ("a", "b", "c"):
         jpeg(root / VRAC / f"{n}.jpg")
     jpeg(root / "autres" / "z.jpg")
     jpeg(root / DATED / "m1.jpg")  # daté par le chemin
     app = create_app(settings)
-    Scanner(app.state.db, root, settings.thumbs).scan()
+    Scanner(app.state.db, root, paths.thumbs).scan()
     return app
 
 
@@ -56,13 +56,13 @@ def test_queue_groups_undated_photos_by_folder(app):
     assert q["groups"][0]["hint"] is None  # aucune photo datée dans ce dossier
 
 
-def test_queue_hint_comes_from_dated_neighbours(app, settings):
+def test_queue_hint_comes_from_dated_neighbours(paths, app, settings):
     c = authed(app)
     # un dossier mixte : une photo sans date, une autre datée par son nom
-    mixed = settings.library / "mixte"
+    mixed = paths.library / "mixte"
     jpeg(mixed / "sans.jpg")
     jpeg(mixed / "1985-07-14 - avec.jpg")
-    Scanner(app.state.db, settings.library, settings.thumbs).scan()
+    Scanner(app.state.db, paths.library, paths.thumbs).scan()
     g = {g["rel_path"]: g for g in c.get("/api/library/undated").json()["groups"]}["mixte"]
     assert g["count"] == 1
     assert g["hint"]["dated"] == 1
@@ -154,9 +154,9 @@ def test_viewer_cannot_edit_but_can_read_the_queue(app):
     assert c.post("/api/library/edit", json={"uids": ["x"], "date": "1980"}).status_code == 403
 
 
-def test_folder_target_can_leave_subfolders_alone(app, settings):
-    jpeg(settings.library / VRAC / "sous" / "d.jpg")
-    Scanner(app.state.db, settings.library, settings.thumbs).scan()
+def test_folder_target_can_leave_subfolders_alone(paths, app, settings):
+    jpeg(paths.library / VRAC / "sous" / "d.jpg")
+    Scanner(app.state.db, paths.library, paths.thumbs).scan()
     c = authed(app)
     with app.state.db.session() as s:
         fid = s.scalar(select(Folder.id).where(Folder.rel_path == VRAC))

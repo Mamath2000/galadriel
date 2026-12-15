@@ -1,6 +1,8 @@
-"""Accès à la base : moteur, sessions et migrations Alembic.
+"""Accès aux bases : moteur, sessions et migrations Alembic.
 
-Le même code tourne sur SQLite (par défaut) et PostgreSQL : seule l'URL change (`GALADRIEL_DB_URL`).
+Trois schémas, chacun dans sa base et avec son arbre de migrations (`migrations/<schéma>/`) : `core` (base commune :
+registre des instances, comptes, sessions), `geo` (lieux GeoNames, communs) et `instance` (index d'une bibliothèque).
+SQLite par défaut ; le code n'utilise aucune fonction propre à SQLite et reste portable vers PostgreSQL.
 """
 
 from __future__ import annotations
@@ -16,9 +18,12 @@ from sqlalchemy import Engine, MetaData, create_engine, event
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import Session, sessionmaker
 
+from .core import CoreBase
+from .geo import GeoBase
 from .models import Base
 
 MIGRATIONS = Path(__file__).parent / "migrations"
+SCHEMAS: dict[str, MetaData] = {"core": CoreBase.metadata, "geo": GeoBase.metadata, "instance": Base.metadata}
 
 
 def make_engine(url: str) -> Engine:
@@ -39,23 +44,31 @@ def make_engine(url: str) -> Engine:
     return engine
 
 
-def alembic_config(engine: Engine) -> Config:
+def alembic_config(engine: Engine, schema: str = "instance") -> Config:
     cfg = Config()
-    cfg.set_main_option("script_location", str(MIGRATIONS))
+    cfg.set_main_option("script_location", str(MIGRATIONS / schema))
     cfg.set_main_option("file_template", "%%(year)d%%(month).2d%%(day).2d_%%(rev)s_%%(slug)s")
     cfg.set_main_option("sqlalchemy.url", engine.url.render_as_string(hide_password=False).replace("%", "%%"))
     cfg.attributes["engine"] = engine
+    cfg.attributes["metadata"] = SCHEMAS[schema]
     return cfg
 
 
+def sqlite_url(path: Path) -> str:
+    return f"sqlite:///{path}"
+
+
 class Database:
-    def __init__(self, url: str):
+    def __init__(self, url: str, schema: str = "instance"):
+        if schema not in SCHEMAS:
+            raise ValueError(f"schéma inconnu : {schema}")
+        self.schema = schema
         self.engine = make_engine(url)
         self._sessions = sessionmaker(self.engine, expire_on_commit=False)
 
     @property
     def alembic(self) -> Config:
-        return alembic_config(self.engine)
+        return alembic_config(self.engine, self.schema)
 
     def upgrade(self, revision: str = "head") -> None:
         try:
@@ -65,8 +78,8 @@ class Database:
                 raise
             # Migration initiale régénérée (schéma non publié) : la base locale porte une révision qui n'existe plus.
             raise RuntimeError(
-                f"{e} : base créée avant la régénération de la migration initiale ; "
-                "sauvegarder albums et favoris (make db-export) puis recréer la base (make db-reset)"
+                f"{e} : base « {self.schema} » créée avant la régénération de sa migration initiale ; "
+                "recréer la base (make db-reset)"
             ) from None
 
     def downgrade(self, revision: str = "base") -> None:
@@ -100,4 +113,4 @@ class Database:
         self.engine.dispose()
 
 
-__all__ = ["Base", "Database", "make_engine"]
+__all__ = ["SCHEMAS", "Base", "CoreBase", "Database", "GeoBase", "make_engine", "sqlite_url"]

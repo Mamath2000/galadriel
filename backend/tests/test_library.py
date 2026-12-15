@@ -313,11 +313,12 @@ def test_missing_library(db, tmp_path):
 
 
 @needs_exiftool
-def test_scan_api(settings, library):
+def test_scan_api(settings, paths, library):
+    import shutil
 
     from app.main import create_app
 
-    settings = type(settings)(**{**settings.__dict__, "library": library})
+    shutil.copytree(library, paths.library, dirs_exist_ok=True)  # la bibliothèque de l'instance de test
     client = authed(create_app(settings))
     r = client.post("/api/library/scan")
     assert r.status_code == 202

@@ -15,9 +15,9 @@ A, SUB, B = "2001/Alpha", "2001/Alpha/Sous", "2002/Beta"
 
 
 @pytest.fixture
-def world(settings):
+def world(paths, settings):
     """Quatre dossiers (racine, Alpha et son sous-dossier, Beta) et des photos taguées « famille » ou « secret »."""
-    settings.library.mkdir(parents=True)
+    paths.library.mkdir(parents=True, exist_ok=True)
     app = create_app(settings)
     db = app.state.db
     ids: dict[str, int] = {}
@@ -68,8 +68,8 @@ def world(settings):
         add(f"{B}/b3.jpg", B)
     uids = {k.split(":", 1)[1]: photo_id(PurePosixPath(k.split(":", 1)[1])) for k in ids if k.startswith("photo:")}
     for uid in uids.values():  # miniatures présentes : un refus vient du périmètre, pas d'un fichier absent
-        thumbs.thumb_path(settings.thumbs, uid, 320).parent.mkdir(parents=True, exist_ok=True)
-        Image.new("RGB", (8, 8)).save(thumbs.thumb_path(settings.thumbs, uid, 320), "WEBP")
+        thumbs.thumb_path(paths.thumbs, uid, 320).parent.mkdir(parents=True, exist_ok=True)
+        Image.new("RGB", (8, 8)).save(thumbs.thumb_path(paths.thumbs, uid, 320), "WEBP")
     return app, ids, uids, settings
 
 

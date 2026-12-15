@@ -85,9 +85,8 @@ GALADRIEL_DATA/
 `app/instance.py` regroupe tout ce qui travaille sur une photothèque :
 
 - `InstancePaths` : l'arborescence d'une instance. **Tout chemin de fichier d'une instance se lit ici**, jamais dans
-  `Settings` ; c'est le seul endroit à changer pour la ranger sous `instances/<id>/`. Tant que homelab#459 n'est pas
-  livré, l'instance unique est encore construite depuis les variables `GALADRIEL_*` (identifiant provisoire `default`,
-  qui disparaît avec #459).
+  `Settings` ; elle dérive de `GALADRIEL_DATA/instances/<id>/` (`InstancePaths.under`). Tant que homelab#459 n'est pas
+  livré, un processus sert une seule instance, désignée par `GALADRIEL_INSTANCE`, qui doit être inscrite au registre.
 - `Instance` : base, verrou d'écriture, scan, opérations sur les fichiers (`LibraryOps`), atelier, aperçus, exécution du
   plan, lieux récents, boîte d'arrivée.
 - **Un verrou d'écriture par bibliothèque** (`writer.write_lock(library)`) : scan, métadonnées, opérations et exécution
@@ -129,7 +128,7 @@ branche sur la couche d'accès aux fichiers de l'instance. homelab#465 à #468.
 |---|---|---|
 | Note d'architecture | homelab#455 | cette page |
 | Objet `Instance`, chemins d'instance, verrou par bibliothèque | homelab#456 | fait ; l'accès aux fichiers n'est pas encore centralisé dans une couche unique |
-| Base commune et console | homelab#457 | à faire |
+| Base commune et console | homelab#457 | en cours : base commune, base GeoNames, base par instance et console en ligne de commande faites ; interface de la console à faire |
 | E-mails | homelab#458 | à faire |
 | Plusieurs instances étanches | homelab#459 | à faire |
 | Rôles propriétaire, opérateur, lecteur | homelab#460 | à faire |

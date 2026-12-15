@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from sqlalchemy import case, func, select
 
 from ..db import Database
-from ..db.models import GeoName, GeoPlace
+from ..db.geo import GeoName, GeoPlace
 from .names import normalize, prefix_bounds
 
 BIG_CITY = 100_000
