@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { auth, type AuthStatus, type Me } from "./api";
+import { Brand } from "./Brand";
 import { PASSWORD_CHANGE, UNAUTHORIZED } from "./http";
 import { Login } from "./Login";
 import { PasswordForm } from "./PasswordForm";
@@ -27,8 +28,18 @@ export function useCanEdit(): boolean {
 
 type Phase = { name: "loading" } | { name: "out"; status: AuthStatus | null } | { name: "in"; user: Me };
 
-/** Porte de l'application : connexion, mot de passe temporaire à remplacer, puis l'application selon le profil. */
-export function AuthGate({ children }: { children: React.ReactNode }) {
+const NO_ACCOUNTS =
+  "Cette photothèque n'a encore aucun compte. Son propriétaire est créé par le gestionnaire du serveur, depuis la console de gestion des instances.";
+
+interface GateProps {
+  children: React.ReactNode;
+  badge?: string;
+  noAccounts?: React.ReactNode;
+}
+
+/** Porte de l'application (et de la console, avec son badge) : connexion, mot de passe temporaire à remplacer, puis
+ * l'application selon le profil. */
+export function AuthGate({ children, badge, noAccounts = NO_ACCOUNTS }: GateProps) {
   const [phase, setPhase] = useState<Phase>({ name: "loading" });
 
   const refresh = useCallback(async () => {
@@ -64,12 +75,12 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
   );
 
   if (phase.name === "loading") return <div className="auth-screen" role="status">Chargement…</div>;
-  if (phase.name === "out") return <Login status={phase.status} onLogin={refresh} />;
+  if (phase.name === "out") return <Login status={phase.status} onLogin={refresh} badge={badge} noAccounts={noAccounts} />;
   const user = phase.user;
   return (
     <AuthContext.Provider value={value}>
       {user.must_change_password ? (
-        <Simple title="Choisissez votre mot de passe" onLogout={logout}>
+        <Simple title="Choisissez votre mot de passe" badge={badge} onLogout={logout}>
           <p className="sub">Vous êtes connecté avec un mot de passe temporaire : choisissez le vôtre avant de continuer.</p>
           <PasswordForm forced onDone={refresh} />
         </Simple>
@@ -81,21 +92,17 @@ export function AuthGate({ children }: { children: React.ReactNode }) {
 }
 
 /** Écran réduit (sans la navigation de l'application) : mot de passe temporaire. */
-function Simple({ title, onLogout, wide, children }: { title: string; onLogout: () => void; wide?: boolean; children: React.ReactNode }) {
+function Simple({ title, badge, onLogout, children }: { title: string; badge?: string; onLogout: () => void; children: React.ReactNode }) {
   return (
     <div className="shell">
       <header className="topbar">
         <span className="brand">
-          <svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="12" cy="12" r="9" fill="none" stroke="var(--accent)" strokeWidth="1.6" />
-            <circle cx="12" cy="12" r="3" fill="var(--accent)" />
-          </svg>
-          Galadriel
+          <Brand badge={badge} />
         </span>
         <span style={{ flex: 1 }} />
         <button className="btn" onClick={onLogout}>Déconnexion</button>
       </header>
-      <main className={`page auth-page ${wide ? "wide" : ""}`}>
+      <main className="page auth-page">
         <div className="page-head">
           <div>
             <h1>{title}</h1>

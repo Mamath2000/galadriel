@@ -6,6 +6,7 @@ d'instance par défaut. Galadriel lit le registre pour savoir quelle instance il
 
 from __future__ import annotations
 
+import fcntl
 from pathlib import Path
 
 from sqlalchemy import select
@@ -17,7 +18,11 @@ from .instance import Instance, InstancePaths
 
 
 class RegistryError(Exception):
-    """Refus lisible (identifiant invalide, déjà pris, instance inconnue)."""
+    """Refus lisible (identifiant invalide, déjà pris, instance inconnue) ; `status` est le code HTTP de la console."""
+
+    def __init__(self, message: str, status: int = 409):
+        super().__init__(message)
+        self.status = status
 
 
 class Registry:
@@ -53,7 +58,7 @@ class Registry:
         """Inscrit une instance et crée son arborescence et sa base. L'identifiant est figé : c'est le nom de son
         dossier. Un dossier déjà présent sous ce nom est refusé, pour ne jamais adopter des fichiers inconnus."""
         if not INSTANCE_ID.match(instance_id or ""):
-            raise RegistryError("identifiant invalide : 2 à 32 caractères, minuscules, chiffres et tirets")
+            raise RegistryError("identifiant invalide : 2 à 32 caractères, minuscules, chiffres et tirets", 422)
         if self.get(instance_id) is not None:
             raise RegistryError(f"l'instance {instance_id!r} existe déjà")
         base = self.instances / instance_id
@@ -66,11 +71,25 @@ class Registry:
         inst.db.dispose()
         return record
 
+    def rename(self, instance_id: str, name: str) -> InstanceRecord:
+        """Change le nom affiché ; l'identifiant, lui, est figé."""
+        if not name.strip():
+            raise RegistryError("le nom de l'instance ne peut pas être vide", 422)
+        with self.core.session() as s:
+            record = s.get(InstanceRecord, instance_id)
+            if record is None:
+                raise RegistryError(f"instance inconnue : {instance_id!r}", 404)
+            record.name = name.strip()
+            return record
+
 
 def open_core(settings: Settings) -> Database:
-    """La base commune, migrée au passage."""
+    """La base commune, migrée au passage. La console et Galadriel l'ouvrent tous les deux et peuvent démarrer en même
+    temps : un verrou de fichier empêche de jouer deux fois la même migration."""
     core = Database(settings.core_url, "core")
-    core.upgrade()
+    with (settings.core_db.parent / "core.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        core.upgrade()
     return core
 
 

@@ -1,0 +1,55 @@
+/* Console : même thème que Galadriel, palette bleu acier (docs/architecture.md), pour ne jamais la confondre avec une
+   instance. Chargée après theme.css, seulement dans console.html. */
+:root {
+  --bg: #0c1117;
+  --surface: #101720;
+  --card: #131c26;
+  --field: #18222e;
+  --active: #1f2c3a;
+  --line: #1f2a36;
+  --line-2: #243140;
+  --line-3: #2d3c4d;
+  --text: #e6edf4;
+  --text-2: #b3c0ce;
+  --muted: #93a3b4;
+  --accent: #6cb6e3;
+  --accent-bg: #142a3a;
+  --accent-ink: #06141f;
+}
+.brand-badge { padding: 3px 10px; border-radius: 12px; background: var(--accent-bg); color: var(--accent); font-size: 12px; font-weight: 600; letter-spacing: 0; }
+.cs-brand { width: auto; }
+.cs-spacer { flex: 1; }
+.page .notice { margin: 0; }
+.notice code { background: var(--field); padding: 1px 6px; border-radius: 5px; overflow-wrap: anywhere; }
+.page .cs-next { margin-top: -8px; font-size: 14px; }
+
+.cs-columns { display: flex; align-items: flex-start; gap: 24px; flex-wrap: wrap; }
+.cs-panel { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.cs-list { flex: 999 1 760px; min-width: 0; overflow: hidden; }
+.cs-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 14px 20px; border-bottom: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+.cs-scroll { overflow-x: auto; }
+.cs-table { min-width: 1080px; }
+.cs-table .acc-badge, .cs-name .hint { white-space: nowrap; }
+.cs-table th { padding: 10px 12px; }
+.cs-table td { padding: 14px 12px; }
+.cs-table th:first-child, .cs-table td:first-child { padding-left: 20px; }
+.cs-table th:last-child, .cs-table td:last-child { padding-right: 20px; }
+.cs-table tbody tr:first-child td { border-top: 0; }
+.cs-table .acts .btn.small { padding: 0 10px; }
+.cs-table .acts .hint { white-space: normal; }
+.cs-name { display: flex; align-items: center; gap: 12px; }
+.cs-initial { width: 30px; height: 30px; flex: none; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; background: var(--accent-bg); color: var(--accent); font-size: 13px; font-weight: 700; }
+.cs-bar { height: 4px; margin-top: 6px; border-radius: 2px; background: var(--line-2); overflow: hidden; }
+.cs-bar span { display: block; height: 100%; min-width: 2px; background: var(--accent); }
+.cs-ok { background: #16281e; color: #7fd1a0; font-weight: 600; }
+
+.cs-form { flex: 1 1 400px; max-width: 480px; padding: 22px; }
+.cs-form .auth-form { max-width: none; }
+.cs-form h2 { margin: 0; font-size: 20px; letter-spacing: -0.01em; }
+.cs-form h3 { margin: 6px 0 0; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.cs-form input { width: 100%; min-width: 0; }
+.cs-form .hint { overflow-wrap: anywhere; }
+.cs-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end; }
+.cs-form .cs-note { padding: 12px 14px; font-size: 12px; color: var(--muted); }
+.cs-foot { display: flex; justify-content: flex-end; gap: 8px; padding-top: 16px; border-top: 1px solid var(--line); }
+@media (max-width: 1300px) { .cs-form { max-width: none; } }
