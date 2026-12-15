@@ -3,7 +3,7 @@ import { auth, authMessage, type Me, type Profile } from "./api";
 import { useAuth } from "./AuthProvider";
 import { ScopeEditor } from "./ScopeEditor";
 
-const PROFILE_LABEL: Record<Profile, string> = { admin: "Administrateur", viewer: "Lecteur", superadmin: "Superadmin" };
+const PROFILE_LABEL: Record<Profile, string> = { admin: "Administrateur", viewer: "Lecteur" };
 const when = (iso: string | null) => (iso ? new Date(iso + "Z").toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : "Jamais");
 
 /** Mot de passe temporaire, affiché une seule fois. */
@@ -47,10 +47,9 @@ function Temp({ username, password, onClose }: { username: string; password: str
   );
 }
 
-/** Page Administration › Comptes (admin : tout ; superadmin : liste, création, réinitialisation). */
+/** Page Administration › Comptes : les comptes de cette instance (admin). */
 export function Accounts() {
   const me = useAuth().user;
-  const full = me.profile === "admin";
   const [users, setUsers] = useState<Me[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [temp, setTemp] = useState<{ username: string; password: string } | null>(null);
@@ -108,6 +107,7 @@ export function Accounts() {
                 <td>
                   <div className="who">{u.name || u.username}</div>
                   {u.name && <div className="hint">{u.username}</div>}
+                  {u.email && <div className="hint">{u.email}</div>}
                 </td>
                 <td><span className={`acc-badge is-${u.profile}`}>{PROFILE_LABEL[u.profile]}</span></td>
                 <td>{when(u.last_login_at)}</td>
@@ -125,10 +125,10 @@ export function Accounts() {
                     </>
                   ) : (
                     <>
-                      {full && u.profile === "viewer" && <button className="btn small" onClick={() => setScoping(scoping === u.id ? null : u.id)}>Périmètre</button>}
-                      {full && <button className="btn small" onClick={() => setEditing(u.id)}>Modifier</button>}
+                      {u.profile === "viewer" && <button className="btn small" onClick={() => setScoping(scoping === u.id ? null : u.id)}>Périmètre</button>}
+                      <button className="btn small" onClick={() => setEditing(u.id)}>Modifier</button>
                       <button className="btn small" onClick={() => setConfirm({ id: u.id, what: "reset" })}>Réinitialiser</button>
-                      {full && u.id !== me.id && <button className="btn small danger" onClick={() => setConfirm({ id: u.id, what: "delete" })}>Supprimer</button>}
+                      {u.id !== me.id && <button className="btn small danger" onClick={() => setConfirm({ id: u.id, what: "delete" })}>Supprimer</button>}
                     </>
                   )}
                 </td>
@@ -148,22 +148,25 @@ export function Accounts() {
   );
 }
 
-function NewUser({ busy, onCreate }: { busy: boolean; onCreate: (b: { username: string; name?: string; profile: Profile }) => void }) {
+function NewUser({ busy, onCreate }: { busy: boolean; onCreate: (b: { username: string; name?: string; email?: string; profile: Profile }) => void }) {
   const [username, setUsername] = useState("");
   const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
   const [profile, setProfile] = useState<Profile>("viewer");
   return (
     <form
       className="acc-new"
       onSubmit={(e) => {
         e.preventDefault();
-        onCreate({ username, name: name || undefined, profile });
+        onCreate({ username, name: name || undefined, email: email || undefined, profile });
         setUsername("");
         setName("");
+        setEmail("");
       }}
     >
       <label>Identifiant<input value={username} onChange={(e) => setUsername(e.target.value)} autoCapitalize="none" required /></label>
       <label>Nom<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Facultatif" /></label>
+      <label>E-mail<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Facultatif" autoCapitalize="none" /></label>
       <label>
         Profil
         <select className="select" aria-label="Profil" value={profile} onChange={(e) => setProfile(e.target.value as Profile)}>
@@ -176,15 +179,17 @@ function NewUser({ busy, onCreate }: { busy: boolean; onCreate: (b: { username: 
   );
 }
 
-function EditRow({ user, busy, onSave, onCancel }: { user: Me; busy: boolean; onSave: (b: { username: string; name: string; profile: Profile }) => void; onCancel: () => void }) {
+function EditRow({ user, busy, onSave, onCancel }: { user: Me; busy: boolean; onSave: (b: { username: string; name: string; email: string; profile: Profile }) => void; onCancel: () => void }) {
   const [username, setUsername] = useState(user.username);
   const [name, setName] = useState(user.name ?? "");
+  const [email, setEmail] = useState(user.email ?? "");
   const [profile, setProfile] = useState<Profile>(user.profile);
   return (
     <tr className="editing">
       <td>
         <input aria-label="Identifiant" value={username} onChange={(e) => setUsername(e.target.value)} autoCapitalize="none" />
         <input aria-label="Nom" value={name} onChange={(e) => setName(e.target.value)} placeholder="Nom" />
+        <input aria-label="E-mail" type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="E-mail" autoCapitalize="none" />
       </td>
       <td>
         <select className="select" aria-label="Profil" value={profile} onChange={(e) => setProfile(e.target.value as Profile)}>
@@ -195,7 +200,7 @@ function EditRow({ user, busy, onSave, onCancel }: { user: Me; busy: boolean; on
       </td>
       <td colSpan={2} />
       <td className="acts">
-        <button className="btn small primary" disabled={busy} onClick={() => onSave({ username, name, profile })}>Enregistrer</button>
+        <button className="btn small primary" disabled={busy} onClick={() => onSave({ username, name, email, profile })}>Enregistrer</button>
         <button className="btn small" onClick={onCancel}>Annuler</button>
       </td>
     </tr>

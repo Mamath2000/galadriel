@@ -37,8 +37,8 @@ export function Login({ status, onLogin }: { status: AuthStatus | null; onLogin:
         <h1>Connexion</h1>
         {status?.no_accounts && (
           <p className="notice">
-            Premier démarrage : aucun compte n'existe. Connectez-vous avec <strong>superadmin</strong> et le mot de passe affiché une
-            fois dans les journaux du serveur (<code>docker compose logs galadriel</code>), puis créez les comptes.
+            Cette photothèque n'a encore aucun compte. Son propriétaire est créé par le gestionnaire du serveur, depuis la
+            console de gestion des instances.
           </p>
         )}
         {insecure && (

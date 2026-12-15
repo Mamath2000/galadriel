@@ -3,12 +3,13 @@ services:
     build: .
     ports:
       - "8000:8000"
+    environment:
+      # Instance servie, créée d'abord par la console :
+      #   docker compose run --rm galadriel python -m app.console create-instance <id> --owner <compte>
+      GALADRIEL_INSTANCE: ${GALADRIEL_INSTANCE:?créer une instance puis renseigner GALADRIEL_INSTANCE dans .env}
     volumes:
-      - ./data/inbox:/data/inbox     # scans reçus (alimenté par Syncthing)
-      - ./data/state:/data/state     # base SQLite, miniatures, sauvegardes
-      - ./data/library:/data/library # bibliothèque de photos (référence)
-      - ./data/atelier:/data/atelier # atelier d'import : lots en cours, JSON par photo, plan des groupes
-      - ./data/archive:/data/archive # originaux, RAW et JSON après export
+      # console/core.db (registre, comptes), shared/geonames/, instances/<id>/{library,inbox,atelier,archive,state}
+      - ./data:/data
     restart: unless-stopped
 
   # Réception des scans depuis le téléphone (Syncthing-Fork sur Android).
@@ -20,5 +21,5 @@ services:
       - "22000:22000/udp"
     volumes:
       - ./data/syncthing:/var/syncthing/config
-      - ./data/inbox:/var/syncthing/inbox
+      - ./data/instances/${GALADRIEL_INSTANCE}/inbox:/var/syncthing/inbox
     restart: unless-stopped

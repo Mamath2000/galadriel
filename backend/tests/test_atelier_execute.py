@@ -21,8 +21,8 @@ LOT = "2026-11-28 14:05"
 CORNERS = [[0.125, 0.122], [0.875, 0.122], [0.875, 0.878], [0.125, 0.878]]  # cadre de make_slide
 
 
-def put(settings, lot, name, maker=make_scan, **data):
-    d = settings.atelier / lot
+def put(paths, lot, name, maker=make_scan, **data):
+    d = paths.atelier / lot
     d.mkdir(parents=True, exist_ok=True)
     maker(d / f"{name}.jpg")
     if data:
@@ -52,12 +52,12 @@ def meta(path):
     return json.loads(out.stdout)[0]
 
 
-def test_export_group(client, settings):
+def test_export_group(paths, client, settings):
     a = put(
-        settings, LOT, "a", make_slide, state="checked", corners=CORNERS, rotate=90, bw=True, description="Sur la jetée"
+        paths, LOT, "a", make_slide, state="checked", corners=CORNERS, rotate=90, bw=True, description="Sur la jetée"
     )
     b = put(
-        settings,
+        paths,
         LOT,
         "b",
         state="checked",
@@ -65,8 +65,8 @@ def test_export_group(client, settings):
         place="Quiberon",
         tags=[{"category": "person", "name": "Paul"}, {"category": "theme", "name": "plage"}],
     )
-    c = put(settings, LOT, "c")  # à vérifier : reste dans l'atelier et dans le groupe
-    put(settings, LOT, "d")  # hors groupe
+    c = put(paths, LOT, "c")  # à vérifier : reste dans l'atelier et dans le groupe
+    put(paths, LOT, "d")  # hors groupe
     g = group(
         client,
         [b, a],
@@ -74,9 +74,9 @@ def test_export_group(client, settings):
         geo={"lat": 47.48, "lon": -3.12, "id": 2979683},
         tags=[{"category": "theme", "name": "vacances"}, {"name": "Plage"}],
     )
-    plan = json.loads((settings.atelier / "plan.json").read_text())
+    plan = json.loads((paths.atelier / "plan.json").read_text())
     plan["groups"][0]["photos"].append(f"{LOT}/c")  # repassée à vérifier après le regroupement
-    (settings.atelier / "plan.json").write_text(json.dumps(plan))
+    (paths.atelier / "plan.json").write_text(json.dumps(plan))
 
     pre = client.get("/api/atelier/execute/preview", params={"group": g["id"]}).json()
     assert pre["ready"] == []  # une photo à vérifier : le groupe n'est pas prêt
@@ -94,7 +94,7 @@ def test_export_group(client, settings):
     ]
     assert res["failed"] == [] and st["warnings"] == []
 
-    folder = settings.library / "1987" / "1987-07-xx - Vacances"
+    folder = paths.library / "1987" / "1987-07-xx - Vacances"
     first, second = folder / "1987-07-xx - Vacances - 001.jpg", folder / "1987-07-xx - Vacances - 002.jpg"
     m = meta(first)
     assert "EXIF:Model" not in m  # EXIF du téléphone effacé
@@ -122,11 +122,11 @@ def test_export_group(client, settings):
         assert {t.name for t in rows[0].tags} == {"vacances", "Plage", "Paul"}
         assert {t.name for t in rows[1].tags} == {"vacances", "Plage"}
         assert (round(rows[1].lat, 4), round(rows[1].lon, 4)) == (47.48, -3.12) and rows[0].lat is None
-    assert (settings.thumbs / rows[0].uid[:2] / f"{rows[0].uid}-320.webp").is_file()
+    assert (paths.thumbs / rows[0].uid[:2] / f"{rows[0].uid}-320.webp").is_file()
 
     # Archive : originaux et JSON ; l'atelier garde la photo à vérifier et celle hors groupe.
-    assert sorted(p.name for p in (settings.archive / LOT).iterdir()) == ["a.jpg", "a.json", "b.jpg", "b.json"]
-    assert sorted(p.name for p in (settings.atelier / LOT).iterdir()) == ["c.jpg", "d.jpg"]
+    assert sorted(p.name for p in (paths.archive / LOT).iterdir()) == ["a.jpg", "a.json", "b.jpg", "b.json"]
+    assert sorted(p.name for p in (paths.atelier / LOT).iterdir()) == ["c.jpg", "d.jpg"]
     plan = client.get("/api/atelier/plan").json()["groups"]
     assert len(plan) == 1 and plan[0]["photos"] == [c] and plan[0]["first"] == 3
 
@@ -137,23 +137,23 @@ def ordered(db):
         return [p.rel_path.rsplit(" - ", 1)[1] for p in s.scalars(select(Photo).order_by(Photo.taken_at, Photo.id))]
 
 
-def test_same_date_order_follows_file_name(client, settings, tmp_path):
-    ids = [put(settings, LOT, n, state="checked") for n in ("z", "y", "x")]
+def test_same_date_order_follows_file_name(paths, client, settings, tmp_path):
+    ids = [put(paths, LOT, n, state="checked") for n in ("z", "y", "x")]
     g = group(client, ids)
     run(client, [g["id"]])
     assert ordered(client.app.state.db) == ["001.jpg", "002.jpg", "003.jpg"]  # index mis à jour directement
     db = Database(f"sqlite:///{tmp_path / 'fresh.db'}")
     db.upgrade()
-    Scanner(db, settings.library, tmp_path / "thumbs", make_thumbs=False).scan()
+    Scanner(db, paths.library, tmp_path / "thumbs", make_thumbs=False).scan()
     assert ordered(db) == ["001.jpg", "002.jpg", "003.jpg"]  # index reconstruit
 
 
-def test_numbering_continues(client, settings):
-    folder = settings.library / "1987" / "1987-07-xx - Vacances"
+def test_numbering_continues(paths, client, settings):
+    folder = paths.library / "1987" / "1987-07-xx - Vacances"
     folder.mkdir(parents=True)
     make_scan(folder / "1987-07-xx - Vacances - 004.jpg")
     make_scan(folder / "autre.jpg")
-    g = group(client, [put(settings, LOT, "a", state="checked")])
+    g = group(client, [put(paths, LOT, "a", state="checked")])
     pre = client.get("/api/atelier/execute/preview").json()
     assert pre["ready"] == [g["id"]] and pre["groups"][0]["exists"] is True and pre["groups"][0]["first"] == 5
     st = run(client)
@@ -161,14 +161,14 @@ def test_numbering_continues(client, settings):
     assert client.get("/api/atelier/plan").json()["groups"] == []  # groupe exporté : retiré du plan
 
 
-def test_ready_groups_and_discarded(client, settings):
-    a = put(settings, LOT, "a", state="checked")
-    put(settings, LOT, "x", state="discarded")
+def test_ready_groups_and_discarded(paths, client, settings):
+    a = put(paths, LOT, "a", state="checked")
+    put(paths, LOT, "x", state="discarded")
     other = "2026-11-29 09:00"
-    b = put(settings, other, "b", state="checked")
-    put(settings, other, "y", state="discarded")
-    put(settings, other, "t")  # lot pas fini : ses écartées restent
-    (settings.atelier / LOT / "notes.txt").write_text("non pris en charge")
+    b = put(paths, other, "b", state="checked")
+    put(paths, other, "y", state="discarded")
+    put(paths, other, "t")  # lot pas fini : ses écartées restent
+    (paths.atelier / LOT / "notes.txt").write_text("non pris en charge")
     from app.atelier.inbox import lot_id
 
     ids = [p["id"] for p in client.get(f"/api/atelier/lots/{lot_id(LOT)}").json()["photos"]]
@@ -182,22 +182,22 @@ def test_ready_groups_and_discarded(client, settings):
     assert pre["discarded"] == [{"lot": LOT, "count": 1}] and pre["total"] == 2
     st = run(client)
     assert st["discarded"] == 1 and st["lots_removed"] == [LOT]
-    assert not (settings.atelier / LOT).exists()
-    assert sorted(p.name for p in (settings.archive / LOT).iterdir()) == [
+    assert not (paths.atelier / LOT).exists()
+    assert sorted(p.name for p in (paths.archive / LOT).iterdir()) == [
         "a.jpg",
         "a.json",
         "notes.txt",
         "x.jpg",
         "x.json",
     ]
-    assert sorted(p.name for p in (settings.atelier / other).iterdir()) == ["t.jpg", "y.jpg", "y.json"]
+    assert sorted(p.name for p in (paths.atelier / other).iterdir()) == ["t.jpg", "y.jpg", "y.json"]
     assert [g["label"] for g in client.get("/api/atelier/plan").json()["groups"]] == ["Vide"]
-    assert LOT not in json.loads((settings.atelier / "plan.json").read_text())["lots"]  # ordre du lot retiré
+    assert LOT not in json.loads((paths.atelier / "plan.json").read_text())["lots"]  # ordre du lot retiré
 
 
-def test_failed_photo_stays(client, settings, monkeypatch):
-    a = put(settings, LOT, "a", state="checked")
-    b = put(settings, LOT, "b", state="checked")
+def test_failed_photo_stays(paths, client, settings, monkeypatch):
+    a = put(paths, LOT, "a", state="checked")
+    b = put(paths, LOT, "b", state="checked")
     g = group(client, [a, b])
     real = execute.render
 
@@ -210,9 +210,9 @@ def test_failed_photo_stays(client, settings, monkeypatch):
     st = run(client, [g["id"]])
     assert st["groups"][0]["failed"] == [{"id": a, "name": "a", "error": "image tronquée"}]
     assert st["groups"][0]["exported"][0]["file"] == "1987-07-xx - Vacances - 001.jpg"
-    assert (settings.atelier / LOT / "a.jpg").is_file() and (settings.atelier / LOT / "a.json").is_file()
+    assert (paths.atelier / LOT / "a.jpg").is_file() and (paths.atelier / LOT / "a.json").is_file()
     assert client.get(f"/api/atelier/groups/{g['id']}").json()["group"]["photos"] == [a]
-    assert not list((settings.library / "1987" / "1987-07-xx - Vacances").glob(".*"))  # pas de fichier temporaire
+    assert not list((paths.library / "1987" / "1987-07-xx - Vacances").glob(".*"))  # pas de fichier temporaire
 
 
 def test_never_overwrites(tmp_path):
@@ -224,13 +224,13 @@ def test_never_overwrites(tmp_path):
     assert dest.read_bytes() == b"old"
 
 
-def test_refusals(client, settings):
+def test_refusals(paths, client, settings):
     assert client.post("/api/atelier/execute", json={"groups": None}).status_code == 422  # rien à exporter
     assert client.post("/api/atelier/execute", json={"groups": ["inconnu0"]}).status_code == 404
-    g = group(client, [put(settings, LOT, "a", state="checked")])
-    with write_lock(settings.library):  # scan ou écriture en cours
+    g = group(client, [put(paths, LOT, "a", state="checked")])
+    with write_lock(paths.library):  # scan ou écriture en cours
         assert client.post("/api/atelier/execute", json={"groups": [g["id"]]}).status_code == 409
-    (settings.atelier / "plan.json").write_text("{")
+    (paths.atelier / "plan.json").write_text("{")
     assert client.get("/api/atelier/execute/preview").status_code == 409
 
 
@@ -239,33 +239,33 @@ def test_status_before_any_run(settings):
     assert client.get("/api/atelier/execute").json() == {"running": False, "status": None}
 
 
-def test_render_flip(settings):
+def test_render_flip(paths, settings):
     """Miroir horizontal appliqué après la rotation : un coin rouge en haut à gauche passe en haut à droite."""
     from app.atelier import Atelier
 
-    lot = settings.atelier / LOT
+    lot = paths.atelier / LOT
     lot.mkdir(parents=True)
     img = Image.new("RGB", (40, 20), (0, 0, 0))
     img.putpixel((0, 0), (255, 0, 0))
     img.save(lot / "f.png")
     (lot / "f.json").write_text(json.dumps({"version": 1, "flip": True}))
-    out = execute.render(Atelier(settings.atelier).photo(f"{LOT}/f"))
+    out = execute.render(Atelier(paths.atelier).photo(f"{LOT}/f"))
     assert out.getpixel((39, 0)) == (255, 0, 0) and out.getpixel((0, 0)) == (0, 0, 0)
     (lot / "f.json").write_text(json.dumps({"version": 1, "flip": True, "rotate": 180}))  # miroir vertical
-    out = execute.render(Atelier(settings.atelier).photo(f"{LOT}/f"))
+    out = execute.render(Atelier(paths.atelier).photo(f"{LOT}/f"))
     assert out.getpixel((0, 19)) == (255, 0, 0)
 
 
-def test_export_develops_the_raw_with_its_settings(settings):
+def test_export_develops_the_raw_with_its_settings(paths, settings):
     from conftest import make_linear_dng
 
     from app.atelier import Atelier
 
-    d = settings.atelier / LOT
+    d = paths.atelier / LOT
     d.mkdir(parents=True, exist_ok=True)
     make_linear_dng(d / "r.dng")
     (d / "r.json").write_text(json.dumps({"version": 1, "state": "checked", "raw": {"exposure": 1.5}}))
     plain, _ = execute.load_image_ex(d / "r.dng")
-    (entry,) = Atelier(settings.atelier).photos(LOT)
+    (entry,) = Atelier(paths.atelier).photos(LOT)
     lit = execute.render(entry)
     assert lit.convert("L").resize((1, 1)).getpixel((0, 0)) > plain.convert("L").resize((1, 1)).getpixel((0, 0))

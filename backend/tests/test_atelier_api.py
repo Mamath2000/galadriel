@@ -11,8 +11,8 @@ LOT = "2026-11-28 14:05"
 
 
 @pytest.fixture
-def lot(settings):
-    d = settings.atelier / LOT
+def lot(paths, settings):
+    d = paths.atelier / LOT
     d.mkdir(parents=True)
     make_scan(d / "a.jpg", size=(600, 450))
     make_linear_dng(d / "a.dng")
@@ -97,8 +97,8 @@ def test_patch_unreadable_json_is_kept(client, lot):
     assert client.patch("/api/atelier/photos/0123456789abcdef", json={"bw": True}).status_code == 404
 
 
-def test_discard_removes_from_group_and_group_values(client, lot, settings):
-    atelier = Atelier(settings.atelier)
+def test_discard_removes_from_group_and_group_values(paths, client, lot, settings):
+    atelier = Atelier(paths.atelier)
     g = Group(date=PartialDate(year=1987, month=12), label="Noël", place="Bourges", photos=[f"{LOT}/a", f"{LOT}/b"])
     atelier.write_plan(atelier.read_plan().model_copy(update={"groups": [g]}))
     # Date et lieu égaux à ceux du groupe : non répétés dans le JSON.
@@ -109,12 +109,12 @@ def test_discard_removes_from_group_and_group_values(client, lot, settings):
     assert atelier.read_plan().groups[0].photos == [f"{LOT}/b"]
 
 
-def test_thumb_image_detect(client, lot, settings):
+def test_thumb_image_detect(paths, client, lot, settings):
     r = client.get(f"/api/atelier/photos/{pid('b')}/thumb")
     assert r.status_code == 200 and r.headers["content-type"] == "image/webp"
     r = client.get(f"/api/atelier/photos/{pid('b')}/image")
     assert r.status_code == 200 and r.headers["x-galadriel-source"] == "image"
-    assert list((settings.data / "atelier-previews").rglob("*.jpg"))
+    assert list((paths.state / "atelier-previews").rglob("*.jpg"))
     corners = client.post(f"/api/atelier/photos/{pid('b')}/detect?mode=paper").json()["corners"]
     assert corners and len(corners) == 4 and all(0 <= c <= 1 for pt in corners for c in pt)
     assert client.post(f"/api/atelier/photos/{pid('b')}/detect?mode=x").status_code == 422
@@ -151,12 +151,12 @@ def test_tags(client, lot):
     ]
 
 
-def test_plan_unreadable(client, lot, settings):
-    (settings.atelier / "plan.json").write_text("{")
+def test_plan_unreadable(paths, client, lot, settings):
+    (paths.atelier / "plan.json").write_text("{")
     assert client.get("/api/atelier/lots").json()["plan_error"]
     assert client.patch(f"/api/atelier/photos/{pid('a')}", json={"bw": True}).status_code == 200
     assert client.patch(f"/api/atelier/photos/{pid('a')}", json={"state": "discarded"}).status_code == 409
-    assert (settings.atelier / "plan.json").read_text() == "{"
+    assert (paths.atelier / "plan.json").read_text() == "{"
 
 
 # --- développement RAW (homelab#388) ----------------------------------------------------------------------------------

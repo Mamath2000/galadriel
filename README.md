@@ -9,13 +9,13 @@ puis **range par groupe dans des répertoires** que PhotoPrism ou Nextcloud inde
 ## Fonctionnement
 
 ```
-Téléphone ──Syncthing──► data/inbox ──► atelier (trier, retoucher, regrouper)
+Téléphone ──Syncthing──► boîte d'arrivée ──► atelier (trier, retoucher, regrouper)
                                            │ exécution du plan
                                            ├──► data/library/<année>/<groupe>/*.jpg ──► PhotoPrism / Nextcloud
                                            └──► data/archive (originaux, RAW, JSON)
 ```
 
-- **Atelier** : les lots déposés dans `data/inbox` sont triés en mosaïque (sens, ordre, mise de côté), retouchés photo par photo (cadre, couleurs, tags), puis regroupés avant exécution du plan.
+- **Atelier** : les lots déposés dans la boîte d'arrivée sont triés en mosaïque (sens, ordre, mise de côté), retouchés photo par photo (cadre, couleurs, tags), puis regroupés avant exécution du plan.
 - **Rendu** : recadrage libre ou à proportion fixe, rotation, noir et blanc et développement des RAW pris en charge.
 - **Métadonnées** : l'EXIF du téléphone est effacé ; date, lieu, description et tags sont écrits en XMP puis relus.
 - **Bibliothèque** : les JPEG finaux sont numérotés selon l'ordre du groupe et indexés directement.
@@ -29,20 +29,28 @@ Téléphone ──Syncthing──► data/inbox ──► atelier (trier, retouc
 
 ```bash
 cp .env.example .env
-docker compose up -d --build
+docker compose build
+docker compose run --rm galadriel python -m app.console create-instance famille --owner alice
+# GALADRIEL_INSTANCE=famille dans .env, puis
+docker compose up -d
 ```
 
+Il n'y a pas d'instance par défaut : la console crée l'instance et son propriétaire, dont le mot de passe temporaire
+n'est affiché qu'une fois.
+
 L'interface est sur le port 8000 ; l'administration de Syncthing sur le port 8384.
-Sur Android, utilisez **Syncthing-Fork** et partagez le dossier de scans vers `data/inbox`.
+Sur Android, utilisez **Syncthing-Fork** et partagez le dossier de scans vers `data/instances/<id>/inbox`.
 
 ## Développement
 
 Prérequis : Python ≥ 3.11, Node.js ≥ 22, `exiftool` (`sudo apt install libimage-exiftool-perl`), GNU Make.
 
 ```bash
-make install   # venv Python (backend/.venv) + npm ci
-make demo      # 3 scans fictifs dans data/inbox (ou déposez vos propres scans, DNG compris)
-make dev       # API (rechargement auto) + interface ; Ctrl-C arrête tout
+make install                              # venv Python (backend/.venv) + npm ci
+make instance-create ID=essai OWNER=moi   # crée une instance de test et son propriétaire
+echo 'INSTANCE := essai' >> .env.local    # instance servie en développement
+make demo                                 # 3 scans fictifs dans sa boîte d'arrivée (ou vos propres scans, DNG compris)
+make dev                                  # API (rechargement auto) + interface ; Ctrl-C arrête tout
 ```
 
 L'API écoute sur le port 8000 et l'interface sur le 5173. Pour les changer, créez un `.env.local` (gitignoré) :

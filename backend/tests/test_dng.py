@@ -6,8 +6,8 @@ from app import dng, images
 
 
 @pytest.fixture
-def jxl_dng(settings):
-    lot = settings.atelier / "2026-11-28 14:05"
+def jxl_dng(paths, settings):
+    lot = paths.atelier / "2026-11-28 14:05"
     lot.mkdir(parents=True, exist_ok=True)
     return make_linear_dng(lot / "s25.dng")
 

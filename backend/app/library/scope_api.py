@@ -7,8 +7,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 
 from ..audit import record
+from ..auth.service import AuthError, AuthService
 from ..db import Database
-from ..db.models import Folder, Photo, PhotoTag, Tag, User, UserProfile, UserScope
+from ..db.core import User, UserProfile
+from ..db.models import Folder, Photo, PhotoTag, Tag, UserScope
 from .scope import Scope, Scopes
 
 
@@ -17,7 +19,7 @@ class ScopeBody(BaseModel):
     tags: list[int] = Field(default=[], max_length=500)
 
 
-def create_router(db: Database, scopes: Scopes) -> APIRouter:
+def create_router(db: Database, scopes: Scopes, auth: AuthService) -> APIRouter:
     r = APIRouter(tags=["périmètres"])
 
     def describe(user: User) -> dict:
@@ -43,12 +45,10 @@ def create_router(db: Database, scopes: Scopes) -> APIRouter:
         return s.scalar(select(func.count()).select_from(Photo).where(*scope.where(s))) or 0
 
     def viewer(user_id: int) -> User:
-        with db.session() as s:
-            u = s.get(User, user_id)
-            if u is None or u.profile is UserProfile.SUPERADMIN:
-                raise HTTPException(404, "user_not_found")
-            s.expunge(u)
-            return u
+        try:
+            return auth.get_user(user_id)  # un compte de l'instance, sinon 404
+        except AuthError as e:
+            raise HTTPException(e.status, e.code) from None
 
     @r.get("/api/users/{user_id}/scope")
     def get_scope(user_id: int):

@@ -5,16 +5,17 @@ explicite, et `tests/test_auth_policy.py` échoue tant qu'une route de l'API n'e
 
 Niveaux :
   public    sans session : santé, connexion, état de l'authentification
-  session   tout compte connecté (le superadmin aussi) : son compte, son mot de passe, ses sessions
+  session   tout compte connecté : son compte, son mot de passe, ses sessions
   shared    un partage : la garde du partage décide (compte nommé, administrateur ou cookie d'un lien secret)
-  viewer    lecture de la bibliothèque : `viewer` et `admin` (jamais le superadmin)
-  accounts  gestion des comptes : `admin` et `superadmin`
+  viewer    lecture de la bibliothèque : `viewer` et `admin`
+  accounts  gestion des comptes de l'instance : `admin`
   admin     tout le reste : `admin` seulement (écritures, atelier, originaux, modification et suppression de comptes)
 
-Profils :
+Profils (rôles propriétaire, opérateur, lecteur : homelab#460) :
   admin       tout ce qui est classé
   viewer      lecture seule de la bibliothèque (consultation), ni atelier ni originaux ni comptes
-  superadmin  compte du premier démarrage : liste, création et réinitialisation des comptes seulement
+
+La gestion des instances n'est pas ici : elle appartient à la console, une autre application (docs/architecture.md).
 """
 
 from __future__ import annotations
@@ -178,7 +179,7 @@ def authorize(profile: str, method: str, route: str) -> bool:
     if level in ("public", "session", "shared"):
         return True
     if level == "accounts":
-        return profile in ("admin", "superadmin")
+        return profile == "admin"
     if level == "viewer":
         return profile in ("admin", "viewer")
     return profile == "admin"

@@ -18,8 +18,8 @@ from app.service import photo_id
 
 
 @pytest.fixture
-def app_client(settings):
-    settings.library.mkdir(parents=True)
+def app_client(paths, settings):
+    paths.library.mkdir(parents=True, exist_ok=True)
     app = create_app(settings)
     db = app.state.db
     with db.session() as s:
@@ -109,13 +109,13 @@ def test_bad_cursor(app_client):
     assert client.get("/api/library/photos?cursor=pas-un-curseur").status_code == 422
 
 
-def test_thumbnails_cached(app_client):
+def test_thumbnails_cached(paths, app_client):
     client, settings = app_client
     with client.app.state.db.session() as s:
         uid = s.scalar(select(Photo.uid).where(Photo.rel_path == "1985/a.jpg"))
     url = f"/api/library/photos/{uid}/thumb/320"
     assert client.get(url).status_code == 404  # pas encore générée
-    out = thumbs.thumb_path(settings.thumbs, uid, 320)
+    out = thumbs.thumb_path(paths.thumbs, uid, 320)
     out.parent.mkdir(parents=True)
     Image.new("RGB", (32, 24)).save(out, "WEBP")
     r = client.get(url)
@@ -141,8 +141,8 @@ def _jpg(path, *exif_args, fmt="JPEG"):
 
 
 @pytest.fixture
-def scanned(settings):
-    lib = settings.library
+def scanned(paths, settings):
+    lib = paths.library
     _jpg(lib / "1977" / "1977 - Noël" / "a.jpg", "-DateTimeOriginal=1977:01:01 12:00:00", "-XMP:Subject=Sapin")
     _jpg(
         lib / "1977" / "1977 - Noël" / "b.jpg",
@@ -156,7 +156,7 @@ def scanned(settings):
     _jpg(lib / "vrac" / "x.jpg")
     (lib / "vrac" / "x.dng").write_bytes(b"raw")
     app = create_app(settings)
-    Scanner(app.state.db, lib, settings.thumbs, make_thumbs=False).scan()
+    Scanner(app.state.db, lib, paths.thumbs, make_thumbs=False).scan()
     with app.state.db.session() as s:
         paul = s.scalar(select(Tag).where(Tag.name == "Paul"))
         s.add(Album(name="Paul", match=AlbumMatch.ANY, tags=[paul]))
@@ -243,7 +243,7 @@ def test_photo_detail(scanned):
 
 
 @needs_exiftool
-def test_image_and_original(scanned, settings):
+def test_image_and_original(paths, scanned, settings):
     jpg = uid_of(scanned, "1985/d.jpg")
     r = scanned.get(f"/api/library/photos/{jpg}/image")
     assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
@@ -254,7 +254,7 @@ def test_image_and_original(scanned, settings):
     tif = uid_of(scanned, "1985/scan.tif")
     r = scanned.get(f"/api/library/photos/{tif}/image")  # TIFF : développé en JPEG une fois, puis gardé
     assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
-    assert (settings.data / "library-previews" / tif[:2] / f"{tif}.jpg").is_file()
+    assert (paths.state / "library-previews" / tif[:2] / f"{tif}.jpg").is_file()
 
     r = scanned.get(f"/api/library/photos/{jpg}/original")
     assert r.status_code == 200 and 'filename="d.jpg"' in r.headers["content-disposition"]
@@ -262,7 +262,7 @@ def test_image_and_original(scanned, settings):
     assert scanned.get(f"/api/library/photos/{x}/original?raw=true").content == b"raw"
     assert scanned.get(f"/api/library/photos/{jpg}/original?raw=true").status_code == 404
 
-    (settings.library / "1985" / "d.jpg").unlink()  # fichier disparu depuis le scan
+    (paths.library / "1985" / "d.jpg").unlink()  # fichier disparu depuis le scan
     assert scanned.get(f"/api/library/photos/{jpg}/image").status_code == 404
 
 

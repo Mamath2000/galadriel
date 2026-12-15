@@ -9,23 +9,37 @@ sidebar_position: 2
 ## Variables d'environnement
 
 Modèle : `.env.example`. Les valeurs par défaut sont celles d'un lancement local hors Docker ; l'image Docker fixe
-les chemins sous `/data`.
+la racine des données à `/data`.
 
 | Variable | Défaut | Image Docker | Rôle |
 |---|---|---|---|
-| `GALADRIEL_INBOX` | `./data/inbox` | `/data/inbox` | Boîte d'arrivée (scans bruts : DNG, JPG, HEIC…), alimentée par Syncthing |
-| `GALADRIEL_DATA` | `./data/state` | `/data/state` | État de l'application : base SQLite, miniatures (`thumbs/`), aperçus, sauvegardes JSON, lieux récents (`places.json`), fichiers GeoNames (`geonames/`) |
-| `GALADRIEL_LIBRARY` | `./data/library` | `/data/library` | Bibliothèque de photos et destination des JPEG exportés, indexée par la base |
-| `GALADRIEL_ATELIER` | `./data/atelier` | `/data/atelier` | [Atelier d'import](atelier.md) : lots en cours, JSON à côté de chaque photo, `plan.json` des groupes |
-| `GALADRIEL_ARCHIVE` | `./data/archive` | `/data/archive` | Originaux, RAW et JSON des photos exportées ou écartées, jamais modifiés |
-| `GALADRIEL_DB_URL` | vide | vide | URL SQLAlchemy de la base. Vide = SQLite dans `GALADRIEL_DATA/galadriel.db`. Exemple PostgreSQL : `postgresql+psycopg://galadriel@db/galadriel` (pilote `psycopg` à ajouter) |
+| `GALADRIEL_DATA` | `./data` | `/data` | Racine des données : base commune, lieux GeoNames et instances, voir [Répertoires](#répertoires) |
+| `GALADRIEL_INSTANCE` | vide | à fournir | Instance servie par ce processus. Obligatoire : elle doit avoir été créée par la [console](comptes.md#console) (il n'y a pas d'instance par défaut) |
 | `GALADRIEL_SESSION_IDLE_HOURS` / `GALADRIEL_SESSION_DAYS` | `12` / `7` | idem | Fin d'une session sans utilisation / fin absolue, voir [Comptes](comptes.md#sessions) |
 | `GALADRIEL_COOKIE_SECURE` | vide | vide | `true` / `false` forcent l'attribut `Secure` du cookie de session ; vide = selon la requête |
 | `GALADRIEL_TRUST_PROXY` | vide | vide | Adresse exacte du proxy inverse de confiance (`X-Forwarded-For`, `X-Forwarded-Proto`) |
 | `GALADRIEL_TRASH_DAYS` | `30` | idem | Jours pendant lesquels une suppression reste restaurable, voir [Historique et corbeille](bibliotheque.md#historique-annulation-et-corbeille) |
-| `GALADRIEL_RESET_SUPERADMIN` | vide | vide | `true` : émet au démarrage un mot de passe superadmin valable 15 min (récupération) |
 | `GALADRIEL_STATIC` | non défini | `/app/static` | Répertoire du build de l'interface, servi par l'API |
 | `GALADRIEL_API` | `http://127.0.0.1:8000` | — | Développement seulement : adresse de l'API pour le proxy de Vite |
+
+## Répertoires
+
+Tout est sous `GALADRIEL_DATA` ([Architecture multi-instance](architecture.md#données)) ; aucun chemin d'instance ne
+se règle à part.
+
+```
+GALADRIEL_DATA/
+  console/core.db              base commune : registre des instances, comptes, sessions
+  shared/geonames/             lieux GeoNames : fichiers téléchargés et geonames.db, communs à toutes les instances
+  instances/<id>/
+    library/                   bibliothèque de photos, destination des JPEG exportés, indexée par la base
+    inbox/                     boîte d'arrivée (scans bruts : DNG, JPG, HEIC…), alimentée par Syncthing
+    atelier/                   atelier d'import : lots en cours, JSON à côté de chaque photo, plan.json
+    archive/                   originaux, RAW et JSON des photos exportées ou écartées, jamais modifiés
+    state/                     galadriel.db (index de l'instance), miniatures (thumbs/), aperçus, places.json, backups/
+```
+
+Les trois bases sont en SQLite, voir [Base de données](base-de-donnees.md).
 
 ## Ports
 
@@ -42,5 +56,9 @@ override PORT := 8000
 override WEB_PORT := 5173
 ```
 
-La bibliothèque utilisée par `make dev` / `make start` se règle de la même façon (`override LIBRARY := /chemin`) ;
-par défaut c'est `data-images/` à la racine du dépôt (gitignoré).
+La racine des données et l'instance servie par `make dev` / `make start` se règlent de la même façon :
+
+```make
+DATA := /chemin/vers/data      # défaut : data/ à la racine du dépôt (gitignoré)
+INSTANCE := essai              # créée d'abord par make instance-create ID=essai OWNER=…
+```

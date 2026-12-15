@@ -10,43 +10,64 @@ from datetime import datetime
 from pathlib import Path
 
 from ..config import Settings
-from ..instance import InstancePaths
-from . import Database, backup
+from ..registry import RegistryError, served_instance
+from . import SCHEMAS, Database, backup, sqlite_url
 
 
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m app.db")
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("upgrade", help="applique les migrations (fait aussi au démarrage de l'API)")
-    sub.add_parser("check", help="vérifie que les modèles et les migrations concordent")
-    r = sub.add_parser("revision", help="génère une migration à partir des modèles")
+    sub.add_parser("upgrade", help="applique les migrations des trois bases (fait aussi au démarrage de l'API)")
+    c = sub.add_parser("check", help="vérifie que les modèles et les migrations concordent (les trois schémas)")
+    c.add_argument("--schema", choices=sorted(SCHEMAS), help="un seul schéma")
+    r = sub.add_parser("revision", help="génère une migration à partir des modèles d'un schéma")
+    r.add_argument("--schema", choices=sorted(SCHEMAS), required=True)
     r.add_argument("-m", "--message", required=True)
-    sub.add_parser("reset", help="vide la base et la recrée (développement : schéma non publié)")
-    e = sub.add_parser("export", help="exporte albums et favoris en JSON")
+    sub.add_parser("reset", help="vide la base de l'instance servie et la recrée (développement)")
+    e = sub.add_parser("export", help="exporte albums et favoris de l'instance servie en JSON")
     e.add_argument("file", nargs="?", type=Path)
-    i = sub.add_parser("import", help="réimporte albums et favoris depuis un JSON")
+    i = sub.add_parser("import", help="réimporte albums et favoris dans l'instance servie depuis un JSON")
     i.add_argument("file", type=Path)
-    sub.add_parser("rebuild", help="sauvegarde, vide, recrée, rescanne et réimporte")
+    sub.add_parser("rebuild", help="instance servie : sauvegarde, vide, recrée, rescanne et réimporte")
     args = p.parse_args(argv)
 
     settings = Settings.from_env()
-    db = Database(settings.database_url)
-    paths = InstancePaths.from_settings(settings)
+    match args.cmd:
+        case "check":
+            # Modèles contre fichiers de migration, sur des bases jetables : les vraies bases ne sont pas touchées.
+            with tempfile.TemporaryDirectory() as tmp:
+                for schema in [args.schema] if args.schema else sorted(SCHEMAS):
+                    scratch = Database(sqlite_url(Path(tmp) / f"{schema}.db"), schema)
+                    scratch.upgrade()
+                    scratch.check()
+                    scratch.dispose()
+            print("modèles et migrations concordent")
+            return 0
+        case "revision":
+            # Sur une base jetable à jour : la migration générée ne contient que l'écart avec les modèles.
+            with tempfile.TemporaryDirectory() as tmp:
+                scratch = Database(sqlite_url(Path(tmp) / "revision.db"), args.schema)
+                scratch.upgrade()
+                scratch.revision(args.message)
+                scratch.dispose()
+            return 0
+        case "upgrade":
+            for url, schema in ((settings.core_url, "core"), (settings.geo_url, "geo")):
+                d = Database(url, schema)
+                d.upgrade()
+                d.dispose()
+
+    try:
+        inst = served_instance(settings)
+    except RegistryError as err:
+        print(err, file=sys.stderr)
+        return 2
+    db, paths = inst.db, inst.paths
     backups = paths.backups
     try:
         match args.cmd:
             case "upgrade":
-                db.upgrade()
-            case "check":
-                # Modèles contre fichiers de migration, sur une base jetable : la base réelle n'est pas touchée.
-                with tempfile.TemporaryDirectory() as tmp:
-                    scratch = Database(f"sqlite:///{Path(tmp) / 'check.db'}")
-                    scratch.upgrade()
-                    scratch.check()
-                    scratch.dispose()
-                print("modèles et migrations concordent")
-            case "revision":
-                db.revision(args.message)
+                pass  # Instance.open a migré la base de l'instance
             case "reset":
                 db.reset()
             case "export":
@@ -60,13 +81,7 @@ def main(argv: list[str] | None = None) -> int:
                 def scan(d: Database) -> dict:
                     return Scanner(d, paths.library, paths.thumbs).scan().as_dict()
 
-                result = backup.rebuild(db, backups, scan=scan)
-                # Lieux GeoNames : données de référence, réimportées depuis le cache (même choix de pays).
-                from ..geo import geonames
-
-                geo = geonames.reload_last(db, settings.data / "geonames")
-                result["geonames"] = geo.as_dict() if geo else None
-                print(json.dumps(result, ensure_ascii=False))
+                print(json.dumps(backup.rebuild(db, backups, scan=scan), ensure_ascii=False))
     finally:
         db.dispose()
     return 0

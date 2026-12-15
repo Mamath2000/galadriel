@@ -91,7 +91,7 @@ def cache(tmp_path):
 
 @pytest.fixture
 def db(tmp_path, cache):
-    database = Database(f"sqlite:///{tmp_path / 'geo.db'}")
+    database = Database(f"sqlite:///{tmp_path / 'geo.db'}", "geo")
     database.upgrade()
     stats = geonames.load(database, cache, ["FR"], "cities500")
     assert stats.places == 5  # 4 lieux habités de France + Londres, sans doublon
@@ -132,7 +132,7 @@ def test_reimport_replaces(db, cache):
 
 
 def test_places_route(client, settings, cache):
-    db = client.app.state.db
+    db = client.app.state.geo  # base GeoNames commune, pas celle de l'instance
     geonames.load(db, cache, ["FR"], "cities500")
     r = client.get("/api/atelier/places", params={"q": "neuville de"}).json()
     assert r["available"] is True
@@ -152,7 +152,7 @@ def test_places_without_geonames(client):
     assert client.get("/api/atelier/places", params={"q": "x"}).json() == {"available": False, "places": []}
 
 
-def test_group_and_photo_geo(client, settings):
+def test_group_and_photo_geo(paths, client, settings):
     from conftest import make_scan
 
     from app.atelier.files import photo_id
@@ -165,7 +165,7 @@ def test_group_and_photo_geo(client, settings):
     assert r["place"] == "Poitiers" and r["geo"] is None
     r = client.patch(f"/api/atelier/groups/{g['id']}", json={"label": "B"}).json()
     assert r["place"] == "Poitiers"
-    lot = settings.atelier / "lot"
+    lot = paths.atelier / "lot"
     lot.mkdir(parents=True)
     make_scan(lot / "a.jpg", size=(120, 90))
     pid = photo_id("lot/a")
@@ -175,10 +175,10 @@ def test_group_and_photo_geo(client, settings):
     assert client.patch(f"/api/atelier/photos/{pid}", json={"place": None, "geo": geo}).status_code == 422
 
 
-def test_recent_places(client, settings, cache):
+def test_recent_places(paths, client, settings, cache):
     import json
 
-    geonames.load(client.app.state.db, cache, ["FR"], "cities500")
+    geonames.load(client.app.state.geo, cache, ["FR"], "cities500")
     assert client.get("/api/atelier/places").json()["places"] == []
     poitou = {"lat": 46.68, "lon": 0.25, "id": 1, "label": "Neuville-de-Poitou — Vienne"}
     saone = {"lat": 45.876, "lon": 4.841, "id": 2, "label": "Neuville-sur-Saône — Rhône"}
@@ -195,7 +195,7 @@ def test_recent_places(client, settings, cache):
     assert [p["place"] for p in r] == ["Chez Mamie"]
     r = client.get("/api/atelier/places", params={"q": "neuville"}).json()["places"]
     assert "Neuville-de-Poitou" in [p["place"] for p in r] and all(not p["used"] for p in r)
-    saved = json.loads((settings.data / "places.json").read_text())
+    saved = json.loads((paths.state / "places.json").read_text())
     assert [p["place"] for p in saved] == ["Lyon nord", "Chez Mamie"]
 
 

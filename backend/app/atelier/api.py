@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from .. import geo
+from ..db import Database
 from ..db.models import Photo
 from ..errors import first_error
 from ..geo.recent import RecentPlaces
@@ -230,9 +231,17 @@ def _prepared_out(p: Prepared) -> dict:
 
 
 def create_router(
-    inbox: Inbox, previews: Previews, library: Path, runner: PlanRun, recent: RecentPlaces | None = None
+    inbox: Inbox,
+    previews: Previews,
+    library: Path,
+    runner: PlanRun,
+    recent: RecentPlaces | None = None,
+    *,
+    geonames: Database | None = None,
 ) -> APIRouter:
+    """`geonames` : la base GeoNames commune ; absente, aucun lieu GeoNames n'est proposé."""
     recent = recent or RecentPlaces(runner.archive.parent / "places.json")
+    geodb = geonames
     r = APIRouter(prefix="/api/atelier", tags=["atelier"])
     atelier = inbox.atelier
 
@@ -718,10 +727,10 @@ def create_router(
                 "geo": {"lat": p.lat, "lon": p.lon, "id": p.id, "label": p.label},
                 "used": False,
             }
-            for p in (geo.search(runner.db, q, limit) if key else [])
+            for p in (geo.search(geodb, q, limit) if key and geodb else [])
             if (round(p.lat, 4), round(p.lon, 4)) not in taken
         ]
-        return {"available": geo.available(runner.db), "places": [*mine, *found][:limit]}
+        return {"available": bool(geodb) and geo.available(geodb), "places": [*mine, *found][:limit]}
 
     # --- exécution du plan ---
     @r.get("/execute/preview")

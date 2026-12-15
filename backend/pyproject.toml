@@ -31,7 +31,9 @@ testpaths = ["tests"]
 include = ["app*"]
 
 [tool.setuptools.package-data]
-"app.db.migrations" = ["script.py.mako"]
+"app.db.migrations.core" = ["script.py.mako"]
+"app.db.migrations.geo" = ["script.py.mako"]
+"app.db.migrations.instance" = ["script.py.mako"]
 "app.auth" = ["common-passwords.txt.gz"]
 
 [tool.ruff]

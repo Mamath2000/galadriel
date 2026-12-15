@@ -1,4 +1,7 @@
-"""Schéma de l'index.
+"""Schéma de la base d'une instance : l'index de sa bibliothèque.
+
+Les comptes et les sessions sont dans la base commune (`core.py`), les lieux GeoNames dans la leur (`geo.py`) : une
+ligne d'ici qui désigne un compte (`user_id`) n'a pas de clé étrangère, le code la nettoie quand le compte disparaît.
 
 La base est un index reconstructible : la bibliothèque (fichiers + XMP) reste la référence. Seuls les albums et
 les favoris n'existent qu'ici ; ils s'exportent en JSON (`app.db.backup`).
@@ -17,12 +20,10 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     DateTime,
-    Enum,
     Float,
     ForeignKey,
     Index,
     Integer,
-    MetaData,
     String,
     Text,
     UniqueConstraint,
@@ -32,18 +33,11 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
-# Noms de contraintes déterministes : indispensables pour que les migrations Alembic marchent pareil partout.
-NAMING = {
-    "ix": "ix_%(column_0_label)s",
-    "uq": "uq_%(table_name)s_%(column_0_name)s",
-    "ck": "ck_%(table_name)s_%(constraint_name)s",
-    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
-    "pk": "pk_%(table_name)s",
-}
+from .base import enum_type, metadata
 
 
 class Base(DeclarativeBase):
-    metadata = MetaData(naming_convention=NAMING)
+    metadata = metadata()
 
 
 class DatePrecision(enum.StrEnum):
@@ -71,15 +65,7 @@ class AlbumMatch(enum.StrEnum):
     ANY = "any"
 
 
-def _enum(cls: type[enum.Enum], name: str) -> Enum:
-    return Enum(
-        cls,
-        name=name,
-        native_enum=False,
-        create_constraint=True,
-        length=16,
-        values_callable=lambda e: [m.value for m in e],
-    )
+_enum = enum_type
 
 
 class Folder(Base):
@@ -228,69 +214,12 @@ class Favorite(Base):
     photo: Mapped[Photo] = relationship(back_populates="favorite")
 
 
-class GeoPlace(Base):
-    """Lieu GeoNames (`make geonames-import`) : coordonnées proposées pour le lieu saisi dans l'atelier.
-
-    Données de référence, réimportables à tout moment (GeoNames, CC BY 4.0) ; `id` = geonameid.
-    """
-
-    __tablename__ = "geoplace"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=False)
-    name: Mapped[str] = mapped_column(String(200))
-    admin2: Mapped[str | None] = mapped_column(String(200))  # département
-    admin1: Mapped[str | None] = mapped_column(String(200))  # région
-    country: Mapped[str] = mapped_column(String(2))
-    country_name: Mapped[str | None] = mapped_column(String(100))
-    lat: Mapped[float] = mapped_column(Float)
-    lon: Mapped[float] = mapped_column(Float)
-    population: Mapped[int] = mapped_column(BigInteger, default=0, server_default="0")
-    feature: Mapped[str] = mapped_column(String(10))  # code GeoNames : PPL, PPLA2, PPLX…
-
-
-class GeoName(Base):
-    """Nom normalisé (minuscules, sans accents) d'un lieu GeoNames : recherche par préfixe sur l'index de la clé."""
-
-    __tablename__ = "geoname"
-
-    key: Mapped[str] = mapped_column(String(200), primary_key=True)
-    place_id: Mapped[int] = mapped_column(ForeignKey("geoplace.id", ondelete="CASCADE"), primary_key=True, index=True)
-
-
-class UserProfile(enum.StrEnum):
-    ADMIN = "admin"
-    VIEWER = "viewer"
-    # Compte intégré du premier démarrage et de la récupération : il ne gère que les comptes.
-    SUPERADMIN = "superadmin"
-
-
-class User(Base):
-    """Compte. Contrairement au reste de l'index, ces tables ne se reconstruisent pas depuis les fichiers."""
-
-    __tablename__ = "user"
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    # Identifiant de connexion, toujours en minuscules.
-    username: Mapped[str] = mapped_column(String(64), unique=True)
-    name: Mapped[str | None] = mapped_column(String(120))
-    profile: Mapped[UserProfile] = mapped_column(_enum(UserProfile, "user_profile"))
-    # `scrypt$N$r$p$sel$empreinte` ; vide = compte sans mot de passe (ne peut pas se connecter).
-    password_hash: Mapped[str | None] = mapped_column(String(255))
-    # Mot de passe à usage unique du superadmin : valable jusqu'à cette date.
-    password_expires_at: Mapped[datetime | None] = mapped_column(DateTime)
-    # Mot de passe temporaire : à remplacer avant tout autre usage.
-    must_change_password: Mapped[bool] = mapped_column(default=False, server_default=false())
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
-    last_login_at: Mapped[datetime | None] = mapped_column(DateTime)
-
-    sessions: Mapped[list[AuthSession]] = relationship(back_populates="user", passive_deletes=True)
-
-
 class UserScope(Base):
     """Périmètre de visibilité d'un compte `viewer` (homelab#417) : un dossier (sous-dossiers compris) ou un tag.
 
     Un viewer voit les photos de ses dossiers **et** celles de ses tags ; sans aucune ligne, il ne voit rien.
-    Disparaît avec le compte, le dossier ou le tag : le périmètre ne s'élargit jamais tout seul.
+    Disparaît avec le dossier ou le tag (clés étrangères) et avec le compte (`Instance.forget_user`) : le périmètre
+    ne s'élargit jamais tout seul.
     """
 
     __tablename__ = "user_scope"
@@ -301,7 +230,7 @@ class UserScope(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(Integer, index=True)  # compte de la base commune
     folder_id: Mapped[int | None] = mapped_column(ForeignKey("folder.id", ondelete="CASCADE"))
     tag_id: Mapped[int | None] = mapped_column(ForeignKey("tag.id", ondelete="CASCADE"))
 
@@ -351,7 +280,7 @@ class ShareUser(Base):
     __tablename__ = "share_user"
 
     share_id: Mapped[int] = mapped_column(ForeignKey("share.id", ondelete="CASCADE"), primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)  # compte de la base commune
 
 
 class ShareGrant(Base):
@@ -378,24 +307,6 @@ class AuditEvent(Base):
     share_id: Mapped[int | None] = mapped_column(
         Integer, index=True
     )  # pas de clé étrangère : l'audit survit au partage
-
-
-class AuthSession(Base):
-    """Session d'un navigateur. L'identifiant est l'empreinte du jeton du cookie : il ne permet pas de la rejouer."""
-
-    __tablename__ = "auth_session"
-
-    id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"), index=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime)
-    last_seen_at: Mapped[datetime] = mapped_column(DateTime)
-    # Fin effective : la fin absolue ou le délai d'inactivité depuis la dernière utilisation, le premier des deux.
-    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
-    ends_at: Mapped[datetime] = mapped_column(DateTime)
-    ip: Mapped[str | None] = mapped_column(String(64))
-    user_agent: Mapped[str | None] = mapped_column(String(256))
-
-    user: Mapped[User] = relationship(back_populates="sessions")
 
 
 class OpStatus(enum.StrEnum):

@@ -6,8 +6,9 @@ sidebar_position: 4
 
 # Bibliothèque et scan
 
-Le scanner parcourt la bibliothèque (`GALADRIEL_LIBRARY`) et alimente l'[index](base-de-donnees.md). Il **ne modifie
-jamais les fichiers** : il lit les métadonnées (exiftool) et prépare des miniatures à côté, dans `GALADRIEL_DATA`.
+Le scanner parcourt la bibliothèque de l'instance servie (`instances/<id>/library/`) et alimente
+l'[index](base-de-donnees.md). Il **ne modifie jamais les fichiers** : il lit les métadonnées (exiftool) et prépare des
+miniatures à côté, dans `instances/<id>/state/`.
 
 ```bash
 make scan            # incrémental ; THUMBS=0 pour ne pas préparer les miniatures

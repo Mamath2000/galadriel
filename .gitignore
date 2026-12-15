@@ -12,3 +12,4 @@ data/
 data-images/
 build/
 dist/
+tmp/

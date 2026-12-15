@@ -6,15 +6,16 @@ Back **FastAPI** (`backend/`), front **React + Vite + TypeScript** (`frontend/`)
 ## Principes
 
 - **Non destructif** : les originaux ne sont jamais modifiés ni écrasés. L'ouverture d'un lot les **déplace** de la boîte
-  d'arrivée (`GALADRIEL_INBOX`) vers l'atelier (`GALADRIEL_ATELIER`), sans écraser (renommage en cas de conflit).
-  L'exécution du plan écrit les JPEG finaux dans `GALADRIEL_LIBRARY/<YYYY>/<YYYY-MM-DD - Label>/` et déplace les originaux,
-  RAW compris, ainsi que les JSON dans `GALADRIEL_ARCHIVE`.
+  d'arrivée (`inbox/` de l'instance) vers l'atelier (`atelier/`), sans écraser (renommage en cas de conflit).
+  L'exécution du plan écrit les JPEG finaux dans `library/<YYYY>/<YYYY-MM-DD - Label>/` et déplace les originaux,
+  RAW compris, ainsi que les JSON dans `archive/`. Ces dossiers sont ceux de `InstancePaths`
+  (`GALADRIEL_DATA/instances/<id>/`).
 - Les coins de recadrage sont **normalisés (0..1)**, ordre HG, HD, BD, BG ; l'image entière = pas de coins.
   `crop_ratio` verrouille un cadre rectangulaire (1:1, 4:3, 3:2 ou 16:9) ; dans ce mode, on déplace ou redimensionne
   le cadre sans déformer sa proportion.
 - L'EXIF d'origine est **effacé** (`exiftool -all=`) puis seules les métadonnées saisies sont écrites.
 - Le nom de groupe vient de l'utilisateur : toujours le passer par `service.safe_group` (pas de `..`).
-- **Atelier d'import = fichiers, pas de tables** (`app/atelier/`, `GALADRIEL_ATELIER`) : un JSON à côté de chaque photo,
+- **Atelier d'import = fichiers, pas de tables** (`app/atelier/`, `InstancePaths.atelier`) : un JSON à côté de chaque photo,
   `plan.json` pour les groupes ; un JSON illisible est signalé, jamais écrasé ; écriture atomique. La base reste un index
   reconstructible de la bibliothèque. Groupe = `<YYYY>/<YYYY-MM-DD - Label>` (`xx` si mois / jour inconnu, année obligatoire).
 - **Toute route de l'API est classée dans `backend/app/auth/policy.py`** (public, session, viewer, accounts, admin) :
@@ -30,7 +31,9 @@ Back **FastAPI** (`backend/`), front **React + Vite + TypeScript** (`frontend/`)
   écritures de métadonnées (`library/writer.py`) reçoivent un `journal` pour être annulables. Sous `writer.write_lock(library)`, un verrou par bibliothèque.
 - **Multi-instance** ([docs/architecture.md](docs/architecture.md), homelab#416) : instances étanches, le partage est le
   seul pont. Tout ce qui travaille sur une photothèque est porté par `app/instance.py` (`Instance`) ; **un chemin de
-  fichier d'une instance se lit dans `InstancePaths`, jamais dans `Settings`**.
+  fichier d'une instance se lit dans `InstancePaths`, jamais dans `Settings`**. Trois bases (commune `core`, `geo`,
+  `instance`), un arbre Alembic chacune ; pas d'instance par défaut : `GALADRIEL_INSTANCE` doit être inscrite au registre
+  (`make instance-create`).
 
 ## Conception de l'interface
 

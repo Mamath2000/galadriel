@@ -23,6 +23,19 @@ L'étape réalisée est indiquée en fin de page.
 
 Le compte du gestionnaire dans la console est distinct de son compte dans sa propre instance.
 
+**Code et processus séparés** (décision du 2026-12-15) : la console est une application FastAPI à part (`app/console/`),
+livrée dans la même image Docker mais lancée comme un autre processus, sur un autre port. Ce port n'est jamais publié
+derrière le proxy : l'isolement de la console tient au réseau, pas à un filtrage de chemins. Galadriel ne contient aucune
+route de gestion des instances.
+
+- **Déploiement** : deux services docker compose sur la même image, chacun avec sa commande ; seul le port de Galadriel
+  passe par le proxy, celui de la console reste sur le réseau local.
+- **Interface** : un second point d'entrée Vite (`console.html`) dans `frontend/`, servi par le processus de la console ;
+  elle réutilise `theme.css` et ses composants.
+- **Couleurs** : la console a sa propre palette, en bleu acier (accent `#6cb6e3` au lieu de l'or de Galadriel, fonds
+  bleutés), et un badge « Console » dans la barre du haut, pour qu'on ne la confonde jamais avec une instance. Seules les
+  variables CSS du thème changent (`console.css`).
+
 ## Comptes et rôles
 
 - **Un compte appartient à une seule instance, avec un seul rôle.** Pas de sélecteur d'instance. Une adresse e-mail
@@ -42,28 +55,38 @@ Le compte du gestionnaire dans la console est distinct de son compte dans sa pro
 
 ```
 GALADRIEL_DATA/
-  core.db                      base commune : comptes, sessions, instances, membres, index des partages, audit de la console
-  libraries/<instance>/
-    library/                   bibliothèque (référence de la consultation)
-    inbox/                     boîte d'arrivée (Syncthing)
-    atelier/                   lots en cours, JSON par photo, plan.json
-    archive/                   originaux, RAW et JSON après export
-    state/                     galadriel.db (index de l'instance), miniatures, aperçus, lieux récents
+  console/
+    core.db                    base commune : comptes, sessions, instances, membres, index des partages, audit de la console
+  shared/
+    geonames/                  lieux GeoNames : données de référence communes, en lecture seule
+  instances/                   les instances, et seulement elles
+    <id>/
+      library/                 bibliothèque (référence de la consultation)
+      inbox/                   boîte d'arrivée (Syncthing)
+      atelier/                 lots en cours, JSON par photo, plan.json
+      archive/                 originaux, RAW et JSON après export
+      state/                   galadriel.db (index de l'instance), miniatures, aperçus, lieux récents
 ```
 
-- **Base commune** (`core.db`) : ce qui concerne l'hébergement, jamais le contenu des photos.
+- **`instances/` ne contient que des instances**, toutes créées par la console : il n'y a **pas d'instance par défaut**.
+  Sans instance, Galadriel n'a rien à servir. En développement aussi, une instance de test se crée par la console.
+- **Identifiant d'instance** : un nom court (minuscules, chiffres, tirets) choisi à la création et **figé** : c'est le nom
+  de son dossier, de son espace de noms PBS et de son dossier Syncthing. Le nom affiché est un champ à part, modifiable.
+- **Base commune** (`core.db`) : ce qui concerne l'hébergement, jamais le contenu des photos. Seule la console crée,
+  modifie ou supprime une instance ; Galadriel y lit le registre et y tient les comptes et sessions de ses utilisateurs.
 - **Base d'instance** : le schéma de la bibliothèque (dossiers, photos, tags, albums, favoris, journal des opérations,
   partages de cette instance). Elle reste un index reconstructible des fichiers, sauf albums, favoris, journal et partages.
-- Deux arbres de migrations Alembic (commune, instance), appliqués à chaque base au démarrage.
+- Trois arbres de migrations Alembic (commune, GeoNames, instance), appliqués à chaque base au démarrage.
 - L'index commun des partages se **reconstruit depuis les bases d'instance** : une instance restaurée seule reste cohérente.
-- Les lieux GeoNames sont des données de référence communes, en lecture seule.
+- Les lieux GeoNames (`shared/geonames/`) sont des données de référence communes, en lecture seule pour les instances.
 
 ## Dans le code : l'objet `Instance`
 
 `app/instance.py` regroupe tout ce qui travaille sur une photothèque :
 
 - `InstancePaths` : l'arborescence d'une instance. **Tout chemin de fichier d'une instance se lit ici**, jamais dans
-  `Settings` ; c'est le seul endroit à changer pour la ranger sous `libraries/<instance>/`.
+  `Settings` ; elle dérive de `GALADRIEL_DATA/instances/<id>/` (`InstancePaths.under`). Tant que homelab#459 n'est pas
+  livré, un processus sert une seule instance, désignée par `GALADRIEL_INSTANCE`, qui doit être inscrite au registre.
 - `Instance` : base, verrou d'écriture, scan, opérations sur les fichiers (`LibraryOps`), atelier, aperçus, exécution du
   plan, lieux récents, boîte d'arrivée.
 - **Un verrou d'écriture par bibliothèque** (`writer.write_lock(library)`) : scan, métadonnées, opérations et exécution
@@ -105,7 +128,7 @@ branche sur la couche d'accès aux fichiers de l'instance. homelab#465 à #468.
 |---|---|---|
 | Note d'architecture | homelab#455 | cette page |
 | Objet `Instance`, chemins d'instance, verrou par bibliothèque | homelab#456 | fait ; l'accès aux fichiers n'est pas encore centralisé dans une couche unique |
-| Base commune et console | homelab#457 | à faire |
+| Base commune et console | homelab#457 | en cours : base commune, base GeoNames, base par instance et console en ligne de commande faites ; interface de la console à faire |
 | E-mails | homelab#458 | à faire |
 | Plusieurs instances étanches | homelab#459 | à faire |
 | Rôles propriétaire, opérateur, lecteur | homelab#460 | à faire |

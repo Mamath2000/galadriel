@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from ..config import Settings
-from ..db.models import User, UserProfile
+from ..db.core import User
 from .limits import ip_key
 from .policy import ALLOWED_BEFORE_PASSWORD_CHANGE, authorize, level_of
 from .service import AuthError, AuthService
@@ -52,6 +52,7 @@ def user_dto(user: User) -> dict:
     return {
         "id": user.id,
         "username": user.username,
+        "email": user.email,
         "name": user.name,
         "profile": user.profile.value,
         "must_change_password": bool(user.must_change_password),
@@ -125,12 +126,14 @@ class PasswordChange(BaseModel):
 class NewUser(BaseModel):
     username: str = Field(max_length=200)
     name: str | None = Field(default=None, max_length=120)
+    email: str | None = Field(default=None, max_length=254)
     profile: str = "viewer"
 
 
 class UserPatch(BaseModel):
     username: str | None = Field(default=None, max_length=200)
     name: str | None = Field(default=None, max_length=120)
+    email: str | None = Field(default=None, max_length=254)  # "" efface l'adresse
     profile: str | None = None
 
 
@@ -158,7 +161,8 @@ def create_router(auth: AuthService, settings: Settings) -> APIRouter:
 
     @router.get("/api/auth/status")
     def status(request: Request):
-        """Premier écran : connecté ou non, et s'il n'existe encore aucun compte (premier démarrage)."""
+        """Premier écran : connecté ou non, et si l'instance n'a encore aucun compte (propriétaire à créer par la
+        console)."""
         found = auth.session_user(request.cookies.get(COOKIE), background=True)
         user = found[0] if found else None
         return {
@@ -221,16 +225,16 @@ def create_router(auth: AuthService, settings: Settings) -> APIRouter:
             response.delete_cookie(COOKIE, path="/", secure=cookie_secure(request, settings), samesite="strict")
         return {"ok": True}
 
-    # --- gestion des comptes (admin ; le superadmin : liste, création, réinitialisation) --------------------------
+    # --- gestion des comptes de l'instance (admin) ---------------------------------------------------------------
 
     @router.get("/api/users")
     def list_users():
-        return [user_dto(u) for u in auth.list_users() if u.profile is not UserProfile.SUPERADMIN]
+        return [user_dto(u) for u in auth.list_users()]
 
     @router.post("/api/users", status_code=201)
     def create_user(body: NewUser):
         try:
-            user, password = auth.create_user(body.username, body.name, body.profile)
+            user, password = auth.create_user(body.username, body.name, body.profile, body.email)
         except AuthError as e:
             raise _fail(e) from None
         return {"user": user_dto(user), "temporary_password": password}
@@ -239,7 +243,7 @@ def create_router(auth: AuthService, settings: Settings) -> APIRouter:
     def update_user(user_id: int, body: UserPatch, acting: CurrentUser):
         try:
             user = auth.update_user(
-                user_id, name=body.name, username=body.username, profile=body.profile, acting=acting
+                user_id, name=body.name, username=body.username, profile=body.profile, email=body.email, acting=acting
             )
         except AuthError as e:
             raise _fail(e) from None

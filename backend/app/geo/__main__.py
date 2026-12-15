@@ -15,7 +15,7 @@ from . import geonames, search
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m app.geo")
     sub = p.add_subparsers(dest="cmd", required=True)
-    i = sub.add_parser("import", help="télécharge (au besoin) et importe les lieux GeoNames dans l'index")
+    i = sub.add_parser("import", help="télécharge (au besoin) et importe les lieux GeoNames dans la base commune")
     i.add_argument("--countries", default="FR", help="pays complets (lieux habités), séparés par des virgules")
     i.add_argument("--cities", default="cities500", help="villes du monde : cities500, cities1000… ; vide : aucune")
     i.add_argument("--refresh", action="store_true", help="retélécharge les fichiers même s'ils sont en cache")
@@ -25,12 +25,12 @@ def main(argv: list[str] | None = None) -> int:
     logging.basicConfig(level=logging.INFO, format="%(message)s")
 
     settings = Settings.from_env()
-    db = Database(settings.database_url)
+    db = Database(settings.geo_url, "geo")
     try:
         db.upgrade()
         if args.cmd == "import":
             countries = [c.strip() for c in args.countries.split(",") if c.strip()]
-            stats = geonames.load(db, settings.data / "geonames", countries, args.cities or None, args.refresh)
+            stats = geonames.load(db, settings.geonames, countries, args.cities or None, args.refresh)
             print(json.dumps(stats.as_dict(), ensure_ascii=False))
         else:
             for place in search.search(db, args.q):

@@ -17,7 +17,8 @@ from sqlalchemy import and_, exists, false, or_, select
 from sqlalchemy.orm import Session, aliased
 
 from ..db import Database
-from ..db.models import Folder, Photo, PhotoTag, User, UserProfile, UserScope
+from ..db.core import User, UserProfile
+from ..db.models import Folder, Photo, PhotoTag, UserScope
 
 
 def _like_escape(text: str) -> str:

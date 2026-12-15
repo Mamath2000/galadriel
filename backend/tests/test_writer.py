@@ -42,8 +42,8 @@ def file_tags(path):
 
 
 @pytest.fixture
-def lib(settings):
-    root = settings.library
+def lib(paths, settings):
+    root = paths.library
     jpg(root / "1977" / "1977 - Noël" / "a.jpg", "-DateTimeOriginal=1977:12:24 20:00:00")
     jpg(root / "1977" / "1977 - Noël" / "b.jpg", "-XMP:Subject=Sapin")
     jpg(root / "1977" / "1977 - Noël" / "Matin" / "c.jpg")
@@ -54,7 +54,7 @@ def lib(settings):
     # RAW seul : XMP annexe créé, le RAW n'est jamais touché.
     (root / "1980" / "f.dng").write_bytes(b"raw")
     app = create_app(settings)
-    Scanner(app.state.db, root, settings.thumbs, make_thumbs=False).scan()
+    Scanner(app.state.db, root, paths.thumbs, make_thumbs=False).scan()
     return app, root
 
 

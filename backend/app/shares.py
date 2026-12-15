@@ -26,8 +26,10 @@ from .audit import record
 from .auth.api import client_ip, cookie_secure
 from .auth.limits import FailureLimiter, ip_key
 from .auth.passwords import hash_password, random_token, verify_password
+from .auth.service import AuthService
 from .config import Settings
 from .db import Database
+from .db.core import User, UserProfile
 from .db.models import (
     Folder,
     Photo,
@@ -37,8 +39,6 @@ from .db.models import (
     ShareScope,
     ShareUser,
     Tag,
-    User,
-    UserProfile,
 )
 from .library.scope import Scope
 
@@ -141,8 +141,9 @@ def _scope(share: Share) -> Scope:
 
 
 class Shares:
-    def __init__(self, db: Database, settings: Settings):
+    def __init__(self, db: Database, auth: AuthService, settings: Settings):
         self.db = db
+        self.auth = auth  # comptes de l'instance (base commune) : destinataires nommés
         self.settings = settings
         # Échecs d'ouverture d'un lien : même limitation que la connexion, par adresse.
         self.limiter = FailureLimiter(free=5, base_delay=2.0, max_delay=300.0, window=900.0)
@@ -265,12 +266,8 @@ class Shares:
         for t in s.scalars(select(Tag).where(Tag.id.in_(scope.tag_ids)).order_by(Tag.category, Tag.name)):
             n = s.scalar(select(func.count()).select_from(PhotoTag).where(PhotoTag.tag_id == t.id)) or 0
             tags.append({"id": t.id, "name": t.name, "category": t.category.value, "count": n})
-        people = [
-            {"id": u.id, "username": u.username, "name": u.name}
-            for u in s.scalars(
-                select(User).join(ShareUser, ShareUser.user_id == User.id).where(ShareUser.share_id == share.id)
-            )
-        ]
+        ids = set(s.scalars(select(ShareUser.user_id).where(ShareUser.share_id == share.id)))
+        people = [{"id": u.id, "username": u.username, "name": u.name} for u in self.auth.users(ids)]
         return {
             "id": share.id,
             "name": share.name,
@@ -320,7 +317,7 @@ def create_router(shares: Shares) -> tuple[APIRouter, APIRouter, APIRouter]:
             raise HTTPException(422, "dossier inconnu")
         if set(s.scalars(select(Tag.id).where(Tag.id.in_(tags)))) != set(tags):
             raise HTTPException(422, "tag inconnu")
-        ok = set(s.scalars(select(User.id).where(User.id.in_(users), User.profile == UserProfile.VIEWER)))
+        ok = {u.id for u in shares.auth.users(users) if u.profile is UserProfile.VIEWER}
         if ok != set(users):
             raise HTTPException(422, "seuls les comptes viewer peuvent recevoir un partage")
 
