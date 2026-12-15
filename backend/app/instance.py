@@ -3,7 +3,7 @@
 Ce que l'application construisait une seule fois pour LA bibliothèque est regroupé ici : chemins, base, verrou
 d'écriture, scan, opérations sur les fichiers, atelier, boîte d'arrivée. Deux instances ne partagent rien de tout cela.
 Pour l'instant il n'y en a qu'une, construite depuis la configuration ; plusieurs instances, chacune dans son dossier
-`libraries/<instance>/` avec sa base, viennent avec homelab#459.
+`instances/<id>/` avec sa base, toutes créées par la console (pas d'instance par défaut), viennent avec homelab#459.
 
 Règle : un chemin de fichier d'une instance se lit dans `InstancePaths`, jamais dans `Settings` directement.
 """
@@ -27,13 +27,13 @@ from .library.ops import LibraryOps
 from .library.scope import Scopes
 from .library.writer import write_lock
 
-DEFAULT_ID = "default"
+DEFAULT_ID = "default"  # provisoire : l'instance unique d'avant homelab#459, qui n'aura pas d'instance par défaut
 
 
 @dataclass(frozen=True)
 class InstancePaths:
     """Arborescence d'une instance. Tous ses chemins de fichiers en dérivent : c'est le seul endroit à changer pour la
-    ranger sous `libraries/<instance>/`."""
+    ranger sous `instances/<id>/`."""
 
     library: Path  # bibliothèque : arborescence de référence, indexée par la base
     inbox: Path  # boîte d'arrivée : scans et photos du téléphone reçus

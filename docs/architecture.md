@@ -23,6 +23,11 @@ L'étape réalisée est indiquée en fin de page.
 
 Le compte du gestionnaire dans la console est distinct de son compte dans sa propre instance.
 
+**Code et processus séparés** (décision du 2026-12-15) : la console est une application FastAPI à part (`app/console/`),
+livrée dans la même image Docker mais lancée comme un autre processus, sur un autre port. Ce port n'est jamais publié
+derrière le proxy : l'isolement de la console tient au réseau, pas à un filtrage de chemins. Galadriel ne contient aucune
+route de gestion des instances.
+
 ## Comptes et rôles
 
 - **Un compte appartient à une seule instance, avec un seul rôle.** Pas de sélecteur d'instance. Une adresse e-mail
@@ -42,28 +47,39 @@ Le compte du gestionnaire dans la console est distinct de son compte dans sa pro
 
 ```
 GALADRIEL_DATA/
-  core.db                      base commune : comptes, sessions, instances, membres, index des partages, audit de la console
-  libraries/<instance>/
-    library/                   bibliothèque (référence de la consultation)
-    inbox/                     boîte d'arrivée (Syncthing)
-    atelier/                   lots en cours, JSON par photo, plan.json
-    archive/                   originaux, RAW et JSON après export
-    state/                     galadriel.db (index de l'instance), miniatures, aperçus, lieux récents
+  console/
+    core.db                    base commune : comptes, sessions, instances, membres, index des partages, audit de la console
+  shared/
+    geonames/                  lieux GeoNames : données de référence communes, en lecture seule
+  instances/                   les instances, et seulement elles
+    <id>/
+      library/                 bibliothèque (référence de la consultation)
+      inbox/                   boîte d'arrivée (Syncthing)
+      atelier/                 lots en cours, JSON par photo, plan.json
+      archive/                 originaux, RAW et JSON après export
+      state/                   galadriel.db (index de l'instance), miniatures, aperçus, lieux récents
 ```
 
-- **Base commune** (`core.db`) : ce qui concerne l'hébergement, jamais le contenu des photos.
+- **`instances/` ne contient que des instances**, toutes créées par la console : il n'y a **pas d'instance par défaut**.
+  Sans instance, Galadriel n'a rien à servir. En développement aussi, une instance de test se crée par la console.
+- **Identifiant d'instance** : un nom court (minuscules, chiffres, tirets) choisi à la création et **figé** : c'est le nom
+  de son dossier, de son espace de noms PBS et de son dossier Syncthing. Le nom affiché est un champ à part, modifiable.
+- **Base commune** (`core.db`) : ce qui concerne l'hébergement, jamais le contenu des photos. Seule la console crée,
+  modifie ou supprime une instance ; Galadriel y lit le registre et y tient les comptes et sessions de ses utilisateurs.
 - **Base d'instance** : le schéma de la bibliothèque (dossiers, photos, tags, albums, favoris, journal des opérations,
   partages de cette instance). Elle reste un index reconstructible des fichiers, sauf albums, favoris, journal et partages.
 - Deux arbres de migrations Alembic (commune, instance), appliqués à chaque base au démarrage.
 - L'index commun des partages se **reconstruit depuis les bases d'instance** : une instance restaurée seule reste cohérente.
-- Les lieux GeoNames sont des données de référence communes, en lecture seule.
+- Les lieux GeoNames (`shared/geonames/`) sont des données de référence communes, en lecture seule pour les instances.
 
 ## Dans le code : l'objet `Instance`
 
 `app/instance.py` regroupe tout ce qui travaille sur une photothèque :
 
 - `InstancePaths` : l'arborescence d'une instance. **Tout chemin de fichier d'une instance se lit ici**, jamais dans
-  `Settings` ; c'est le seul endroit à changer pour la ranger sous `libraries/<instance>/`.
+  `Settings` ; c'est le seul endroit à changer pour la ranger sous `instances/<id>/`. Tant que homelab#459 n'est pas
+  livré, l'instance unique est encore construite depuis les variables `GALADRIEL_*` (identifiant provisoire `default`,
+  qui disparaît avec #459).
 - `Instance` : base, verrou d'écriture, scan, opérations sur les fichiers (`LibraryOps`), atelier, aperçus, exécution du
   plan, lieux récents, boîte d'arrivée.
 - **Un verrou d'écriture par bibliothèque** (`writer.write_lock(library)`) : scan, métadonnées, opérations et exécution
