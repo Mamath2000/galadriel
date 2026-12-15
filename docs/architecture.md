@@ -28,6 +28,14 @@ livrée dans la même image Docker mais lancée comme un autre processus, sur un
 derrière le proxy : l'isolement de la console tient au réseau, pas à un filtrage de chemins. Galadriel ne contient aucune
 route de gestion des instances.
 
+- **Déploiement** : deux services docker compose sur la même image, chacun avec sa commande ; seul le port de Galadriel
+  passe par le proxy, celui de la console reste sur le réseau local.
+- **Interface** : un second point d'entrée Vite (`console.html`) dans `frontend/`, servi par le processus de la console ;
+  elle réutilise `theme.css` et ses composants.
+- **Couleurs** : la console a sa propre palette, en bleu acier (accent `#6cb6e3` au lieu de l'or de Galadriel, fonds
+  bleutés), et un badge « Console » dans la barre du haut, pour qu'on ne la confonde jamais avec une instance. Seules les
+  variables CSS du thème changent (`console.css`).
+
 ## Comptes et rôles
 
 - **Un compte appartient à une seule instance, avec un seul rôle.** Pas de sélecteur d'instance. Une adresse e-mail
