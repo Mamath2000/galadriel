@@ -6,12 +6,21 @@ sidebar_position: 3
 
 # Base de données
 
-La base est un **index reconstructible** de la bibliothèque : les fichiers (et leurs métadonnées XMP / EXIF) restent
+Galadriel a **trois bases**, chacune avec son schéma et son arbre de migrations Alembic
+([Architecture multi-instance](architecture.md#données)) :
+
+| Base | Fichier | Contenu |
+|---|---|---|
+| Commune (`core`) | `GALADRIEL_DATA/console/core.db` | Registre des instances, comptes, sessions |
+| GeoNames (`geo`) | `GALADRIEL_DATA/shared/geonames/geonames.db` | Lieux GeoNames, communs à toutes les instances, voir [Lieux GeoNames](atelier.md#lieux-geonames) |
+| Instance (`instance`) | `GALADRIEL_DATA/instances/<id>/state/galadriel.db` | Index de la bibliothèque de l'instance, albums, favoris, périmètres, partages, journal des opérations, audit |
+
+Le reste de cette page décrit la base d'instance. Elle est un **index reconstructible** de la bibliothèque : les fichiers (et leurs métadonnées XMP / EXIF) restent
 la référence. On peut la supprimer et la reconstruire par un rescan ; seuls les albums et les favoris, qui n'existent
 que dans la base, passent par une sauvegarde JSON.
 
-SQLite par défaut, PostgreSQL par simple configuration (`GALADRIEL_DB_URL`, voir [Configuration](configuration.md)) :
-le code n'utilise aucune fonction propre à SQLite. Accès par SQLAlchemy 2, schéma versionné par Alembic.
+Les trois bases sont en SQLite ; le code n'utilise aucune fonction propre à SQLite et reste portable vers PostgreSQL.
+Accès par SQLAlchemy 2, schémas versionnés par Alembic.
 
 ## Schéma
 
@@ -80,26 +89,27 @@ relatifs, jamais les identifiants internes.
 
 | Commande | Effet |
 |---|---|
-| `make db-export [OUT=fichier]` | Exporte albums et favoris (par défaut dans `data/state/backups/`) |
+| `make db-export [OUT=fichier]` | Exporte albums et favoris de l'instance servie (par défaut dans `instances/<id>/state/backups/`) |
 | `make db-import IN=fichier` | Réimporte : albums remplacés par nom, favoris rattachés par chemin (les photos absentes de l'index sont comptées et ignorées) |
-| `make db-rebuild` | Sauvegarde, vide la base, la recrée, rescanne la bibliothèque ([scan](bibliotheque.md)), puis réimporte la sauvegarde |
+| `make db-rebuild` | Sauvegarde, vide la base de l'instance, la recrée, rescanne la bibliothèque ([scan](bibliotheque.md)), puis réimporte la sauvegarde |
 
 Dans le conteneur : `python -m app.db export|import|rebuild` (même effet).
 
 ## Migrations
 
-Les migrations sont appliquées au démarrage de l'API (`make db-upgrade` pour le faire à la main) ;
-`make db-check` vérifie que les modèles et les fichiers de migration concordent.
+Les migrations des trois bases sont appliquées au démarrage de l'API (`make db-upgrade` pour le faire à la main) ;
+`make db-check [SCHEMA=core|geo|instance]` vérifie que les modèles et les fichiers de migration concordent.
 
 :::note Une migration par changement de schéma
 Chaque changement des modèles ajoute une migration, appliquée au démarrage : une base existante se met à jour sans
 être recréée, albums et favoris compris.
 
 ```bash
-make db-revision MSG="lieux GeoNames"   # génère la migration depuis les modèles (à relire)
-make db-check                           # modèles et migrations concordent
+make db-revision SCHEMA=instance MSG="lieux récents"   # génère la migration depuis les modèles (à relire)
+make db-check                                         # modèles et migrations concordent
 ```
 
 Jusqu'au 2026-11-29, la migration initiale était régénérée à chaque changement ; depuis les lieux GeoNames
-(homelab#414), les migrations se suivent.
+(homelab#414), les migrations se suivent. Le passage à trois bases (homelab#457, 2026-12-15) est reparti d'un schéma
+initial par base : une base antérieure ne se migre pas, elle se reconstruit (rescan, puis `make db-import`).
 :::

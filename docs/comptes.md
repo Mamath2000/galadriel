@@ -1,12 +1,14 @@
 ---
 title: Comptes et profils
-description: Premier démarrage, profils admin / viewer, mots de passe temporaires, sessions, limitation des tentatives et récupération
+description: Console, profils admin / viewer, mots de passe temporaires, sessions, limitation des tentatives et récupération
 sidebar_position: 3
 ---
 
 # Comptes et profils
 
-Reprise du fonctionnement de homelab-manager. Toute l'API est protégée : sans session, chaque route répond `401`, sauf
+Reprise du fonctionnement de homelab-manager. **Un compte appartient à une seule instance** ([Architecture
+multi-instance](architecture.md#comptes-et-rôles)) : Galadriel ne voit que les comptes de l'instance qu'il sert, et un
+identifiant est unique sur tout le serveur. Toute l'API est protégée : sans session, chaque route répond `401`, sauf
 l'état de santé, la connexion et l'état de l'authentification.
 
 ## Profils
@@ -15,7 +17,6 @@ l'état de santé, la connexion et l'état de l'authentification.
 |---|---|
 | `admin` | Tout : consultation, modification de la bibliothèque, Atelier d'import, fichiers d'origine, comptes |
 | `viewer` | Consultation seule de la bibliothèque (années, dossiers, albums, recherche, visionneuse). Ni modification, ni Atelier, ni fichiers d'origine, ni comptes |
-| `superadmin` | Compte intégré du premier démarrage : il ne gère que les comptes (liste, création, réinitialisation) |
 
 **Les droits sont vérifiés par le serveur sur chaque requête** : l'interface ne fait que masquer ce qui n'est pas autorisé.
 Chaque route de l'API est classée dans `backend/app/auth/policy.py` ; **tout ce qui n'est pas classé est refusé,
@@ -92,25 +93,30 @@ Une consultation en lecture seule, limitée au partage, sans la navigation de l'
   l'autorise. Aucun chemin de fichier, RAW ni original ; lieu exact masqué si le partage le demande.
 - Le créateur du partage n'est jamais montré. Un administrateur ouvre l'aperçu avec **Voir la galerie** (écran Partages).
 
-## Premier démarrage
+## Console
 
-Sur une base sans compte, l'application crée le compte `superadmin` et écrit son mot de passe **à usage unique** dans ses
-journaux :
+Il n'y a pas de compte intégré : le premier compte d'une instance, son **propriétaire** (profil `admin`), est créé avec
+l'instance par la console en ligne de commande. Elle écrit dans la base commune (`console/core.db`) et se lance dans le
+conteneur ou avec `make` :
+
+| Commande | Cible make | Effet |
+|---|---|---|
+| `python -m app.console create-instance <id> --owner <compte> [--name …] [--owner-name …] [--email …]` | `make instance-create ID=… OWNER=… [NAME=…] [EMAIL=…]` | Inscrit l'instance, crée son arborescence et sa base, crée son propriétaire et affiche son mot de passe temporaire |
+| `python -m app.console list` | `make instance-list` | Instances du registre et nombre de comptes |
+| `python -m app.console reset-password <compte>` | `make account-reset ACCOUNT=…` | Nouveau mot de passe temporaire (récupération) ; les sessions du compte sont fermées |
 
 ```bash
-docker compose logs galadriel
+docker compose run --rm galadriel python -m app.console create-instance famille --owner alice
 ```
 
-On se connecte avec, puis on crée les comptes depuis **Administration › Comptes**. Ce mot de passe est valable 24 h et
-n'est invalidé qu'une fois qu'un compte a choisi son propre mot de passe. Il n'est écrit qu'**une fois** : un redémarrage
-ne le change pas (les journaux le rappellent sans le réafficher). Perdu ou expiré, en émettre un nouveau :
+L'identifiant d'instance (minuscules, chiffres, tirets) est **figé** : c'est le nom de son dossier. Le mot de passe
+temporaire n'est affiché qu'**une fois** et doit être remplacé à la première connexion. Le propriétaire crée ensuite les
+autres comptes depuis **Administration › Comptes**. Les identifiants de compte et les adresses e-mail sont uniques sur
+tout le serveur ; le numéro interne d'un compte supprimé n'est jamais réattribué (une trace oubliée dans une base
+d'instance ne passe pas à un nouveau compte).
 
-```bash
-docker compose exec galadriel python -m app.auth superadmin
-```
-
-Un redémarrage n'en émet un nouveau que si le précédent a expiré. `GALADRIEL_RESET_SUPERADMIN=true` en demande un au
-démarrage (valable 15 min) : à retirer ensuite.
+La console web (`app/console/`, écran des instances) viendra s'y ajouter ; voir
+[Architecture multi-instance](architecture.md#deux-applications).
 
 ## Mots de passe
 
@@ -135,8 +141,7 @@ d'un compte le déconnecte. L'identifiant est toujours en minuscules (`Alice` et
 ## Sessions
 
 Cookie `galadriel_session`, `HttpOnly` et `SameSite=Strict` ; le serveur ne conserve que l'**empreinte** du jeton. Une
-session se termine après **12 h** sans utilisation et dans tous les cas **7 jours** après la connexion (celle du superadmin :
-15 minutes). Une requête qui modifie quelque chose et que le navigateur dit venir d'un autre site est refusée.
+session se termine après **12 h** sans utilisation et dans tous les cas **7 jours** après la connexion. Une requête qui modifie quelque chose et que le navigateur dit venir d'un autre site est refusée.
 
 Dans **Mon compte**, chacun voit ses sessions ouvertes (navigateur, adresse, dernière utilisation) et peut en fermer une.
 Le sondage de l'état d'indexation par l'interface ne prolonge pas la session.

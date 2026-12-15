@@ -21,7 +21,7 @@ groupes. La base reste un index reconstructible de la bibliothèque.
 ## Arborescence
 
 ```
-GALADRIEL_ATELIER/
+instances/<id>/atelier/
   plan.json                     # les groupes (communs à tous les lots) et l'ordre de leurs photos
   2026-11-28 14:05/             # un lot (sous-dossier venu de la boîte d'arrivée)
     20261128_140512.jpg
@@ -35,7 +35,7 @@ dossiers cachés (`.stfolder`, fichiers temporaires) sont ignorés.
 ## Ouverture d'un lot
 
 **Un sous-dossier de la boîte d'arrivée = un lot.** Les fichiers posés directement à la racine forment un lot nommé
-`<YYYY-MM-DD HH:MM>` au moment de l'ouverture. Ouvrir un lot **déplace ses fichiers** dans `GALADRIEL_ATELIER/<lot>/` :
+`<YYYY-MM-DD HH:MM>` au moment de l'ouverture. Ouvrir un lot **déplace ses fichiers** dans `atelier/<lot>/` :
 la boîte d'arrivée reste une simple zone de dépôt.
 
 | Fichier | À l'ouverture |
@@ -193,9 +193,9 @@ Le récapitulatif montre, par groupe, le dossier, les noms des fichiers, la date
 photos numérotées (survol : détail de la photo) ; les photos laissées dans l'atelier et les mises de côté à archiver
 sont signalées.
 
-L'exécution produit les JPEG dans `GALADRIEL_LIBRARY/<YYYY>/<YYYY-MM-DD - Label>/`, efface l'EXIF d'origine,
+L'exécution produit les JPEG dans `library/<YYYY>/<YYYY-MM-DD - Label>/`, efface l'EXIF d'origine,
 écrit puis relit les métadonnées XMP, met à jour l'index et les miniatures sans rescan, et déplace les originaux
-(RAW compris) et JSON vers `GALADRIEL_ARCHIVE/<lot>/`. Le suivi montre les fichiers réussis, les échecs et les
+(RAW compris) et JSON vers `archive/<lot>/`. Le suivi montre les fichiers réussis, les échecs et les
 avertissements. Une photo en échec reste dans l'atelier avec son original. Les exports ne remplacent jamais un
 fichier existant ; la numérotation continue après le plus grand rang du dossier.
 
@@ -341,8 +341,8 @@ Un groupe devient un dossier de la bibliothèque, calculé à partir de sa date 
 
 ## Répertoires
 
-`GALADRIEL_ATELIER` (atelier) et `GALADRIEL_ARCHIVE` (originaux, RAW et JSON après export, jamais modifiés) : voir
-[Configuration](configuration.md).
+`instances/<id>/atelier/` (atelier) et `instances/<id>/archive/` (originaux, RAW et JSON après export, jamais
+modifiés) : voir [Configuration](configuration.md#répertoires).
 
 ## Lieux GeoNames
 

@@ -76,7 +76,7 @@ GALADRIEL_DATA/
   modifie ou supprime une instance ; Galadriel y lit le registre et y tient les comptes et sessions de ses utilisateurs.
 - **Base d'instance** : le schéma de la bibliothèque (dossiers, photos, tags, albums, favoris, journal des opérations,
   partages de cette instance). Elle reste un index reconstructible des fichiers, sauf albums, favoris, journal et partages.
-- Deux arbres de migrations Alembic (commune, instance), appliqués à chaque base au démarrage.
+- Trois arbres de migrations Alembic (commune, GeoNames, instance), appliqués à chaque base au démarrage.
 - L'index commun des partages se **reconstruit depuis les bases d'instance** : une instance restaurée seule reste cohérente.
 - Les lieux GeoNames (`shared/geonames/`) sont des données de référence communes, en lecture seule pour les instances.
 

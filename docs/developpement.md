@@ -11,10 +11,15 @@ Back **FastAPI** (`backend/`), front **React + Vite + TypeScript** (`frontend/`)
 ## Lancement local
 
 ```bash
-make install   # venv Python (backend/.venv) + npm ci ; vérifie exiftool
-make demo      # 3 scans fictifs dans data/inbox (ou déposer ses propres scans, DNG compris)
-make dev       # API (rechargement auto) + interface ; Ctrl-C arrête tout
+make install                              # venv Python (backend/.venv) + npm ci ; vérifie exiftool
+make instance-create ID=essai OWNER=moi   # pas d'instance par défaut : en créer une (mot de passe affiché une fois)
+echo 'INSTANCE := essai' >> .env.local    # instance servie par make dev / start / scan / db-*
+make demo                                 # 3 scans fictifs dans data/instances/essai/inbox (ou ses propres scans)
+make dev                                  # API (rechargement auto) + interface ; Ctrl-C arrête tout
 ```
+
+Les données sont sous `data/` (`DATA` dans `.env.local` pour une autre racine), voir
+[Configuration](configuration.md#répertoires).
 
 L'API écoute sur le port 8000 et l'interface sur le 5173 (voir [Configuration](configuration.md#ports)).
 
@@ -34,8 +39,9 @@ L'API écoute sur le port 8000 et l'interface sur le 5173 (voir [Configuration](
 | `make docker-promote` | Prod : l'image `X.Y.Z-dev` devient `X.Y.Z` et `latest`, release GitHub |
 | `make publish` | Met à jour le compose du serveur Unraid (image épinglée par empreinte) et relance la stack |
 | `make docker-direct` / `docker-prune` / `hardened-pin` | Contournement de Docker Hub par ssh / nettoyage du disque / empreinte d'une image publiée |
-| `make db-upgrade` / `make db-check` | Applique les migrations / vérifie modèles et migrations |
-| `make db-revision MSG="…"` / `make db-reset` | Génère une migration / recrée la base locale |
+| `make instance-create ID=… OWNER=…` / `instance-list` / `account-reset ACCOUNT=…` | Console en ligne de commande : créer une instance et son propriétaire / lister / mot de passe temporaire, voir [Comptes](comptes.md#console) |
+| `make db-upgrade` / `make db-check [SCHEMA=…]` | Applique les migrations des trois bases / vérifie modèles et migrations |
+| `make db-revision SCHEMA=core\|geo\|instance MSG="…"` / `make db-reset` | Génère une migration / recrée la base de l'instance servie |
 | `make db-export` / `make db-import IN=…` / `make db-rebuild` | Voir [Base de données](base-de-donnees.md#sauvegarde-et-reconstruction) |
 | `make scan [THUMBS=0]` | Indexe la bibliothèque, voir [Bibliothèque et scan](bibliotheque.md) |
 | `make geonames-import [COUNTRIES=FR] [REFRESH=1]` | Importe les lieux GeoNames (coordonnées GPS des lieux), voir [Lieux GeoNames](atelier.md#lieux-geonames) |
@@ -49,7 +55,9 @@ L'API écoute sur le port 8000 et l'interface sur le 5173 (voir [Configuration](
 | `backend/app/service.py` | Boîte d'arrivée, aperçus, export |
 | `backend/app/images.py`, `dng.py` | Chargement des images et RAW, détection des bords, redressement |
 | `backend/app/metadata.py` | Écriture des métadonnées (exiftool) |
-| `backend/app/db/` | Index de la bibliothèque : modèles, requêtes, sauvegarde, migrations Alembic, commandes `python -m app.db` |
+| `backend/app/instance.py`, `registry.py` | Objet `Instance` et arborescence `InstancePaths` ; registre des instances dans la base commune, instance servie |
+| `backend/app/console/` | Console en ligne de commande `python -m app.console` (création d'instance, liste, mot de passe temporaire) |
+| `backend/app/db/` | Trois bases : commune (`core.py`), GeoNames (`geo.py`), instance (`models.py`, requêtes, sauvegarde) ; un arbre Alembic par base (`migrations/<schéma>/`), commandes `python -m app.db` |
 | `backend/app/library/` | Scanner : parcours, règle de date (`dates.py`), exiftool en `-stay_open`, miniatures, tâche de fond de l'API, `python -m app.library scan` |
 | `backend/app/atelier/` | Fichiers de l'atelier : JSON par photo, `plan.json`, groupes (`groups.py`), ouverture (`inbox.py`), exécution du plan (`execute.py`), routes `/api/atelier` (`api.py`) |
 | `tools/bench_library.py` | Banc d'essai de l'API (`make bench`) |
