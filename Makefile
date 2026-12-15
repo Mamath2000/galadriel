@@ -60,7 +60,7 @@ dev: ## Lance l'API (rechargement auto) + l'interface Vite ; Ctrl-C arrête tout
 
 console: ## Lance la console web de gestion des instances (API + Vite) ; Ctrl-C arrête tout. Premier gestionnaire : make manager-create
 	@[ -x $(PY) ] || { echo "Dépendances absentes : make install"; exit 1; }
-	@echo "console : http://localhost:$(CONSOLE_WEB_PORT)/console.html   ·   api : http://localhost:$(CONSOLE_PORT)"
+	@echo "console : http://localhost:$(CONSOLE_WEB_PORT)   ·   api : http://localhost:$(CONSOLE_PORT)"
 	@export GALADRIEL_DATA=$(DATA) GALADRIEL_API=http://127.0.0.1:$(CONSOLE_PORT); trap 'trap - INT TERM; kill 0' INT TERM; \
 		(cd backend && $(PY) -m uvicorn app.console.app:create_app --factory --reload --host 0.0.0.0 --port $(CONSOLE_PORT) --log-level $(LOG)) & \
 		(cd frontend && npm run dev:console -- --host 0.0.0.0 --port $(CONSOLE_WEB_PORT) --strictPort) & \
