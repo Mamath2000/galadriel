@@ -1,0 +1,115 @@
+---
+title: Architecture multi-instance
+description: Console de gestion, instances étanches, rôles, partage entre instances, e-mails, sauvegarde et chiffrement (lot 2)
+sidebar_position: 7
+---
+
+# Architecture multi-instance
+
+Galadriel héberge plusieurs **instances** sur un même serveur. Une instance est la photothèque d'une personne ou d'une
+famille : sa bibliothèque, sa boîte d'arrivée, son atelier, son archive, sa base et ses utilisateurs. **Les instances sont
+étanches** : elles ne partagent ni base ni dossier, et **le seul pont entre elles est le partage**. Décisions du
+2026-12-15 (homelab#416) ; maquettes validées dans homelab#469.
+
+Ce document décrit la cible du lot 1 (multi-instance, sans chiffrement) et ce que le lot 2 (chiffrement) y ajoute.
+L'étape réalisée est indiquée en fin de page.
+
+## Deux applications
+
+| Application | Pour qui | Exposition | Ce qu'elle fait |
+|---|---|---|---|
+| **Console** « Gestion des instances » | le gestionnaire du serveur | réseau local / VPN seulement | créer une instance et son propriétaire, voir l'occupation, régler les e-mails, suivre les sauvegardes ; **ne voit jamais les photos** |
+| **Galadriel** | les utilisateurs d'une instance | Internet, derrière le proxy | tout le reste : consultation, atelier d'import, tags, partages |
+
+Le compte du gestionnaire dans la console est distinct de son compte dans sa propre instance.
+
+## Comptes et rôles
+
+- **Un compte appartient à une seule instance, avec un seul rôle.** Pas de sélecteur d'instance. Une adresse e-mail
+  déjà utilisée dans une instance ne peut pas être invitée dans une autre : on lui fait un partage.
+- Rôles dans une instance :
+
+| Rôle | Droits |
+|---|---|
+| Propriétaire | tout : import, édition, tags, albums, partages, corbeille, utilisateurs de l'instance |
+| Opérateur | import dans l'atelier, dates, lieux, tags, édition ; ni utilisateurs ni partages |
+| Lecteur | consultation et diaporama |
+
+- La **boîte d'arrivée** appartient au propriétaire (Syncthing, un dossier par instance).
+- Les droits restent vérifiés par le serveur, route par route (`auth/policy.py`) ; l'interface ne fait que masquer.
+
+## Données
+
+```
+GALADRIEL_DATA/
+  core.db                      base commune : comptes, sessions, instances, membres, index des partages, audit de la console
+  libraries/<instance>/
+    library/                   bibliothèque (référence de la consultation)
+    inbox/                     boîte d'arrivée (Syncthing)
+    atelier/                   lots en cours, JSON par photo, plan.json
+    archive/                   originaux, RAW et JSON après export
+    state/                     galadriel.db (index de l'instance), miniatures, aperçus, lieux récents
+```
+
+- **Base commune** (`core.db`) : ce qui concerne l'hébergement, jamais le contenu des photos.
+- **Base d'instance** : le schéma de la bibliothèque (dossiers, photos, tags, albums, favoris, journal des opérations,
+  partages de cette instance). Elle reste un index reconstructible des fichiers, sauf albums, favoris, journal et partages.
+- Deux arbres de migrations Alembic (commune, instance), appliqués à chaque base au démarrage.
+- L'index commun des partages se **reconstruit depuis les bases d'instance** : une instance restaurée seule reste cohérente.
+- Les lieux GeoNames sont des données de référence communes, en lecture seule.
+
+## Dans le code : l'objet `Instance`
+
+`app/instance.py` regroupe tout ce qui travaille sur une photothèque :
+
+- `InstancePaths` : l'arborescence d'une instance. **Tout chemin de fichier d'une instance se lit ici**, jamais dans
+  `Settings` ; c'est le seul endroit à changer pour la ranger sous `libraries/<instance>/`.
+- `Instance` : base, verrou d'écriture, scan, opérations sur les fichiers (`LibraryOps`), atelier, aperçus, exécution du
+  plan, lieux récents, boîte d'arrivée.
+- **Un verrou d'écriture par bibliothèque** (`writer.write_lock(library)`) : scan, métadonnées, opérations et exécution
+  du plan d'une instance s'excluent entre eux, mais n'attendent jamais une autre instance.
+
+La garde de l'API résoudra l'instance de la requête à partir de la session (homelab#459) ; les routes reçoivent les
+éléments de cette instance.
+
+## Partage entre instances
+
+- Tout propriétaire crée des partages de dossiers et / ou de tags de son instance, en lecture seule.
+- Destinataires : comptes d'autres instances (prévenus par e-mail) et / ou lien secret (inchangé).
+- « Partagés avec moi » regroupe tout ce qu'un compte a reçu, toutes instances confondues.
+- **Regarder = le partage ; garder = une copie.** « Copier dans mon instance » (si le téléchargement est autorisé) dépose
+  une copie JPEG dans la boîte d'arrivée du destinataire ; elle lui appartient et reste si le partage est retiré.
+
+## E-mails
+
+SMTP réglé hors du dépôt (`.env`). File d'envoi avec reprise et journal. Usages : invitation (la personne choisit son
+mot de passe), mot de passe oublié, partage reçu, alertes de sécurité et de sauvegarde ; au lot 2, notifications de
+l'accès d'urgence.
+
+## Sauvegarde
+
+- **Une sauvegarde par instance** : un espace de noms PBS par instance (`galadriel/<instance>`), un pour la base commune.
+- Chiffrement côté client PBS, jeton sans droit de suppression, élagage par PBS, copie hors site tirée par
+  pbs-canicoif, instantanés mensuels protégés, test de restauration mensuel. Détails : homelab#462.
+
+## Lot 2 : chiffrement
+
+Option à la création d'une instance (cochée par défaut). Fichiers et base chiffrés avec une clé d'instance enfermée par
+les mots de passe de ses utilisateurs ; clé de secours et **accès d'urgence** (contacts de confiance, délai de refus,
+notification) pour qu'un proche ne perde jamais ses photos ; le gestionnaire ne détient aucune clé. Le chiffrement se
+branche sur la couche d'accès aux fichiers de l'instance. homelab#465 à #468.
+
+## Avancement
+
+| Étape | Issue | État |
+|---|---|---|
+| Note d'architecture | homelab#455 | cette page |
+| Objet `Instance`, chemins d'instance, verrou par bibliothèque | homelab#456 | fait ; l'accès aux fichiers n'est pas encore centralisé dans une couche unique |
+| Base commune et console | homelab#457 | à faire |
+| E-mails | homelab#458 | à faire |
+| Plusieurs instances étanches | homelab#459 | à faire |
+| Rôles propriétaire, opérateur, lecteur | homelab#460 | à faire |
+| Partage entre instances | homelab#461 | à faire |
+| Sauvegarde PBS | homelab#462 | à faire |
+| Exposition et sécurité | homelab#463 | à faire |
+| Import par instance et mise à l'épreuve | homelab#464 | à faire |

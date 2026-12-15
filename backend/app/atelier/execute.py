@@ -13,7 +13,7 @@ Pour chaque photo vérifiée d'un groupe, dans l'ordre du groupe :
 
 Une photo en échec aux étapes 1 à 3 reste dans l'atelier et dans son groupe, original en place. Après les groupes, les
 photos écartées des lots sans photo à vérifier sont archivées, et un lot vidé de ses photos est retiré de l'atelier.
-Une seule exécution à la fois, jamais pendant un scan ni une écriture dans la bibliothèque (`writer.WRITE_LOCK`).
+Une seule exécution à la fois, jamais pendant un scan ni une écriture dans la bibliothèque (`writer.write_lock`).
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ from ..images import is_supported, load_image_ex, orientation_for, rotate_image,
 from ..library import thumbs
 from ..library.exiftool import ExifTool
 from ..library.scanner import Entry, Scanner
-from ..library.writer import UNSET, WRITE_LOCK, Change, WriteError
+from ..library.writer import UNSET, Change, WriteError, write_lock
 from ..service import photo_id as library_photo_id
 from .files import Atelier, InvalidFile, PhotoEntry, PhotoState
 from .groups import Geo, Group, PartialDate, PhotoTag, Plan, merge_tags
@@ -329,6 +329,7 @@ class PlanRun:
         self.shots = shots or Shots(exiftool)
         self.db = db
         self.library = library
+        self.write_lock = write_lock(library)  # pas pendant un scan ni une écriture dans cette bibliothèque
         self.archive = archive
         self.thumbs_root = thumbs_root
         self.previews = previews
@@ -387,7 +388,7 @@ class PlanRun:
             total = sum(len(p.items) for p in prepared)
             if total == 0 and not discarded:
                 raise ValueError("rien à exporter : aucune photo vérifiée dans les groupes choisis")
-            if not WRITE_LOCK.acquire(blocking=False):
+            if not self.write_lock.acquire(blocking=False):
                 raise Busy("un scan ou une écriture dans la bibliothèque est en cours")
             status = RunStatus(total=total)
             status.groups = [
@@ -400,7 +401,7 @@ class PlanRun:
                 )
                 self._thread.start()
             except BaseException:
-                WRITE_LOCK.release()
+                self.write_lock.release()
                 raise
             return status
 
@@ -443,7 +444,7 @@ class PlanRun:
         finally:
             status.current = None
             status.finished_at = datetime.now().replace(microsecond=0).isoformat()
-            WRITE_LOCK.release()
+            self.write_lock.release()
 
     def _group(self, p: Prepared, result: GroupResult, status: RunStatus, et: ExifTool, touched: set[str]) -> None:
         folder = self.library / p.group.path

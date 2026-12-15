@@ -10,24 +10,16 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from .atelier import Atelier
 from .atelier.api import create_router as atelier_router
-from .atelier.execute import PlanRun
-from .atelier.inbox import Inbox
-from .atelier.previews import Previews
 from .auth.api import create_router as auth_router
 from .auth.api import guard
 from .auth.service import AuthService
 from .config import Settings
 from .db import Database
 from .errors import readable
-from .geo.recent import RecentPlaces
-from .library import Scanner
+from .instance import Instance
 from .library.api import create_router as library_router
-from .library.job import ScanJob
-from .library.ops import LibraryOps
 from .library.ops_api import create_router as ops_router
-from .library.scope import Scopes
 from .library.scope_api import create_router as scope_router
 from .metadata import exiftool_available
 from .shares import Shares
@@ -58,35 +50,30 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             status_code=422,
         )
 
-    scan_job = ScanJob(lambda: Scanner(db, settings.library, settings.thumbs))
-    app.state.scan_job = scan_job
+    # L'instance : la photothèque et tout ce qui travaille dessus (homelab#456). Une seule pour l'instant (#459).
+    instance = Instance.from_settings(settings, db)
+    instance.recover()  # une opération interrompue par un arrêt est défaite au démarrage
+    paths = instance.paths
+    app.state.instance = instance
+    app.state.scan_job = instance.scan_job
+    app.state.scopes = instance.scopes
+    app.state.ops = instance.ops
+    app.state.plan_run = instance.plan_run
+    app.state.inbox = instance.inbox
+    scan_job, runner = instance.scan_job, instance.plan_run
 
-    # Opérations sur les fichiers (homelab#421-423) : une opération interrompue par un arrêt est défaite au démarrage.
-    ops = LibraryOps(
-        db,
-        settings.library,
-        settings.thumbs,
-        settings.data / "library-previews",
-        trash_days=settings.trash_days,
-        reindex=lambda rels: Scanner(db, settings.library, settings.thumbs).index_files(rels),
-    )
-    if settings.library.is_dir():
-        ops.recover()
-        ops.maybe_purge()
-    scopes = Scopes(db)
-    app.state.scopes = scopes
     app.include_router(
         library_router(
             db,
-            settings.library,
-            settings.thumbs,
-            settings.data / "library-previews",
+            paths.library,
+            paths.thumbs,
+            paths.library_previews,
             scan_job,
-            journal=ops.journal,
-            scopes=scopes,
+            journal=instance.ops.journal,
+            scopes=instance.scopes,
         )
     )
-    app.include_router(scope_router(db, scopes))
+    app.include_router(scope_router(db, instance.scopes))
 
     # Partages (homelab#426, #427) : administration, ouverture d'un lien, et la consultation en lecture seule limitée
     # au périmètre du partage (le même code que la bibliothèque, monté une seconde fois sans ses routes d'écriture).
@@ -98,26 +85,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(
         library_router(
             db,
-            settings.library,
-            settings.thumbs,
-            settings.data / "library-previews",
+            paths.library,
+            paths.thumbs,
+            paths.library_previews,
             None,
-            scopes=scopes,
+            scopes=instance.scopes,
             prefix="/api/shared/{share_id}",
             shared=True,
         ),
         dependencies=[Depends(shares.guard)],
     )
-    app.state.ops = ops
-    app.include_router(ops_router(ops))
-
-    atelier = Atelier(settings.atelier)
-    previews = Previews(settings.data / "atelier-previews")
-    runner = PlanRun(atelier, db, settings.library, settings.archive, settings.thumbs, previews)
-    app.state.plan_run = runner
-    recent = RecentPlaces(settings.data / "places.json")  # lieux choisis, proposés en premier ensuite
-    app.state.inbox = Inbox(settings.inbox, atelier)
-    app.include_router(atelier_router(app.state.inbox, previews, settings.library, runner, recent))
+    app.include_router(ops_router(instance.ops))
+    app.include_router(atelier_router(instance.inbox, instance.previews, paths.library, runner, instance.recent_places))
 
     @app.get("/api/health")
     def health():
@@ -126,7 +105,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.post("/api/library/scan", status_code=202)
     def start_scan():
         """Lance l'indexation de la bibliothèque en tâche de fond (incrémentale)."""
-        if not settings.library.is_dir():
+        if not paths.library.is_dir():
             raise HTTPException(503, "bibliothèque introuvable")
         if not exiftool_available():
             raise HTTPException(503, "exiftool absent")

@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 
 from ..config import Settings
+from ..instance import InstancePaths
 from . import Database, backup
 
 
@@ -30,7 +31,8 @@ def main(argv: list[str] | None = None) -> int:
 
     settings = Settings.from_env()
     db = Database(settings.database_url)
-    backups = settings.data / "backups"
+    paths = InstancePaths.from_settings(settings)
+    backups = paths.backups
     try:
         match args.cmd:
             case "upgrade":
@@ -56,7 +58,7 @@ def main(argv: list[str] | None = None) -> int:
                 from ..library import Scanner
 
                 def scan(d: Database) -> dict:
-                    return Scanner(d, settings.library, settings.thumbs).scan().as_dict()
+                    return Scanner(d, paths.library, paths.thumbs).scan().as_dict()
 
                 result = backup.rebuild(db, backups, scan=scan)
                 # Lieux GeoNames : données de référence, réimportées depuis le cache (même choix de pays).
