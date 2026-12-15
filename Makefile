@@ -2,7 +2,7 @@
 .PHONY: help install dev start stop logs demo lint fmt test build check audit clean version \
         docker-build docker-prune hardened-pin docker-release docker-release-minor docker-release-major docker-promote docker-direct publish \
         db-upgrade db-check db-revision db-reset db-export db-import db-rebuild scan bench geonames-import \
-        instance-create instance-list account-reset
+        console instance-create instance-list account-reset manager-create manager-reset
 .DEFAULT_GOAL := help
 
 # Source unique de la version : backend/pyproject.toml (aligné par les releases sur frontend/package.json)
@@ -10,11 +10,16 @@ VERSION := $(shell sed -n 's/^version = "\(.*\)"/\1/p' backend/pyproject.toml | 
 # Réglages propres à cette machine (gitignoré) : ports figés par `override` et instance servie, ex. :
 #   override PORT := 8000
 #   override WEB_PORT := 5173
+#   override CONSOLE_PORT := 8010
+#   override CONSOLE_WEB_PORT := 5174
 #   INSTANCE := essai
 -include .env.local
-# Ne jamais passer PORT / WEB_PORT en ligne de commande : les fixer dans .env.local.
+# Ne jamais passer les ports en ligne de commande : les fixer dans .env.local.
 PORT     ?= 8000
 WEB_PORT ?= 5173
+# Console « Gestion des instances » : API et interface Vite, à part de celles de Galadriel
+CONSOLE_PORT     ?= 8010
+CONSOLE_WEB_PORT ?= 5174
 LOG      ?= info
 # Racine des données (docs/architecture.md) : console/core.db, shared/geonames/, instances/<id>/
 DATA     ?= $(CURDIR)/data
@@ -53,6 +58,14 @@ dev: ## Lance l'API (rechargement auto) + l'interface Vite ; Ctrl-C arrête tout
 		(cd frontend && npm run dev -- --host 0.0.0.0 --port $(WEB_PORT) --strictPort) & \
 		wait
 
+console: ## Lance la console web de gestion des instances (API + Vite) ; Ctrl-C arrête tout. Premier gestionnaire : make manager-create
+	@[ -x $(PY) ] || { echo "Dépendances absentes : make install"; exit 1; }
+	@echo "console : http://localhost:$(CONSOLE_WEB_PORT)/console.html   ·   api : http://localhost:$(CONSOLE_PORT)"
+	@export GALADRIEL_DATA=$(DATA) GALADRIEL_API=http://127.0.0.1:$(CONSOLE_PORT); trap 'trap - INT TERM; kill 0' INT TERM; \
+		(cd backend && $(PY) -m uvicorn app.console.app:create_app --factory --reload --host 0.0.0.0 --port $(CONSOLE_PORT) --log-level $(LOG)) & \
+		(cd frontend && npm run dev:console -- --host 0.0.0.0 --port $(CONSOLE_WEB_PORT) --strictPort) & \
+		wait
+
 start: build ## Build du front puis API seule comme en production (interface servie sur le port de l'API)
 	$(NEED_INSTANCE)
 	@$(RUN_ENV) export GALADRIEL_STATIC=$(CURDIR)/frontend/dist; \
@@ -61,7 +74,7 @@ start: build ## Build du front puis API seule comme en production (interface ser
 logs: ## Suit le journal de `make start` (data/galadriel.log) : make logs [N=100]
 	@tail -n $${N:-100} -f $(LOG_FILE)
 
-stop: ## Arrête l'API et l'interface lancées par make dev / make start (processus de backend/ et frontend/ de ce dépôt)
+stop: ## Arrête ce qu'ont lancé make dev / make start / make console (processus de backend/ et frontend/ de ce dépôt)
 	@pids=$$(for p in $$(pgrep -u "$$(id -u)" -f 'uvicorn|vite|npm'); do \
 		case "$$(readlink /proc/$$p/cwd 2>/dev/null)" in $(CURDIR)/backend|$(CURDIR)/frontend) echo $$p;; esac; \
 	done); \
@@ -74,6 +87,14 @@ demo: ## Dépose 3 scans fictifs dans la boîte d'arrivée de l'instance servie 
 	$(PY) tools/demo_scans.py $(INSTANCE_DIR)/inbox
 
 # --- Instances (console en ligne de commande, homelab#457) --------------------
+
+manager-create: ## Crée un gestionnaire de la console web : make manager-create MANAGER=moi [NAME="Moi"]
+	@[ -n "$(MANAGER)" ] || { echo "MANAGER=… requis"; exit 1; }
+	@export GALADRIEL_DATA=$(DATA); cd backend && $(PY) -m app.console create-manager "$(MANAGER)" $(if $(NAME),--name "$(NAME)")
+
+manager-reset: ## Nouveau mot de passe temporaire pour un gestionnaire de la console : make manager-reset MANAGER=…
+	@[ -n "$(MANAGER)" ] || { echo "MANAGER=… requis"; exit 1; }
+	@export GALADRIEL_DATA=$(DATA); cd backend && $(PY) -m app.console reset-manager "$(MANAGER)"
 
 instance-create: ## Crée une instance et son propriétaire : make instance-create ID=essai OWNER=moi [NAME="Essai"] [EMAIL=…]
 	@[ -n "$(ID)" ] && [ -n "$(OWNER)" ] || { echo 'ID=… et OWNER=… requis'; exit 1; }
@@ -146,7 +167,7 @@ lint: ## Vérifications statiques : ruff (format + règles) et typage du front (
 test: ## Tests unitaires du back (pytest)
 	cd backend && $(PY) -m pytest -q
 
-build: ## Build du front (frontend/dist)
+build: ## Build du front : Galadriel (frontend/dist) et la console (frontend/dist-console)
 	cd frontend && npm run build
 
 check: lint test build ## Tout ce que lance la CI : lint + tests + build
@@ -156,7 +177,7 @@ audit: ## Vulnérabilités connues : npm audit (dépendances livrées du front, 
 	cd backend && $(PY) -m pip_audit --skip-editable
 
 clean: ## Supprime les artefacts de build
-	rm -rf frontend/dist backend/.pytest_cache backend/.ruff_cache
+	rm -rf frontend/dist frontend/dist-console backend/.pytest_cache backend/.ruff_cache
 
 # --- Docker : build, release, publication ----------------------------------------
 # Images publiées sur Docker Hub (mathmath350/galadriel). Détails : docs/developpement.md#release.

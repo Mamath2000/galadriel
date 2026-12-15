@@ -1,16 +1,31 @@
+# Premier démarrage : pas d'instance par défaut, la console crée la première.
+#   docker compose run --rm console python -m app.console create-manager <identifiant>
+#   docker compose up -d console        # http://<serveur>:8010 : créer l'instance et son propriétaire
+#   renseigner GALADRIEL_INSTANCE=<id> dans .env, puis docker compose up -d
 services:
-  galadriel:
+  galadriel: &galadriel
     build: .
+    image: galadriel:latest
     ports:
       - "8000:8000"
     environment:
-      # Instance servie, créée d'abord par la console :
-      #   docker compose run --rm galadriel python -m app.console create-instance <id> --owner <compte>
-      GALADRIEL_INSTANCE: ${GALADRIEL_INSTANCE:?créer une instance puis renseigner GALADRIEL_INSTANCE dans .env}
+      # instance servie ; vide, Galadriel refuse de démarrer et dit quoi faire
+      GALADRIEL_INSTANCE: ${GALADRIEL_INSTANCE:-}
     volumes:
       # console/core.db (registre, comptes), shared/geonames/, instances/<id>/{library,inbox,atelier,archive,state}
       - ./data:/data
     restart: unless-stopped
+
+  # Gestion des instances : même image, autre processus. Réseau local seulement : ne JAMAIS publier ce port derrière le
+  # proxy inverse (docs/architecture.md).
+  console:
+    <<: *galadriel
+    command: ["uvicorn", "app.console.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8010"]
+    ports:
+      - "8010:8010"
+    environment: {}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/api/health', timeout=4)"]
 
   # Réception des scans depuis le téléphone (Syncthing-Fork sur Android).
   syncthing:

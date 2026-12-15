@@ -21,6 +21,10 @@ Back **FastAPI** (`backend/`), front **React + Vite + TypeScript** (`frontend/`)
 - **Toute route de l'API est classée dans `backend/app/auth/policy.py`** (public, session, viewer, accounts, admin) :
   une route non classée est refusée à tout le monde, administrateur compris, et `tests/test_auth_policy.py` échoue. Les droits
   sont vérifiés par le serveur ; l'interface ne fait que masquer. Les tests créent leur client avec `authed(app)` (`conftest.py`).
+- **La console (`app/console/`) est une autre application**, jamais publiée derrière le proxy : autre port, autre cookie, ses
+  gestionnaires (`Manager`) ne sont pas des comptes d'instance. Toute route y demande une session, sauf celles de `PUBLIC`.
+  Elle montre des tailles et des nombres, jamais une photo ni un nom de fichier ; Galadriel ne sert rien d'elle (deux builds
+  Vite, `dist/` et `dist-console/`).
 - Les photos sont identifiées par un hash de leur chemin relatif, jamais par un chemin fourni par le client.
 - Les **écrans de consultation servent aussi aux galeries de partage** (`frontend/src/gallery/`) : ils prennent leur
   client d'API et leurs liens de `useSource()` (`library/source.tsx`), jamais `library.*` ni `href()` en dur ; toute
@@ -56,6 +60,6 @@ demandent `docker login` et l'accès ssh à Unraid : elles se lancent depuis le 
 
 ## Ports
 
-Les ports (API 8000, interface 5173) sont figés dans `.env.local` (gitignoré, `override`) : ne jamais les passer en ligne
-de commande à `make dev` / `make start`. Si un port est déjà utilisé, s'arrêter, indiquer quel processus l'occupe
+Les ports (API 8000, interface 5173, console 8010 et 5174) sont figés dans `.env.local` (gitignoré, `override`) : ne jamais les passer en ligne
+de commande à `make dev` / `make start` / `make console`. Si un port est déjà utilisé, s'arrêter, indiquer quel processus l'occupe
 (`ss -ltnp`) et demander à l'utilisateur plutôt que d'en prendre un autre.

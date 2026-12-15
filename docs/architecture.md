@@ -21,7 +21,9 @@ L'étape réalisée est indiquée en fin de page.
 | **Console** « Gestion des instances » | le gestionnaire du serveur | réseau local / VPN seulement | créer une instance et son propriétaire, voir l'occupation, régler les e-mails, suivre les sauvegardes ; **ne voit jamais les photos** |
 | **Galadriel** | les utilisateurs d'une instance | Internet, derrière le proxy | tout le reste : consultation, atelier d'import, tags, partages |
 
-Le compte du gestionnaire dans la console est distinct de son compte dans sa propre instance.
+Le compte du gestionnaire dans la console est distinct de son compte dans sa propre instance : autres tables
+(`manager`, `manager_session`), autre cookie (`galadriel_console`, car un cookie ne dépend pas du port). Le premier
+gestionnaire se crée en ligne de commande, il n'y a pas d'écran de premier démarrage. Voir [Comptes](comptes.md#console).
 
 **Code et processus séparés** (décision du 2026-12-15) : la console est une application FastAPI à part (`app/console/`),
 livrée dans la même image Docker mais lancée comme un autre processus, sur un autre port. Ce port n'est jamais publié
@@ -31,7 +33,8 @@ route de gestion des instances.
 - **Déploiement** : deux services docker compose sur la même image, chacun avec sa commande ; seul le port de Galadriel
   passe par le proxy, celui de la console reste sur le réseau local.
 - **Interface** : un second point d'entrée Vite (`console.html`) dans `frontend/`, servi par le processus de la console ;
-  elle réutilise `theme.css` et ses composants.
+  elle réutilise `theme.css` et ses composants. Les deux interfaces sont **construites séparément** (`dist/` et
+  `dist-console/`) : Galadriel, exposé, ne sert aucun fichier de la console.
 - **Couleurs** : la console a sa propre palette, en bleu acier (accent `#6cb6e3` au lieu de l'or de Galadriel, fonds
   bleutés), et un badge « Console » dans la barre du haut, pour qu'on ne la confonde jamais avec une instance. Seules les
   variables CSS du thème changent (`console.css`).
@@ -56,7 +59,7 @@ route de gestion des instances.
 ```
 GALADRIEL_DATA/
   console/
-    core.db                    base commune : comptes, sessions, instances, membres, index des partages, audit de la console
+    core.db                    base commune : comptes, sessions, instances, gestionnaires, journal de la console, index des partages (homelab#461)
   shared/
     geonames/                  lieux GeoNames : données de référence communes, en lecture seule
   instances/                   les instances, et seulement elles
@@ -128,7 +131,7 @@ branche sur la couche d'accès aux fichiers de l'instance. homelab#465 à #468.
 |---|---|---|
 | Note d'architecture | homelab#455 | cette page |
 | Objet `Instance`, chemins d'instance, verrou par bibliothèque | homelab#456 | fait ; l'accès aux fichiers n'est pas encore centralisé dans une couche unique |
-| Base commune et console | homelab#457 | en cours : base commune, base GeoNames, base par instance et console en ligne de commande faites ; interface de la console à faire |
+| Base commune et console | homelab#457 | fait : base commune, base GeoNames, base par instance, console (web et ligne de commande). E-mails et sauvegardes s'y ajouteront avec homelab#458 et homelab#462 |
 | E-mails | homelab#458 | à faire |
 | Plusieurs instances étanches | homelab#459 | à faire |
 | Rôles propriétaire, opérateur, lecteur | homelab#460 | à faire |

@@ -30,11 +30,12 @@ L'API écoute sur le port 8000 et l'interface sur le 5173 (voir [Configuration](
 | Commande | Effet |
 |---|---|
 | `make dev` / `make start` / `make stop` | Développement (API + Vite) / API seule comme en production / arrêt |
+| `make console` | Console web de gestion des instances (API 8010 + Vite 5174) ; premier gestionnaire : `make manager-create MANAGER=…`, voir [Comptes](comptes.md#console) |
 | `make logs [N=100]` | Suit le journal de `make start` |
 | `make fmt` / `make lint` / `make test` | ruff format ; ruff + `tsc` ; pytest |
 | `make check` | lint + tests + build : ce que lance la CI |
 | `make audit` | Vulnérabilités connues : `npm audit` (dépendances livrées du front, bloquant en sévérité élevée) et `pip-audit` (back) ; la CI le lance avec un scan de secrets (gitleaks) |
-| `make build` / `make docker-build` | Build du front / image locale `galadriel:latest` |
+| `make build` / `make docker-build` | Build des deux interfaces (`dist/`, `dist-console/`) / image locale `galadriel:latest` |
 | `make docker-release` / `-minor` / `-major` | Release dev : version +1, build multi-architecture et push Docker Hub, tag git, voir [Release](#release) |
 | `make docker-promote` | Prod : l'image `X.Y.Z-dev` devient `X.Y.Z` et `latest`, release GitHub |
 | `make publish` | Met à jour le compose du serveur Unraid (image épinglée par empreinte) et relance la stack |
@@ -56,13 +57,15 @@ L'API écoute sur le port 8000 et l'interface sur le 5173 (voir [Configuration](
 | `backend/app/images.py`, `dng.py` | Chargement des images et RAW, détection des bords, redressement |
 | `backend/app/metadata.py` | Écriture des métadonnées (exiftool) |
 | `backend/app/instance.py`, `registry.py` | Objet `Instance` et arborescence `InstancePaths` ; registre des instances dans la base commune, instance servie |
-| `backend/app/console/` | Console en ligne de commande `python -m app.console` (création d'instance, liste, mot de passe temporaire) |
+| `backend/app/auth/` | Comptes, garde et droits ; `sessions.py` : mots de passe, sessions et connexion, communs aux comptes et aux gestionnaires |
+| `backend/app/console/` | Console : application web (`app.py`), gestionnaires (`managers.py`), actions sur les instances (`hosting.py`), ligne de commande `python -m app.console` |
 | `backend/app/db/` | Trois bases : commune (`core.py`), GeoNames (`geo.py`), instance (`models.py`, requêtes, sauvegarde) ; un arbre Alembic par base (`migrations/<schéma>/`), commandes `python -m app.db` |
 | `backend/app/library/` | Scanner : parcours, règle de date (`dates.py`), exiftool en `-stay_open`, miniatures, tâche de fond de l'API, `python -m app.library scan` |
 | `backend/app/atelier/` | Fichiers de l'atelier : JSON par photo, `plan.json`, groupes (`groups.py`), ouverture (`inbox.py`), exécution du plan (`execute.py`), routes `/api/atelier` (`api.py`) |
 | `tools/bench_library.py` | Banc d'essai de l'API (`make bench`) |
 | `backend/tests/` | Tests pytest (les tests d'export sont ignorés sans exiftool) |
 | `frontend/src/App.tsx`, `router.ts`, `theme.css` | Socle de l'interface : barre du haut, navigation (routage par `#/…`), colonne Bibliothèque, thème sombre |
+| `frontend/console.html`, `src/console/` | Interface de la console, construite à part (`vite build --mode console`), palette dans `console.css` |
 | `frontend/src/library/` | Consultation : Explorer (décennies, années, mois), chronologie (`Timeline.tsx`), recherche, pages dossier et tag, grille de photos à défilement continu, client de l'API |
 | `frontend/src/atelier/` | Atelier : écrans Lots, Vérifier, Regrouper, Revoir et Exécuter, outil de recadrage (`CropTool.tsx`), client de l'API |
 
@@ -109,7 +112,8 @@ override UNRAID_COMPOSE := docker-compose.yml       # nom du fichier compose
 ```
 
 `make docker-direct` contourne Docker Hub : build amd64 sans identifiants, image transférée par ssh, service recréé.
-Rien n'est publié.
+Rien n'est publié. Par défaut seul `galadriel` est recréé ; avec la console dans le compose du serveur :
+`UNRAID_SERVICE="galadriel console" make docker-direct`.
 
 ## Conventions
 

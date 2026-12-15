@@ -20,6 +20,7 @@ la racine des données à `/data`.
 | `GALADRIEL_TRUST_PROXY` | vide | vide | Adresse exacte du proxy inverse de confiance (`X-Forwarded-For`, `X-Forwarded-Proto`) |
 | `GALADRIEL_TRASH_DAYS` | `30` | idem | Jours pendant lesquels une suppression reste restaurable, voir [Historique et corbeille](bibliotheque.md#historique-annulation-et-corbeille) |
 | `GALADRIEL_STATIC` | non défini | `/app/static` | Répertoire du build de l'interface, servi par l'API |
+| `GALADRIEL_CONSOLE_STATIC` | non défini | `/app/static-console` | Répertoire du build de la console, servi par son processus |
 | `GALADRIEL_API` | `http://127.0.0.1:8000` | — | Développement seulement : adresse de l'API pour le proxy de Vite |
 
 ## Répertoires
@@ -29,7 +30,7 @@ se règle à part.
 
 ```
 GALADRIEL_DATA/
-  console/core.db              base commune : registre des instances, comptes, sessions
+  console/core.db              base commune : registre des instances, comptes, sessions, gestionnaires et journal de la console
   shared/geonames/             lieux GeoNames : fichiers téléchargés et geonames.db, communs à toutes les instances
   instances/<id>/
     library/                   bibliothèque de photos, destination des JPEG exportés, indexée par la base
@@ -46,7 +47,9 @@ Les trois bases sont en SQLite, voir [Base de données](base-de-donnees.md).
 | Port | Service |
 |---|---|
 | 8000 | API et interface (production : l'interface est servie par l'API) |
+| 8010 | Console de gestion des instances : réseau local seulement, jamais derrière le proxy |
 | 5173 | Interface Vite en développement (`make dev`) |
+| 5174 | Interface Vite de la console en développement (`make console`) |
 | 8384 | Administration de Syncthing |
 
 En développement, les ports sont figés dans `.env.local` (gitignoré) et ne se passent pas en ligne de commande :
@@ -54,7 +57,11 @@ En développement, les ports sont figés dans `.env.local` (gitignoré) et ne se
 ```make
 override PORT := 8000
 override WEB_PORT := 5173
+override CONSOLE_PORT := 8010
+override CONSOLE_WEB_PORT := 5174
 ```
+
+La console utilise les mêmes variables de données, de session et de proxy, sans `GALADRIEL_INSTANCE`.
 
 La racine des données et l'instance servie par `make dev` / `make start` se règlent de la même façon :
 

@@ -30,8 +30,9 @@ Téléphone ──Syncthing──► boîte d'arrivée ──► atelier (trier,
 ```bash
 cp .env.example .env
 docker compose build
-docker compose run --rm galadriel python -m app.console create-instance famille --owner alice
-# GALADRIEL_INSTANCE=famille dans .env, puis
+docker compose run --rm console python -m app.console create-manager mathieu   # gestionnaire du serveur
+docker compose up -d console   # http://<serveur>:8010 (réseau local seulement) : créer l'instance et son propriétaire
+# GALADRIEL_INSTANCE=<id> dans .env, puis
 docker compose up -d
 ```
 
