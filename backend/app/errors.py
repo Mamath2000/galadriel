@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
 _MESSAGES = {
     "extra_forbidden": "champ inconnu",
     "missing": "valeur requise",
@@ -25,3 +29,15 @@ def first_error(e: ValueError) -> str:
     if callable(errors):
         return readable(errors()[0])
     return str(e)
+
+
+def install_validation_handler(app: FastAPI) -> None:
+    """Requête invalide : 422 avec un message lisible (champ et raison), et la liste brute dans `errors`."""
+
+    @app.exception_handler(RequestValidationError)
+    async def validation_error(_: Request, exc: RequestValidationError):
+        errs = exc.errors()
+        return JSONResponse(
+            {"detail": readable(errs[0]) if errs else "requête invalide", "errors": [readable(e) for e in errs]},
+            status_code=422,
+        )

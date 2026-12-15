@@ -1,7 +1,16 @@
 import { useState } from "react";
 import { auth, authMessage, type AuthStatus } from "./api";
+import { Brand } from "./Brand";
 
-export function Login({ status, onLogin }: { status: AuthStatus | null; onLogin: () => void }) {
+interface Props {
+  status: AuthStatus | null;
+  onLogin: () => void;
+  badge?: string;
+  /** Que faire quand aucun compte n'existe encore. */
+  noAccounts: React.ReactNode;
+}
+
+export function Login({ status, onLogin, badge, noAccounts }: Props) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -28,19 +37,10 @@ export function Login({ status, onLogin }: { status: AuthStatus | null; onLogin:
     <div className="auth-screen">
       <form className="auth-card" onSubmit={submit}>
         <div className="auth-brand">
-          <svg width="26" height="26" viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="12" cy="12" r="9" fill="none" stroke="var(--accent)" strokeWidth="1.6" />
-            <circle cx="12" cy="12" r="3" fill="var(--accent)" />
-          </svg>
-          Galadriel
+          <Brand badge={badge} size={26} />
         </div>
         <h1>Connexion</h1>
-        {status?.no_accounts && (
-          <p className="notice">
-            Cette photothèque n'a encore aucun compte. Son propriétaire est créé par le gestionnaire du serveur, depuis la
-            console de gestion des instances.
-          </p>
-        )}
+        {status?.no_accounts && <p className="notice">{noAccounts}</p>}
         {insecure && (
           <p className="error" role="alert">
             Cette adresse est en http alors que le cookie de connexion est réservé au https : la connexion ne tiendra pas.

@@ -3,12 +3,16 @@
 La garde est une dépendance globale de l'application (`guard`) : elle lit le motif de la route correspondante, le
 classe avec `policy.ROUTES` (tout ce qui n'est pas classé est refusé), authentifie par le cookie de session et vérifie
 le profil. Les droits sont vérifiés par le serveur sur chaque requête : l'interface ne fait que masquer.
+
+La console (`app/console/app.py`) reprend `require_session` et `create_session_router` avec son propre cookie et ses
+propres comptes.
 """
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
@@ -18,6 +22,7 @@ from ..db.core import User
 from .limits import ip_key
 from .policy import ALLOWED_BEFORE_PASSWORD_CHANGE, authorize, level_of
 from .service import AuthError, AuthService
+from .sessions import SessionService
 
 COOKIE = "galadriel_session"
 # Envoyé par l'interface sur ce qu'elle demande sans que personne s'en serve (rafraîchissements) :
@@ -61,17 +66,52 @@ def user_dto(user: User) -> dict:
     }
 
 
-def _fail(e: AuthError) -> HTTPException:
+def http_error(e: AuthError) -> HTTPException:
     headers = {"Retry-After": str(e.retry_after)} if e.retry_after else None
     return HTTPException(e.status, e.code, headers=headers)
+
+
+def read_session(auth: SessionService, settings: Settings, request: Request, cookie: str = COOKIE) -> tuple | None:
+    """Compte et identifiant de la session du cookie, ou None."""
+    return auth.session_user(
+        request.cookies.get(cookie),
+        ip=client_ip(request, settings),
+        user_agent=request.headers.get("user-agent"),
+        background=request.headers.get(BACKGROUND_HEADER) == "1",
+    )
+
+
+def require_session(
+    auth: SessionService, settings: Settings, request: Request, pattern: str, cookie: str = COOKIE
+) -> Any:
+    """Le compte connecté, posé dans `request.state` ; sinon 401, ou 403 si la requête vient d'un autre site ou si le
+    mot de passe temporaire est encore à remplacer."""
+    found = read_session(auth, settings, request, cookie)
+    if found is None:
+        raise HTTPException(401, "unauthorized")
+    user, session_id = found
+    # l'attribut SameSite=Strict du cookie fait l'essentiel ; en plus, une requête qui modifie quelque chose et que
+    # le navigateur dit venir d'un autre site est refusée
+    if request.method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("sec-fetch-site") == "cross-site":
+        raise HTTPException(403, "cross_site")
+    if user.must_change_password and (request.method, pattern) not in ALLOWED_BEFORE_PASSWORD_CHANGE:
+        raise HTTPException(403, "password_change_required")
+    request.state.user = user
+    request.state.session_id = session_id
+    return user
+
+
+def route_pattern(request: Request) -> str:
+    """Motif de la route correspondante (`/api/users/{user_id}`)."""
+    route = request.scope.get("route")
+    return getattr(route, "path", None) or getattr(route, "path_format", "")
 
 
 def guard(auth: AuthService, settings: Settings):
     """Dépendance globale : authentifie et autorise chaque requête, sinon 401 / 403."""
 
     def check(request: Request) -> None:
-        route = request.scope.get("route")
-        pattern = getattr(route, "path", None) or getattr(route, "path_format", "")
+        pattern = route_pattern(request)
         method = request.method
         level = level_of(method, pattern)
         if level is None:
@@ -81,34 +121,13 @@ def guard(auth: AuthService, settings: Settings):
             return
         if level == "shared":
             # La garde du partage décide (dépendance de la route) ; la session, si elle existe, l'identifie.
-            seen = auth.session_user(
-                request.cookies.get(COOKIE),
-                ip=client_ip(request, settings),
-                user_agent=request.headers.get("user-agent"),
-                background=request.headers.get(BACKGROUND_HEADER) == "1",
-            )
+            seen = read_session(auth, settings, request)
             if seen is not None and not seen[0].must_change_password:
                 request.state.user, request.state.session_id = seen
             return
-        found = auth.session_user(
-            request.cookies.get(COOKIE),
-            ip=client_ip(request, settings),
-            user_agent=request.headers.get("user-agent"),
-            background=request.headers.get(BACKGROUND_HEADER) == "1",
-        )
-        if found is None:
-            raise HTTPException(401, "unauthorized")
-        user, session_id = found
-        # l'attribut SameSite=Strict du cookie fait l'essentiel ; en plus, une requête qui modifie quelque chose et que
-        # le navigateur dit venir d'un autre site est refusée
-        if method not in ("GET", "HEAD", "OPTIONS") and request.headers.get("sec-fetch-site") == "cross-site":
-            raise HTTPException(403, "cross_site")
-        if user.must_change_password and (method, pattern) not in ALLOWED_BEFORE_PASSWORD_CHANGE:
-            raise HTTPException(403, "password_change_required")
+        user = require_session(auth, settings, request, pattern)
         if not authorize(user.profile.value, method, pattern):
             raise HTTPException(403, "forbidden")
-        request.state.user = user
-        request.state.session_id = session_id
 
     return check
 
@@ -144,13 +163,16 @@ def current(request: Request) -> User:
 CurrentUser = Annotated[User, Depends(current)]
 
 
-def create_router(auth: AuthService, settings: Settings) -> APIRouter:
+def create_session_router(
+    auth: SessionService, settings: Settings, *, cookie: str = COOKIE, dto: Callable[[Any], dict] = user_dto
+) -> APIRouter:
+    """Connexion, mot de passe et sessions du compte connecté."""
     router = APIRouter()
 
     def _set_cookie(request: Request, response: Response, token: str) -> None:
         ends = auth.session_ends(token)
         response.set_cookie(
-            COOKIE,
+            cookie,
             token,
             httponly=True,
             samesite="strict",
@@ -163,11 +185,11 @@ def create_router(auth: AuthService, settings: Settings) -> APIRouter:
     def status(request: Request):
         """Premier écran : connecté ou non, et si l'instance n'a encore aucun compte (propriétaire à créer par la
         console)."""
-        found = auth.session_user(request.cookies.get(COOKIE), background=True)
+        found = auth.session_user(request.cookies.get(cookie), background=True)
         user = found[0] if found else None
         return {
             "authenticated": user is not None,
-            "user": user_dto(user) if user else None,
+            "user": dto(user) if user else None,
             "no_accounts": user is None and auth.count_accounts() == 0,
             # attribut Secure du cookie qu'une connexion recevrait ici : refusé par le navigateur en http
             "cookie_secure": cookie_secure(request, settings),
@@ -180,26 +202,26 @@ def create_router(auth: AuthService, settings: Settings) -> APIRouter:
                 body.username, body.password, ip_key(client_ip(request, settings)), request.headers.get("user-agent")
             )
         except AuthError as e:
-            raise _fail(e) from None
+            raise http_error(e) from None
         _set_cookie(request, response, token)
-        return user_dto(user)
+        return dto(user)
 
     @router.post("/api/auth/logout")
     def logout(request: Request, response: Response):
-        auth.close_session(request.cookies.get(COOKIE))
-        response.delete_cookie(COOKIE, path="/", secure=cookie_secure(request, settings), samesite="strict")
+        auth.close_session(request.cookies.get(cookie))
+        response.delete_cookie(cookie, path="/", secure=cookie_secure(request, settings), samesite="strict")
         return {"ok": True}
 
     @router.get("/api/auth/me")
     def me(user: CurrentUser):
-        return user_dto(user)
+        return dto(user)
 
     @router.post("/api/account/password")
     def change_password(body: PasswordChange, request: Request, user: CurrentUser):
         try:
             auth.change_password(user, body.current_password, body.new_password, request.state.session_id)
         except AuthError as e:
-            raise _fail(e) from None
+            raise http_error(e) from None
         return {"ok": True}
 
     @router.get("/api/account/sessions")
@@ -222,8 +244,14 @@ def create_router(auth: AuthService, settings: Settings) -> APIRouter:
         if not auth.delete_session(user.id, session_id):
             raise HTTPException(404, "session_not_found")
         if session_id == request.state.session_id:
-            response.delete_cookie(COOKIE, path="/", secure=cookie_secure(request, settings), samesite="strict")
+            response.delete_cookie(cookie, path="/", secure=cookie_secure(request, settings), samesite="strict")
         return {"ok": True}
+
+    return router
+
+
+def create_router(auth: AuthService, settings: Settings) -> APIRouter:
+    router = create_session_router(auth, settings)
 
     # --- gestion des comptes de l'instance (admin) ---------------------------------------------------------------
 
@@ -236,7 +264,7 @@ def create_router(auth: AuthService, settings: Settings) -> APIRouter:
         try:
             user, password = auth.create_user(body.username, body.name, body.profile, body.email)
         except AuthError as e:
-            raise _fail(e) from None
+            raise http_error(e) from None
         return {"user": user_dto(user), "temporary_password": password}
 
     @router.patch("/api/users/{user_id}")
@@ -246,7 +274,7 @@ def create_router(auth: AuthService, settings: Settings) -> APIRouter:
                 user_id, name=body.name, username=body.username, profile=body.profile, email=body.email, acting=acting
             )
         except AuthError as e:
-            raise _fail(e) from None
+            raise http_error(e) from None
         return user_dto(user)
 
     @router.delete("/api/users/{user_id}")
@@ -254,7 +282,7 @@ def create_router(auth: AuthService, settings: Settings) -> APIRouter:
         try:
             auth.delete_user(user_id, acting=acting)
         except AuthError as e:
-            raise _fail(e) from None
+            raise http_error(e) from None
         return {"ok": True}
 
     @router.post("/api/users/{user_id}/reset-password")
@@ -262,7 +290,7 @@ def create_router(auth: AuthService, settings: Settings) -> APIRouter:
         try:
             password = auth.reset_password(user_id)
         except AuthError as e:
-            raise _fail(e) from None
+            raise http_error(e) from None
         return {"temporary_password": password}
 
     return router

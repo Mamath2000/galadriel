@@ -1,8 +1,11 @@
 """Schéma de la base commune (`GALADRIEL_DATA/console/core.db`, homelab#457) : ce qui concerne l'hébergement, jamais le
-contenu des photos. Registre des instances, comptes et sessions.
+contenu des photos. Registre des instances, comptes et sessions, gestionnaires de la console et leur journal.
 
 Un compte appartient à une seule instance, avec un seul rôle : pas de table de membres, l'instance et le rôle sont sur
 le compte. Seule la console crée une instance ; Galadriel lit le registre et gère les comptes de son instance.
+
+Un gestionnaire de la console (`Manager`) n'est pas un compte d'instance : autre table, autres sessions, autre cookie.
+Il peut porter le même identifiant que son compte dans une instance sans que l'un ouvre l'autre.
 """
 
 from __future__ import annotations
@@ -82,3 +85,48 @@ class AuthSession(CoreBase):
     user_agent: Mapped[str | None] = mapped_column(String(256))
 
     user: Mapped[User] = relationship(back_populates="sessions")
+
+
+class Manager(CoreBase):
+    """Gestionnaire du serveur : se connecte à la console, jamais à une instance."""
+
+    __tablename__ = "manager"
+    __table_args__ = {"sqlite_autoincrement": True}
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    username: Mapped[str] = mapped_column(String(64), unique=True)
+    name: Mapped[str | None] = mapped_column(String(120))
+    password_hash: Mapped[str | None] = mapped_column(String(255))
+    must_change_password: Mapped[bool] = mapped_column(default=False, server_default=false())
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    last_login_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
+class ManagerSession(CoreBase):
+    """Session d'un gestionnaire dans la console ; mêmes champs que `AuthSession`."""
+
+    __tablename__ = "manager_session"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    # attribut `user_id` comme `AuthSession` : `auth/sessions.py` traite les deux tables de la même façon
+    user_id: Mapped[int] = mapped_column("manager_id", ForeignKey("manager.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    ends_at: Mapped[datetime] = mapped_column(DateTime)
+    ip: Mapped[str | None] = mapped_column(String(64))
+    user_agent: Mapped[str | None] = mapped_column(String(256))
+
+
+class ConsoleEvent(CoreBase):
+    """Journal de la console : qui a fait quoi sur les instances. Sans secret."""
+
+    __tablename__ = "console_event"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    at: Mapped[datetime] = mapped_column(DateTime, index=True)  # UTC
+    manager: Mapped[str | None] = mapped_column(String(64))  # vide = console en ligne de commande
+    kind: Mapped[str] = mapped_column(String(32))
+    # pas de clé étrangère : le journal survit à ce qu'il nomme
+    instance_id: Mapped[str | None] = mapped_column(String(32))
+    summary: Mapped[str] = mapped_column(String(500))

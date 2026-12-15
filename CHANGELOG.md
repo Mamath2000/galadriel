@@ -16,6 +16,7 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). L'h
 
 ### Ajouté
 
+- **Console web de gestion des instances** : application à part, même image, sur son propre port (8010, réseau local seulement). Le gestionnaire, dont le compte est distinct de ceux des instances (`python -m app.console create-manager`, `make manager-create`), crée une instance et son propriétaire, la renomme, réinitialise le mot de passe d'un propriétaire, et voit les comptes, le nombre de photos et l'occupation, jamais les photos. Journal des actions. Second service dans les deux compose, `make console` en développement. `docker-compose.yml` ne refuse plus de démarrer quand `GALADRIEL_INSTANCE` est vide. Voir [Console](docs/comptes.md#console). (homelab#457)
 - **Diaporama** : bouton **Présentation** depuis un dossier ou la visionneuse, dans la bibliothèque et les galeries de partage. Durée, ordre (affichage, date, aléatoire), légendes, boucle, effet de mouvement, clavier et balayage tactile, plein écran, écran maintenu allumé (https ou localhost). Voir [Diaporama](docs/interface.md#diaporama). (homelab#429)
 - **Base de données** : SQLite via SQLAlchemy et Alembic, avec migrations versionnées, sauvegarde et réimport des albums et favoris (`make db-export`, `db-import`, `db-rebuild`). La base n'est qu'un index reconstructible de la bibliothèque. (homelab#392)
 - **Scanner de la bibliothèque** : indexation incrémentale et reprenable du répertoire (EXIF, XMP, chemin), miniatures préparées à l'avance (`make scan`). (homelab#393)

@@ -9,11 +9,15 @@
 #                                  défaut : /mnt/user/galadriel
 #   GALADRIEL_INSTANCE             instance servie (obligatoire), créée d'abord par la console
 #   GALADRIEL_PORT=8000            port publié sur Unraid
+#   GALADRIEL_CONSOLE_PORT=8010    port de la console, sur le réseau local : ne JAMAIS le publier derrière le proxy
 #
-# Premier démarrage (docs/architecture.md, homelab#457) : il n'y a pas d'instance par défaut. Créer l'instance et son
-# propriétaire (mot de passe temporaire affiché une fois), puis renseigner GALADRIEL_INSTANCE dans .env :
-#   docker compose run --rm galadriel python -m app.console create-instance <id> --owner <compte>
-# Mot de passe perdu : docker compose exec galadriel python -m app.console reset-password <compte>
+# Premier démarrage (docs/architecture.md, homelab#457) : il n'y a pas d'instance par défaut, la console crée la première.
+#   docker compose run --rm console python -m app.console create-manager <identifiant>
+#   docker compose up -d console    puis, sur http://<serveur>:8010, créer l'instance et son propriétaire (mots de passe
+#                                   temporaires affichés une seule fois)
+#   renseigner GALADRIEL_INSTANCE dans .env, puis docker compose up -d
+# Mot de passe perdu : docker compose exec console python -m app.console reset-manager <identifiant> (gestionnaire), ou
+# « Réinitialiser » dans la console (propriétaire d'une instance).
 #
 # ATTENTION : l'application écrit dans la bibliothèque (tags, dates, renommages, exports). N'y déposer qu'une COPIE de
 # la base de photos tant que l'on teste, jamais l'original.
@@ -21,7 +25,7 @@
 # Première indexation, une fois le conteneur démarré :
 #   docker compose exec galadriel python -m app.library scan
 services:
-  galadriel:
+  galadriel: &galadriel
     # `make publish` remplace :dev par :dev@sha256:… (une seule ligne image, pas de commentaire entre les deux)
     image: mathmath350/galadriel:dev
     container_name: galadriel
@@ -41,3 +45,15 @@ services:
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
+
+  # Gestion des instances : même image (la ligne ci-dessus, épinglée une seule fois), autre processus, autre port.
+  console:
+    <<: *galadriel
+    container_name: galadriel-console
+    command: ["uvicorn", "app.console.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8010"]
+    ports:
+      - "${GALADRIEL_CONSOLE_PORT:-8010}:8010"
+    environment:
+      TZ: Europe/Paris
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/api/health', timeout=4)"]

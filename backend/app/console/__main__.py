@@ -1,8 +1,10 @@
 """Console en ligne de commande : `python -m app.console <commande>` (dans le conteneur : `docker compose exec …`).
 
+- `create-manager <identifiant>` : un gestionnaire, qui se connecte à la console web ;
+- `reset-manager <identifiant>` : nouveau mot de passe temporaire d'un gestionnaire, sessions fermées ;
 - `create-instance <id> --owner <compte>` : inscrit l'instance, crée son arborescence, sa base et son propriétaire ;
 - `list` : les instances du registre et leurs comptes ;
-- `reset-password <compte>` : nouveau mot de passe temporaire (récupération), sessions fermées.
+- `reset-password <compte>` : nouveau mot de passe temporaire d'un compte d'instance (récupération), sessions fermées.
 
 Les mots de passe temporaires ne s'affichent qu'une fois, ici ; ils sont à remplacer à la première connexion.
 """
@@ -14,10 +16,12 @@ import sys
 
 from sqlalchemy import func, select
 
-from ..auth.service import AuthError, AuthService
+from ..auth.sessions import AuthError
 from ..config import Settings
-from ..db.core import User, UserProfile
-from ..registry import Registry, RegistryError, open_core
+from ..db.core import User
+from ..registry import RegistryError, open_core
+from .hosting import Hosting
+from .managers import ManagerAuth
 
 
 def _banner(title: str, lines: list[str]) -> None:
@@ -37,23 +41,23 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("list", help="instances du registre")
     r = sub.add_parser("reset-password", help="nouveau mot de passe temporaire pour un compte")
     r.add_argument("username")
+    m = sub.add_parser("create-manager", help="crée un gestionnaire de la console web")
+    m.add_argument("username")
+    m.add_argument("--name", help="nom du gestionnaire")
+    rm = sub.add_parser("reset-manager", help="nouveau mot de passe temporaire pour un gestionnaire")
+    rm.add_argument("username")
     args = p.parse_args(argv)
 
     settings = Settings.from_env()
     core = open_core(settings)
-    registry = Registry(core, settings.instances)
+    hosting, managers = Hosting(core, settings), ManagerAuth(core)
+    registry = hosting.registry
     try:
         match args.cmd:
             case "create-instance":
-                auth = AuthService(core, args.id)
-                # compte vérifié avant de créer quoi que ce soit : pas d'instance sans propriétaire
-                auth._clean_username(args.owner)
-                auth._clean_email(args.email)
-                with core.session() as s:
-                    if s.scalar(select(User.id).where(User.username == args.owner.strip().lower())) is not None:
-                        raise AuthError("username_taken", 409)
-                record = registry.create(args.id, args.name)
-                user, password = auth.create_user(args.owner, args.owner_name, UserProfile.ADMIN.value, args.email)
+                record, user, password = hosting.create_instance(
+                    args.id, args.name, owner=args.owner, owner_name=args.owner_name, email=args.email
+                )
                 _banner(
                     f"instance « {record.name} » créée",
                     [
@@ -74,7 +78,7 @@ def main(argv: list[str] | None = None) -> int:
                     user = s.scalar(select(User).where(User.username == args.username.strip().lower()))
                 if user is None:
                     raise AuthError("user_not_found", 404)
-                password = AuthService(core, user.instance_id).reset_password(user.id)
+                password = hosting.reset_account(user)
                 _banner(
                     "mot de passe temporaire",
                     [
@@ -82,6 +86,24 @@ def main(argv: list[str] | None = None) -> int:
                         f"Compte :         {user.username}",
                         f"Mot de passe :   {password}",
                         "À remplacer à la connexion ; les sessions ouvertes du compte sont fermées.",
+                    ],
+                )
+            case "create-manager" | "reset-manager":
+                if args.cmd == "create-manager":
+                    manager, password = managers.create(args.username, args.name)
+                    hosting.record(None, "manager_created", None, f"Gestionnaire {manager.username} créé")
+                else:
+                    manager = managers.find(args.username)
+                    password = managers.reset_password(manager.id)
+                    hosting.record(
+                        None, "password_reset", None, f"Mot de passe du gestionnaire {manager.username} réinitialisé"
+                    )
+                _banner(
+                    "gestionnaire de la console",
+                    [
+                        f"Identifiant :    {manager.username}",
+                        f"Mot de passe :   {password}",
+                        "Temporaire, affiché une seule fois : à remplacer à la première connexion.",
                     ],
                 )
     except (RegistryError, AuthError) as e:

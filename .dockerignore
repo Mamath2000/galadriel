@@ -16,5 +16,6 @@ backend/.ruff_cache
 backend/tests
 frontend/node_modules
 frontend/dist
+frontend/dist-console
 *.md
 !backend/**/*.md

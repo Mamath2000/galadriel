@@ -95,28 +95,59 @@ Une consultation en lecture seule, limitée au partage, sans la navigation de l'
 
 ## Console
 
-Il n'y a pas de compte intégré : le premier compte d'une instance, son **propriétaire** (profil `admin`), est créé avec
-l'instance par la console en ligne de commande. Elle écrit dans la base commune (`console/core.db`) et se lance dans le
-conteneur ou avec `make` :
+La **console** « Gestion des instances » est une application à part (`app/console/`), sur son propre port (8010), réservée
+au réseau local : **ne jamais la publier derrière le proxy inverse**. Elle crée les instances et leur propriétaire ; il n'y a
+pas de compte intégré.
+
+### Gestionnaires
+
+Un **gestionnaire** se connecte à la console, jamais à une instance ; un compte d'instance ne se connecte jamais à la
+console, même avec le même identifiant. Mots de passe, sessions et limitation des tentatives suivent les mêmes règles que
+pour les comptes (ci-dessous), avec un cookie distinct, `galadriel_console`. Le premier gestionnaire se crée en ligne de
+commande ; son mot de passe temporaire n'est affiché qu'une fois.
+
+```bash
+docker compose run --rm console python -m app.console create-manager mathieu   # ou make manager-create MANAGER=mathieu
+```
+
+### Écran des instances
+
+| Action | Effet |
+|---|---|
+| **Nouvelle instance** | Nom, identifiant (proposé d'après le nom, **figé** ensuite : c'est le nom du dossier), propriétaire. Crée l'arborescence, la base et le compte `admin`, puis affiche son mot de passe temporaire une seule fois. Un refus ne laisse rien derrière lui |
+| **Renommer** | Change le nom affiché, jamais l'identifiant |
+| **Réinitialiser le mot de passe** | Nouveau mot de passe temporaire pour un propriétaire ; ses sessions sont fermées. Les autres comptes sont l'affaire du propriétaire |
+
+La liste donne le propriétaire, le nombre de comptes et de photos, et l'occupation du disque, mesurée en tâche de fond et
+gardée 10 minutes. **Le gestionnaire voit des tailles et des nombres, jamais les photos** ni un nom de fichier. Les actions
+sont inscrites au **Journal** de la console (table `console_event`), sans aucun secret. La console ne supprime pas
+d'instance.
+
+Tant que homelab#459 n'est pas livré, Galadriel sert une seule instance : celle de `GALADRIEL_INSTANCE`.
+
+| Route (session de gestionnaire) | Rôle |
+|---|---|
+| `GET /api/instances` | Instances, propriétaires, nombres, occupation, espace du disque |
+| `POST /api/instances` | `{"id", "name", "owner", "owner_name"?, "email"?}` ; renvoie le mot de passe temporaire du propriétaire |
+| `PATCH /api/instances/{id}` | `{"name"}` |
+| `POST /api/instances/{id}/owners/{user_id}/reset-password` | Nouveau mot de passe temporaire |
+| `GET /api/journal` | Les 200 derniers événements |
+
+### Ligne de commande
+
+Les mêmes actions, dans le conteneur ou avec `make` :
 
 | Commande | Cible make | Effet |
 |---|---|---|
-| `python -m app.console create-instance <id> --owner <compte> [--name …] [--owner-name …] [--email …]` | `make instance-create ID=… OWNER=… [NAME=…] [EMAIL=…]` | Inscrit l'instance, crée son arborescence et sa base, crée son propriétaire et affiche son mot de passe temporaire |
+| `python -m app.console create-manager <identifiant> [--name …]` | `make manager-create MANAGER=… [NAME=…]` | Crée un gestionnaire et affiche son mot de passe temporaire |
+| `python -m app.console reset-manager <identifiant>` | `make manager-reset MANAGER=…` | Nouveau mot de passe temporaire d'un gestionnaire ; ses sessions sont fermées |
+| `python -m app.console create-instance <id> --owner <compte> [--name …] [--owner-name …] [--email …]` | `make instance-create ID=… OWNER=… [NAME=…] [EMAIL=…]` | Crée une instance et son propriétaire |
 | `python -m app.console list` | `make instance-list` | Instances du registre et nombre de comptes |
-| `python -m app.console reset-password <compte>` | `make account-reset ACCOUNT=…` | Nouveau mot de passe temporaire (récupération) ; les sessions du compte sont fermées |
+| `python -m app.console reset-password <compte>` | `make account-reset ACCOUNT=…` | Nouveau mot de passe temporaire d'un compte d'instance, quel que soit son profil |
 
-```bash
-docker compose run --rm galadriel python -m app.console create-instance famille --owner alice
-```
-
-L'identifiant d'instance (minuscules, chiffres, tirets) est **figé** : c'est le nom de son dossier. Le mot de passe
-temporaire n'est affiché qu'**une fois** et doit être remplacé à la première connexion. Le propriétaire crée ensuite les
-autres comptes depuis **Administration › Comptes**. Les identifiants de compte et les adresses e-mail sont uniques sur
-tout le serveur ; le numéro interne d'un compte supprimé n'est jamais réattribué (une trace oubliée dans une base
-d'instance ne passe pas à un nouveau compte).
-
-La console web (`app/console/`, écran des instances) viendra s'y ajouter ; voir
-[Architecture multi-instance](architecture.md#deux-applications).
+Le propriétaire crée ensuite les autres comptes depuis **Administration › Comptes**. Les identifiants de compte et les
+adresses e-mail sont uniques sur tout le serveur ; le numéro interne d'un compte supprimé n'est jamais réattribué (une
+trace oubliée dans une base d'instance ne passe pas à un nouveau compte).
 
 ## Mots de passe
 

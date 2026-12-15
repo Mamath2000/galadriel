@@ -1,0 +1,58 @@
+"""Gestionnaires de la console : leurs comptes et leurs sessions, à part de ceux des instances.
+
+Le premier se crée en ligne de commande (`python -m app.console create-manager`) : la console n'a pas d'écran de premier
+démarrage, qui donnerait le serveur au premier venu.
+"""
+
+from __future__ import annotations
+
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+
+from ..auth.passwords import hash_password, temporary_password
+from ..auth.sessions import AuthError, SessionService
+from ..db.core import Manager, ManagerSession
+
+# Les cookies d'un navigateur ne dépendent pas du port : avec celui de Galadriel, se connecter à l'un déconnecterait
+# l'autre sur le même serveur.
+COOKIE = "galadriel_console"
+
+
+class ManagerAuth(SessionService):
+    Account = Manager
+    Session = ManagerSession
+
+    def create(self, username: str, name: str | None = None) -> tuple[Manager, str]:
+        """Crée un gestionnaire avec un mot de passe temporaire, à remplacer à la première connexion."""
+        password = temporary_password()
+        manager = Manager(
+            username=self._clean_username(username),
+            name=(name or "").strip() or None,
+            password_hash=hash_password(password),
+            must_change_password=True,
+        )
+        try:
+            with self.db.session() as s:
+                s.add(manager)
+        except IntegrityError:
+            raise AuthError("username_taken", 409) from None
+        return manager, password
+
+    def find(self, username: str) -> Manager:
+        with self.db.session() as s:
+            found = s.scalar(select(Manager).where(Manager.username == username.strip().lower()))
+        if found is None:
+            raise AuthError("user_not_found", 404)
+        return found
+
+
+def manager_dto(manager: Manager) -> dict:
+    return {
+        "id": manager.id,
+        "username": manager.username,
+        "name": manager.name,
+        "profile": "manager",  # l'interface partage ses écrans de compte avec Galadriel
+        "must_change_password": bool(manager.must_change_password),
+        "created_at": manager.created_at,
+        "last_login_at": manager.last_login_at,
+    }

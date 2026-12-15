@@ -1,5 +1,6 @@
 import { call, json } from "../library/api";
 
+/** Profil d'un compte dans une instance. */
 export type Profile = "admin" | "viewer";
 
 export interface Me {
@@ -7,11 +8,14 @@ export interface Me {
   username: string;
   email: string | null;
   name: string | null;
-  profile: Profile;
+  profile: Profile | "manager"; // gestionnaire : dans la console seulement
   must_change_password: boolean;
   created_at: string;
   last_login_at: string | null;
 }
+
+/** Un compte de l'instance, tel que le voit son administrateur. */
+export type InstanceAccount = Me & { profile: Profile };
 
 /** Périmètre de visibilité d'un viewer (homelab#417) : ses dossiers (sous-dossiers compris) et ses tags. */
 export interface ScopeInfo {
@@ -55,7 +59,7 @@ async function code(r: Response): Promise<AuthError> {
 }
 
 /** Comme `call`, mais l'erreur garde le code du serveur au lieu d'un texte. */
-async function coded<T>(url: string, init?: RequestInit): Promise<T> {
+export async function coded<T>(url: string, init?: RequestInit): Promise<T> {
   const r = await fetch(url, init);
   if (!r.ok) throw await code(r);
   return r.json();
@@ -76,7 +80,7 @@ export const auth = {
     mine: () => call<{ restricted: boolean; visible: number | null }>("/api/account/scope"),
   },
   users: {
-    list: () => call<Me[]>("/api/users"),
+    list: () => call<InstanceAccount[]>("/api/users"),
     create: (body: { username: string; name?: string; email?: string; profile: Profile }) =>
       coded<{ user: Me; temporary_password: string }>("/api/users", json("POST", body)),
     update: (id: number, body: { username?: string; name?: string; email?: string; profile?: Profile }) =>

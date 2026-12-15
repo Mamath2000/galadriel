@@ -1,0 +1,151 @@
+"""Application web de la console : `uvicorn app.console.app:create_app --factory --port 8010`.
+
+Même image que Galadriel, autre processus, autre port, jamais publié derrière le proxy (docs/architecture.md). Elle
+démarre sans aucune instance : c'est elle qui crée la première.
+
+Garde : toute route demande une session de gestionnaire, sauf celles de `PUBLIC`.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from ..auth.api import create_session_router, http_error, require_session, route_pattern
+from ..auth.sessions import AuthError
+from ..config import Settings
+from ..db.core import Manager
+from ..errors import install_validation_handler
+from ..registry import RegistryError, open_core
+from .hosting import Hosting, owner_dto
+from .managers import COOKIE, ManagerAuth, manager_dto
+
+PUBLIC = {
+    ("GET", "/"),  # la page, sans aucune donnée
+    ("GET", "/api/health"),
+    ("GET", "/api/auth/status"),
+    ("POST", "/api/auth/login"),
+}
+
+
+class NewInstance(BaseModel):
+    id: str = Field(max_length=32)
+    name: str = Field(max_length=120)
+    owner: str = Field(max_length=200)
+    owner_name: str | None = Field(default=None, max_length=120)
+    email: str | None = Field(default=None, max_length=254)
+
+
+class InstancePatch(BaseModel):
+    name: str = Field(max_length=120)
+
+
+def _current(request: Request) -> Manager:
+    return request.state.user
+
+
+CurrentManager = Annotated[Manager, Depends(_current)]
+
+
+def create_router(hosting: Hosting) -> APIRouter:
+    router = APIRouter()
+
+    @router.get("/api/instances")
+    def overview():
+        return hosting.overview()
+
+    @router.post("/api/instances", status_code=201)
+    def create_instance(body: NewInstance, manager: CurrentManager):
+        try:
+            record, user, password = hosting.create_instance(
+                body.id,
+                body.name,
+                owner=body.owner,
+                owner_name=body.owner_name,
+                email=body.email,
+                by=manager.username,
+            )
+        except AuthError as e:
+            raise http_error(e) from None
+        except RegistryError as e:
+            raise HTTPException(e.status, str(e)) from None
+        return {"id": record.id, "name": record.name, "owner": owner_dto(user), "temporary_password": password}
+
+    @router.patch("/api/instances/{instance_id}")
+    def rename_instance(instance_id: str, body: InstancePatch, manager: CurrentManager):
+        try:
+            record = hosting.rename(instance_id, body.name, by=manager.username)
+        except RegistryError as e:
+            raise HTTPException(e.status, str(e)) from None
+        return {"id": record.id, "name": record.name}
+
+    @router.post("/api/instances/{instance_id}/owners/{user_id}/reset-password")
+    def reset_owner(instance_id: str, user_id: int, manager: CurrentManager):
+        try:
+            user, password = hosting.reset_owner(instance_id, user_id, by=manager.username)
+        except AuthError as e:
+            raise http_error(e) from None
+        return {"username": user.username, "temporary_password": password}
+
+    @router.get("/api/journal")
+    def journal():
+        return [
+            {
+                "id": e.id,
+                "at": e.at,
+                "manager": e.manager,
+                "kind": e.kind,
+                "instance_id": e.instance_id,
+                "summary": e.summary,
+            }
+            for e in hosting.journal()
+        ]
+
+    return router
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or Settings.from_env()
+    core = open_core(settings)
+    auth = ManagerAuth(core, idle_hours=settings.session_idle_hours, max_days=settings.session_max_days)
+    hosting = Hosting(core, settings)
+
+    def guard(request: Request) -> None:
+        pattern = route_pattern(request)
+        if (request.method, pattern) not in PUBLIC:
+            require_session(auth, settings, request, pattern, COOKIE)
+
+    app = FastAPI(
+        title="Galadriel, console", dependencies=[Depends(guard)], docs_url=None, redoc_url=None, openapi_url=None
+    )
+    app.state.core, app.state.auth, app.state.hosting = core, auth, hosting
+    install_validation_handler(app)
+    auth.purge_expired()
+    if auth.count_accounts() == 0:
+        logging.getLogger("galadriel.console").warning(
+            "aucun gestionnaire : en créer un avec python -m app.console create-manager <identifiant>"
+        )
+
+    app.include_router(create_session_router(auth, settings, cookie=COOKIE, dto=manager_dto))
+    app.include_router(create_router(hosting))
+
+    @app.get("/api/health")
+    def health():
+        return {"status": "ok"}
+
+    static = os.environ.get("GALADRIEL_CONSOLE_STATIC")
+    if static and (Path(static) / "console.html").is_file():
+
+        @app.get("/", include_in_schema=False)
+        def page():
+            return FileResponse(Path(static) / "console.html")
+
+        app.mount("/assets", StaticFiles(directory=Path(static) / "assets"), name="assets")
+    return app

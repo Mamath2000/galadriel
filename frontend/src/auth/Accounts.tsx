@@ -1,56 +1,16 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
-import { auth, authMessage, type Me, type Profile } from "./api";
+import { auth, authMessage, type InstanceAccount, type Profile } from "./api";
 import { useAuth } from "./AuthProvider";
 import { ScopeEditor } from "./ScopeEditor";
+import { TempPassword } from "./TempPassword";
 
 const PROFILE_LABEL: Record<Profile, string> = { admin: "Administrateur", viewer: "Lecteur" };
 const when = (iso: string | null) => (iso ? new Date(iso + "Z").toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : "Jamais");
 
-/** Mot de passe temporaire, affiché une seule fois. */
-function Temp({ username, password, onClose }: { username: string; password: string; onClose: () => void }) {
-  const [copied, setCopied] = useState<"ok" | "failed" | null>(null);
-  // Nouveau mot de passe (autre réinitialisation) : le bouton redevient « Copier ».
-  useEffect(() => setCopied(null), [username, password]);
-  const copy = async () => {
-    try {
-      // navigator.clipboard n'existe qu'en contexte sécurisé (https, localhost) : repli sur execCommand en http.
-      if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(password);
-      } else {
-        const area = document.createElement("textarea");
-        area.value = password;
-        area.style.position = "fixed";
-        area.style.opacity = "0";
-        document.body.appendChild(area);
-        area.select();
-        const ok = document.execCommand("copy");
-        area.remove();
-        if (!ok) throw new Error("copy refused");
-      }
-      setCopied("ok");
-    } catch {
-      setCopied("failed"); // le mot de passe reste affiché, à recopier
-    }
-  };
-  return (
-    <div className="temp-pw" role="status">
-      <div>
-        Mot de passe temporaire de <strong>{username}</strong> :
-        <code>{password}</code>
-      </div>
-      <div className="hint">Il n'est affiché qu'une seule fois. À la première connexion, l'utilisateur doit en choisir un nouveau.</div>
-      <div className="row">
-        <button className="btn small" onClick={copy}>{copied === "ok" ? "Copié" : copied === "failed" ? "Copie impossible : à recopier" : "Copier"}</button>
-        <button className="btn small" onClick={onClose}>Fermer</button>
-      </div>
-    </div>
-  );
-}
-
 /** Page Administration › Comptes : les comptes de cette instance (admin). */
 export function Accounts() {
   const me = useAuth().user;
-  const [users, setUsers] = useState<Me[] | null>(null);
+  const [users, setUsers] = useState<InstanceAccount[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [temp, setTemp] = useState<{ username: string; password: string } | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
@@ -79,7 +39,7 @@ export function Accounts() {
   return (
     <div className="accounts">
       {error && <p className="error" role="alert">{error}</p>}
-      {temp && <Temp {...temp} onClose={() => setTemp(null)} />}
+      {temp && <TempPassword {...temp} onClose={() => setTemp(null)} />}
       <NewUser busy={busy} onCreate={(body) => run(async () => {
         const r = await auth.users.create(body);
         setTemp({ username: r.user.username, password: r.temporary_password });
@@ -179,7 +139,7 @@ function NewUser({ busy, onCreate }: { busy: boolean; onCreate: (b: { username: 
   );
 }
 
-function EditRow({ user, busy, onSave, onCancel }: { user: Me; busy: boolean; onSave: (b: { username: string; name: string; email: string; profile: Profile }) => void; onCancel: () => void }) {
+function EditRow({ user, busy, onSave, onCancel }: { user: InstanceAccount; busy: boolean; onSave: (b: { username: string; name: string; email: string; profile: Profile }) => void; onCancel: () => void }) {
   const [username, setUsername] = useState(user.username);
   const [name, setName] = useState(user.name ?? "");
   const [email, setEmail] = useState(user.email ?? "");

@@ -3,7 +3,7 @@ import { auth, authMessage, type SessionInfo } from "./api";
 import { useAuth } from "./AuthProvider";
 import { PasswordForm } from "./PasswordForm";
 
-const PROFILE = { admin: "Administrateur", viewer: "Lecteur" } as const;
+const PROFILE = { admin: "Administrateur", viewer: "Lecteur", manager: "Gestionnaire de la console" } as const;
 const when = (iso: string) => new Date(iso + "Z").toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
 
 /** Mon compte : identité, mot de passe, sessions ouvertes. */
