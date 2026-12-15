@@ -27,7 +27,10 @@ Back **FastAPI** (`backend/`), front **React + Vite + TypeScript** (`frontend/`)
 - **Toute modification de fichiers de la bibliothèque passe par `app/library/ops.py`** (homelab#421-423) : jamais
   d'écrasement (lien dur puis suppression), journal d'intention écrit avant chaque pas, index mis à jour sur place dans la
   même transaction que le statut, annulation simulée avant d'être jouée, suppression vers `.galadriel/corbeille/`. Les
-  écritures de métadonnées (`library/writer.py`) reçoivent un `journal` pour être annulables. Sous `writer.WRITE_LOCK`.
+  écritures de métadonnées (`library/writer.py`) reçoivent un `journal` pour être annulables. Sous `writer.write_lock(library)`, un verrou par bibliothèque.
+- **Multi-instance** ([docs/architecture.md](docs/architecture.md), homelab#416) : instances étanches, le partage est le
+  seul pont. Tout ce qui travaille sur une photothèque est porté par `app/instance.py` (`Instance`) ; **un chemin de
+  fichier d'une instance se lit dans `InstancePaths`, jamais dans `Settings`**.
 
 ## Conception de l'interface
 

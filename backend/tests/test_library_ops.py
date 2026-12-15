@@ -14,7 +14,7 @@ from app.db.models import Favorite, Folder, LibraryOp, OpStatus, Photo
 from app.library import Scanner, thumbs
 from app.library import ops as ops_mod
 from app.library.ops import TRASH, LibraryOps, OpBusy, OpError, Request, check_name
-from app.library.writer import WRITE_LOCK
+from app.library.writer import write_lock
 from app.main import create_app
 from app.metadata import exiftool_available
 
@@ -373,7 +373,8 @@ def test_an_interrupted_operation_is_undone_at_the_next_start(lib, settings, mon
     monkeypatch.setattr(ops_mod.Index, "apply", crash)
     with pytest.raises(KeyboardInterrupt):
         ops(lib).run(Request("rename_folder", folder=folder_id(lib, PLAGE), name="Coupé"), "alice")
-    WRITE_LOCK.release() if WRITE_LOCK.locked() else None
+    lock = write_lock(settings.library)
+    lock.release() if lock.locked() else None
     assert (settings.library / "1987" / "Coupé").is_dir()  # à moitié fait
     monkeypatch.undo()
     restarted = create_app(settings)  # au démarrage : reprise
@@ -401,13 +402,14 @@ def test_undo_is_refused_when_the_old_name_is_taken_again(lib, settings):
     assert not ops(lib).undo_preview(op["id"])["ok"]
 
 
-def test_one_operation_at_a_time(lib):
-    WRITE_LOCK.acquire()
+def test_one_operation_at_a_time(lib, settings):
+    lock = write_lock(settings.library)
+    lock.acquire()
     try:
         with pytest.raises(OpBusy):
             ops(lib).run(Request("create_folder", parent=folder_id(lib, ""), name="Nouveau"), "alice")
     finally:
-        WRITE_LOCK.release()
+        lock.release()
 
 
 def test_a_created_folder_stays_in_the_index_after_a_scan_and_undo_removes_it(lib, settings):

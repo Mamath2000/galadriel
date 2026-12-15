@@ -20,6 +20,7 @@ PhotoPrism ou Nextcloud indexent.
 - Index de la bibliothèque (schéma, dates, albums, sauvegarde) : [Base de données](base-de-donnees.md).
 - Atelier d'import (JSON par photo, plan des groupes) : [Atelier d'import](atelier.md).
 - Écrans de consultation (Explorer, chronologie, recherche) : [Interface](interface.md).
+- Plusieurs instances étanches (console, rôles, partage, sauvegarde, chiffrement) : [Architecture multi-instance](architecture.md).
 - Commandes et conventions de code : [Développement](developpement.md).
 
 ## Fonctionnement

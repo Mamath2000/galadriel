@@ -12,8 +12,9 @@ log = logging.getLogger("galadriel.scanner")
 
 
 class ScanJob:
-    def __init__(self, factory: Callable[[], Scanner]):
+    def __init__(self, factory: Callable[[], Scanner], write_lock: threading.Lock):
         self._factory = factory
+        self._write_lock = write_lock  # celui de la bibliothèque scannée : pas de scan pendant une écriture
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._stats: ScanStats | None = None
@@ -34,10 +35,8 @@ class ScanJob:
             return True
 
     def _run(self) -> None:
-        from .writer import WRITE_LOCK  # pas de scan pendant une écriture dans les fichiers
-
         try:
-            with WRITE_LOCK:
+            with self._write_lock:
                 self._stats = self._factory().scan(progress=self._progress)
         except Exception as e:  # noqa: BLE001 - l'erreur est rapportée par status()
             log.exception("scan en échec")

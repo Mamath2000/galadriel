@@ -36,8 +36,20 @@ from .scanner import Entry, Scanner, merge_sidecar, parse_tags
 BATCH = 200
 MAX_PHOTOS = 5000
 ROOTS = {TagCategory.PERSON: "Personnes", TagCategory.PLACE: "Lieux"}
-# Une écriture à la fois (et pas pendant un scan) : voir library.job et l'API.
-WRITE_LOCK = threading.Lock()
+# Une écriture à la fois par bibliothèque (et pas pendant un scan) : voir library.job et l'API. Chaque instance a sa
+# bibliothèque, donc son verrou : l'écriture de l'une ne bloque pas les autres (homelab#456).
+_LOCKS: dict[Path, threading.Lock] = {}
+_LOCKS_GUARD = threading.Lock()
+
+
+def write_lock(library: Path) -> threading.Lock:
+    """Verrou d'écriture de la bibliothèque `library`, partagé par le scan, les écritures de métadonnées, les opérations
+    sur les fichiers et l'exécution du plan de l'atelier. Le même chemin donne toujours le même verrou."""
+    key = Path(library).resolve()
+    with _LOCKS_GUARD:
+        return _LOCKS.setdefault(key, threading.Lock())
+
+
 UNSET = object()  # champ non modifié (None ou "" = effacé)
 
 
@@ -282,7 +294,8 @@ def write(
     result = WriteResult(photos=len(photo_ids))
     if not photo_ids:
         return result
-    if not WRITE_LOCK.acquire(blocking=False):
+    lock = write_lock(library)
+    if not lock.acquire(blocking=False):
         raise BlockingIOError("une écriture est déjà en cours")
     try:
         with db.session() as s:
@@ -302,7 +315,7 @@ def write(
         if thumbs_root is not None and change.orientation is not UNSET:
             remake_thumbs(db, library, thumbs_root, photo_ids)
     finally:
-        WRITE_LOCK.release()
+        lock.release()
     return result
 
 

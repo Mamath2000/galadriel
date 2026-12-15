@@ -11,7 +11,7 @@ from app.atelier.files import photo_id
 from app.db import Database
 from app.db.models import DatePrecision, Photo
 from app.library import Scanner
-from app.library.writer import WRITE_LOCK
+from app.library.writer import write_lock
 from app.main import create_app
 from app.metadata import exiftool_available
 
@@ -228,7 +228,7 @@ def test_refusals(client, settings):
     assert client.post("/api/atelier/execute", json={"groups": None}).status_code == 422  # rien à exporter
     assert client.post("/api/atelier/execute", json={"groups": ["inconnu0"]}).status_code == 404
     g = group(client, [put(settings, LOT, "a", state="checked")])
-    with WRITE_LOCK:  # scan ou écriture en cours
+    with write_lock(settings.library):  # scan ou écriture en cours
         assert client.post("/api/atelier/execute", json={"groups": [g["id"]]}).status_code == 409
     (settings.atelier / "plan.json").write_text("{")
     assert client.get("/api/atelier/execute/preview").status_code == 409

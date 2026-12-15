@@ -4,6 +4,10 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). L'h
 
 ## Non publié
 
+### Modifié
+
+- **Socle multi-instance** : tout ce qui travaille sur une photothèque (chemins, base, scan, opérations sur les fichiers, atelier, boîte d'arrivée) est regroupé dans un objet `Instance`, et le verrou d'écriture devient propre à chaque bibliothèque. Aucun changement visible. Voir [Architecture multi-instance](docs/architecture.md). (homelab#455, homelab#456)
+
 ### Corrigé
 
 - **Expiration des partages** : un partage ou un lien secret expire à la fin du jour choisi à l'heure locale du serveur (`TZ`), et non plus à minuit UTC. (homelab#437)

@@ -5,7 +5,7 @@ Garanties :
 
 - **jamais d'écrasement** : un fichier est déplacé par lien dur puis suppression (le lien échoue si la cible existe) ;
   un dossier par renommage, après vérification que la cible n'existe pas. Un seul écrivain à la fois
-  (`writer.WRITE_LOCK`, partagé avec le scan, les écritures de métadonnées et l'exécution du plan de l'atelier) ;
+  (`writer.write_lock`, partagé avec le scan, les écritures de métadonnées et l'exécution du plan de l'atelier) ;
 - **journal d'intention** : chaque pas est enregistré (`LibraryOpItem`) *avant* d'être fait. Une erreur ramène les
   fichiers à l'état précédent ; une opération interrompue (arrêt brutal) est défaite au démarrage suivant (`recover`) ;
 - **index mis à jour sur place**, dans la même transaction que le passage de l'opération à « faite » : l'identifiant
@@ -48,7 +48,7 @@ from . import thumbs
 from . import writer as writer_mod
 from .exiftool import ExifTool
 from .scanner import photo_search_text
-from .writer import WRITE_LOCK, Change, Target, WriteResult, touched_tags
+from .writer import Change, Target, WriteResult, touched_tags, write_lock
 
 log = logging.getLogger("galadriel.ops")
 
@@ -744,6 +744,7 @@ class LibraryOps:
     ):
         self.db = db
         self.library = library
+        self.lock = write_lock(library)  # une écriture à la fois dans cette bibliothèque
         self.thumbs = thumbs_root
         self.previews = previews
         self.trash_days = trash_days
@@ -791,7 +792,7 @@ class LibraryOps:
     # --- exécution ---
 
     def run(self, req: Request, username: str | None) -> dict:
-        if not WRITE_LOCK.acquire(blocking=False):
+        if not self.lock.acquire(blocking=False):
             raise OpBusy("un scan, une écriture ou une autre opération est en cours")
         try:
             token = f"{now():%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
@@ -801,7 +802,7 @@ class LibraryOps:
                 raise OpError(plan.errors[0])
             op = self._execute(plan, username)
         finally:
-            WRITE_LOCK.release()
+            self.lock.release()
         self._notify(op)
         return op
 
@@ -932,7 +933,7 @@ class LibraryOps:
         return {"id": op_id, "summary": plan.summary, "ok": not problems, "problems": problems}
 
     def undo(self, op_id: int, username: str | None) -> dict:
-        if not WRITE_LOCK.acquire(blocking=False):
+        if not self.lock.acquire(blocking=False):
             raise OpBusy("un scan, une écriture ou une autre opération est en cours")
         try:
             op, plan, problems = self.undo_check(op_id)
@@ -943,7 +944,7 @@ class LibraryOps:
             else:
                 result = self._execute_undo(plan, username, op_id)
         finally:
-            WRITE_LOCK.release()
+            self.lock.release()
         self._notify(result)
         return result
 
@@ -1095,13 +1096,13 @@ class LibraryOps:
 
     def maybe_purge(self) -> None:
         """Vide la corbeille expirée si personne n'écrit dans la bibliothèque (sinon, plus tard)."""
-        if WRITE_LOCK.acquire(blocking=False):
+        if self.lock.acquire(blocking=False):
             try:
                 self.purge()
             except Exception:  # noqa: BLE001 - réessayé au prochain passage
                 log.exception("corbeille : vidage en échec")
             finally:
-                WRITE_LOCK.release()
+                self.lock.release()
 
     # --- journal ---
 
