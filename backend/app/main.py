@@ -7,8 +7,6 @@ import os
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .atelier.api import create_router as atelier_router
@@ -17,7 +15,7 @@ from .auth.api import guard
 from .auth.service import AuthService
 from .config import Settings
 from .db import Database
-from .errors import readable
+from .errors import install_validation_handler
 from .library.api import create_router as library_router
 from .library.ops_api import create_router as ops_router
 from .library.scope_api import create_router as scope_router
@@ -57,15 +55,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "l'instance %r n'a aucun compte : personne ne peut s'y connecter", instance.id
         )
 
-    @app.exception_handler(RequestValidationError)
-    async def validation_error(_: Request, exc: RequestValidationError):
-        """Requête invalide : 422 avec un message lisible (champ et raison), et la liste brute dans `errors`."""
-        errs = exc.errors()
-        return JSONResponse(
-            {"detail": readable(errs[0]) if errs else "requête invalide", "errors": [readable(e) for e in errs]},
-            status_code=422,
-        )
-
+    install_validation_handler(app)
     instance.recover()  # une opération interrompue par un arrêt est défaite au démarrage
     paths = instance.paths
     app.state.instance = instance
