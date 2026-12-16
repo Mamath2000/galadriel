@@ -65,6 +65,7 @@ def create_instance_app(
             None,
             prefix="/api/shared/{share_id}",
             shared=True,
+            deliver=shares.bridge.deliver if shares.bridge is not None else None,
         ),
         dependencies=[Depends(shares.guard)],
     )

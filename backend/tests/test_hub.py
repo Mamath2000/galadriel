@@ -168,3 +168,14 @@ def test_served_objects_belong_to_their_instance(app, settings):
     for name in ("test", "voisins"):
         one = served(app, name)
         assert one.instance.id == one.auth.instance == name and one.shares.db is one.instance.db
+
+
+def test_a_lot_name_never_leaves_the_inbox():
+    from datetime import date
+
+    from app.hub import lot_name
+
+    day = date(2026, 12, 16)
+    assert lot_name("Noël 1987", day) == "2026-12-16 - Noël 1987"
+    assert lot_name("../../etc/passwd", day) == "2026-12-16 - etc passwd"
+    assert lot_name(" .. ", day) == "2026-12-16 - Partage"

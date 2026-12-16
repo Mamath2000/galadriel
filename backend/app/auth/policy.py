@@ -47,7 +47,7 @@ _add("session", "DELETE", "/api/account/sessions/{session_id}")
 
 # Partages (homelab#426, #427). L'ouverture d'un lien secret est publique : le jeton est dans le corps, le mot de passe
 # et la limitation des essais sont contrôlés par la route. Les routes `/api/shared/{id}/*` laissent la garde du
-# partage décider (compte nommé, propriétaire, cookie d'un lien) ; elles ne font que lire.
+# partage décider (compte nommé, propriétaire, cookie d'un lien) ; elles ne font que lire, sauf l'import ci-dessous.
 _add("public", "POST", "/api/shared/open")
 _add(
     "shared",
@@ -71,7 +71,11 @@ _add(
         )
     ),
 )
+# Copie de photos d'un partage dans sa propre boîte d'arrivée (homelab#461) : la garde du partage donne l'accès, la
+# route n'accepte que le propriétaire d'une autre instance, et seulement si le partage autorise le téléchargement.
+_add("shared", "POST", "/api/shared/{share_id}/import")
 _add("reader", "GET", "/api/shares/mine")
+_add("owner", "POST", "/api/shares/recipient")
 _add("owner", "GET,POST", "/api/shares")
 _add("owner", "POST", "/api/shares/preview")
 _add("owner", "GET,PATCH,DELETE", "/api/shares/{share_id}")

@@ -2,12 +2,16 @@
 option, à qui connaît un lien secret.
 
 - `/api/shares/*` (propriétaire) : créer, modifier, lister avec statut, révoquer, lien secret ;
-- `/api/shares/mine` : les partages ouverts au compte connecté ;
+- `/api/shares/mine` : les partages ouverts au compte connecté, toutes instances confondues (homelab#461) ;
+- `/api/shares/recipient` : trouve un destinataire par son adresse e-mail exacte, dans n'importe quelle instance ;
 - `/api/shared/open` : ouvre un lien secret (jeton et mot de passe dans le **corps** de la requête, jamais dans une
   adresse : le lien est `/#/partage/<jeton>`, la partie après `#` n'est jamais envoyée au serveur ni journalisée) ;
 - `/api/shared/{id}/*` : la consultation (`library.api` en lecture seule) limitée au périmètre du partage.
 
-Accès à un partage = propriétaire (aperçu), ou compte nommé du partage, ou cookie d'un lien secret encore valable.
+Accès à un partage = propriétaire de l'instance (aperçu), ou compte nommé du partage (de cette instance ou d'une
+autre : le partage est le seul pont entre instances, homelab#461), ou cookie d'un lien secret encore valable. Le
+propriétaire d'une autre instance peut en plus copier des photos dans sa boîte d'arrivée si le partage autorise le
+téléchargement (`library.api`, `/api/shared/{id}/import`).
 Un partage désactivé, expiré ou supprimé coupe tout de suite : les contrôles se font à chaque requête.
 Le jeton du lien n'est jamais gardé (seulement son empreinte) et n'apparaît ni dans les journaux ni dans l'audit.
 """
@@ -136,6 +140,10 @@ class PreviewBody(BaseModel):
     tags: list[int] = Field(default=[], max_length=500)
 
 
+class RecipientBody(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+
+
 class OpenBody(BaseModel):
     token: str = Field(max_length=300)
     password: str | None = Field(default=None, max_length=200)
@@ -152,10 +160,31 @@ def _scope(share: Share) -> Scope:
 
 
 class Shares:
-    def __init__(self, db: Database, auth: AuthService, settings: Settings):
+    def __init__(self, db: Database, auth: AuthService, settings: Settings, bridge=None):
         self.db = db
-        self.auth = auth  # comptes de l'instance (base commune) : destinataires nommés
+        self.auth = auth  # comptes de l'instance ; `auth.recipients` : destinataires de toutes les instances
         self.settings = settings
+        # `hub.Bridge` : partages reçus de toutes les instances, copie vers une autre boîte d'arrivée (homelab#461)
+        self.bridge = bridge
+
+    def owns(self, user: User | None) -> bool:
+        """Propriétaire de **cette** instance : le propriétaire d'une autre instance n'est qu'un destinataire."""
+        return user is not None and user.profile is UserProfile.OWNER and user.instance_id == self.auth.instance
+
+    def received_by(self, user: User) -> list[dict]:
+        """Les partages de cette instance ouverts à ce compte (actifs, non expirés)."""
+        now = utcnow()
+        out = []
+        with self.db.session() as s:
+            q = select(Share).join(ShareUser, ShareUser.share_id == Share.id).where(ShareUser.user_id == user.id)
+            for x in s.scalars(q.order_by(Share.name)):
+                if status_of(x, now) != "active":
+                    continue
+                scope = _scope(x)
+                photos = s.scalar(select(func.count()).select_from(Photo).where(*scope.where(s))) or 0
+                cover = s.scalar(select(Photo.uid).where(*scope.where(s)).order_by(Photo.uid).limit(1))
+                out.append({**self.public_info(x), "photos": photos, "cover": cover, "by": x.created_by})
+        return out
 
     def exists(self, uid: str) -> bool:
         with self.db.session() as s:
@@ -170,7 +199,7 @@ class Shares:
         """Prévient par e-mail ceux qui ne l'ont pas encore été pour ce partage (homelab#458). Un compte invité qui ne
         s'est pas activé ne l'est pas : il trouvera le partage en arrivant. Ne lève jamais."""
         try:
-            users = [u for u in self.auth.users(people) if u.password_hash]
+            users = [u for u, _ in self.auth.recipients(people) if u.password_hash]
             with self.auth.db.session() as s:
                 told = already_told(s, SHARE, share_uid, {u.id for u in users})
                 for user in users:
@@ -185,7 +214,7 @@ class Shares:
         """Dépendance des routes `/api/shared/{share_id}/*` : vérifie l'accès et pose le périmètre de la requête."""
         now = utcnow()
         user: User | None = getattr(request.state, "user", None)
-        owner = user is not None and user.profile is UserProfile.OWNER
+        owner = self.owns(user)
         audit: tuple[str, str, int] | None = None
         with self.db.session() as s:
             share = share_of(s, share_id)
@@ -292,7 +321,16 @@ class Shares:
             n = s.scalar(select(func.count()).select_from(PhotoTag).where(PhotoTag.tag_id == t.id)) or 0
             tags.append({"id": t.id, "name": t.name, "category": t.category.value, "count": n})
         ids = set(s.scalars(select(ShareUser.user_id).where(ShareUser.share_id == share.id)))
-        people = [{"id": u.id, "username": u.username, "name": u.name} for u in self.auth.users(ids)]
+        people = [
+            {
+                "id": u.id,
+                "username": u.username,
+                "name": u.name,
+                # nom de l'instance du destinataire s'il n'est pas d'ici
+                "instance": place if u.instance_id != self.auth.instance else None,
+            }
+            for u, place in self.auth.recipients(ids)
+        ]
         return {
             "id": share.uid,
             "name": share.name,
@@ -370,9 +408,9 @@ def create_router(shares: Shares) -> tuple[APIRouter, APIRouter]:
             raise HTTPException(422, "dossier inconnu")
         if set(s.scalars(select(Tag.id).where(Tag.id.in_(tags)))) != set(tags):
             raise HTTPException(422, "tag inconnu")
-        ok = {u.id for u in shares.auth.users(users) if u.profile is not UserProfile.OWNER}
+        ok = {u.id for u, _ in shares.auth.recipients(users) if not shares.owns(u)}
         if ok != set(users):
-            raise HTTPException(422, "seuls les opérateurs et les lecteurs de l'instance peuvent recevoir un partage")
+            raise HTTPException(422, "destinataire inconnu (le propriétaire de l'instance voit déjà tout)")
 
     def set_scope(share: Share, folders: list[int], tags: list[int], users: list[int]) -> None:
         if not folders and not tags:
@@ -400,20 +438,33 @@ def create_router(shares: Shares) -> tuple[APIRouter, APIRouter]:
 
     @manage.get("/api/shares/mine")
     def mine(request: Request):
-        """Les partages ouverts à ce compte (actifs, non expirés), pour sa page d'accueil de partage."""
+        """« Partagés avec moi » : les partages ouverts à ce compte (actifs, non expirés), de cette instance et des
+        autres. `instance` : nom de l'instance d'origine si ce n'est pas celle du compte."""
         user = request.state.user
-        now = utcnow()
-        out = []
-        with db.session() as s:
-            q = select(Share).join(ShareUser, ShareUser.share_id == Share.id).where(ShareUser.user_id == user.id)
-            for x in s.scalars(q.order_by(Share.name)):
-                if status_of(x, now) != "active":
-                    continue
-                scope = _scope(x)
-                photos = s.scalar(select(func.count()).select_from(Photo).where(*scope.where(s))) or 0
-                cover = s.scalar(select(Photo.uid).where(*scope.where(s)).order_by(Photo.uid).limit(1))
-                out.append({**shares.public_info(x), "photos": photos, "cover": cover})
-        return out
+        if shares.bridge is not None:
+            return shares.bridge.received(user)
+        return [{**x, "instance": None} for x in shares.received_by(user)]
+
+    # Recherche d'un destinataire par adresse : limitée, sans quoi elle dirait qui a un compte sur le serveur.
+    lookups = FailureLimiter(free=20, base_delay=60.0, max_delay=3600.0, window=3600.0)
+
+    @manage.post("/api/shares/recipient")
+    def recipient(body: RecipientBody, request: Request):
+        """Le compte de cette adresse exacte, dans n'importe quelle instance ; 404 si personne ne l'a (il reste le
+        lien secret). Jamais une recherche partielle."""
+        key = f"user:{request.state.user.id}"
+        wait = lookups.check(key)
+        if wait > 0:
+            raise HTTPException(429, "too_many_attempts", headers={"Retry-After": str(int(wait) + 1)})
+        found = shares.auth.recipient(body.email)
+        if found is None:
+            lookups.fail(key)
+            raise HTTPException(404, "unknown_recipient")
+        user, place = found
+        if shares.owns(user):
+            raise HTTPException(409, "owner_sees_all")
+        here = user.instance_id == shares.auth.instance
+        return {"id": user.id, "username": user.username, "name": user.name, "instance": None if here else place}
 
     @manage.post("/api/shares/preview")
     def preview(body: PreviewBody):
@@ -549,6 +600,16 @@ def create_router(shares: Shares) -> tuple[APIRouter, APIRouter]:
             share = load(s, share_id)
             out = shares.public_info(share)
         out["owner_preview"] = request.state.share["owner_preview"]
+        # Le propriétaire d'une autre instance peut copier des photos dans sa boîte d'arrivée (homelab#461) ; la route
+        # d'import le vérifie de nouveau.
+        user = getattr(request.state, "user", None)
+        out["can_copy"] = bool(
+            out["allow_download"]
+            and not out["owner_preview"]
+            and user is not None
+            and user.profile is UserProfile.OWNER
+            and shares.bridge is not None
+        )
         return out
 
     return manage, shared

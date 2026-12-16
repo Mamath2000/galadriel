@@ -60,7 +60,7 @@ route de gestion des instances.
 ```
 GALADRIEL_DATA/
   console/
-    core.db                    base commune : comptes, sessions, instances, gestionnaires, journal de la console, index des partages (homelab#461)
+    core.db                    base commune : comptes, sessions, instances, gestionnaires, journal de la console
   shared/
     geonames/                  lieux GeoNames : données de référence communes, en lecture seule
   instances/                   les instances, et seulement elles
@@ -81,7 +81,8 @@ GALADRIEL_DATA/
 - **Base d'instance** : le schéma de la bibliothèque (dossiers, photos, tags, albums, favoris, journal des opérations,
   partages de cette instance). Elle reste un index reconstructible des fichiers, sauf albums, favoris, journal et partages.
 - Trois arbres de migrations Alembic (commune, GeoNames, instance), appliqués à chaque base au démarrage.
-- L'index commun des partages se **reconstruit depuis les bases d'instance** : une instance restaurée seule reste cohérente.
+- **Pas d'index commun des partages** : un partage n'est que dans la base de son instance, le hub le cherche dans chacune
+  puis retient la réponse. Une instance restaurée seule reste donc cohérente.
 - Les lieux GeoNames (`shared/geonames/`) sont des données de référence communes, en lecture seule pour les instances.
 
 ## Dans le code : l'objet `Instance`
@@ -105,7 +106,7 @@ d'atteindre une autre instance, et il n'y a pas de filtre à ne pas oublier. Co�
 |---|---|
 | `/api/health`, `/api/auth/*`, `/api/account/password`, `/api/account/sessions*` | l'application frontale (`app/main.py`) : comptes de tout le serveur, connexion et sessions seulement |
 | `/api/shared/open` (lien secret) | l'application frontale : cherche l'instance du jeton dans chacune ; échecs comptés pour tout le serveur |
-| `/api/shared/<partage>/*` | l'instance qui possède le partage, quel que soit le compte connecté |
+| `/api/shared/<partage>/*` | l'instance qui possède le partage, quel que soit le compte connecté ; un compte d'une autre instance y est un visiteur, qui n'entre que s'il est nommé dans le partage |
 | tout autre `/api/*` | l'instance du compte de la session ; sans session, `401` |
 | le reste | l'interface |
 
@@ -127,11 +128,26 @@ l'une n'est lu ni modifié avec une session de l'autre. Une nouvelle route y ent
 
 ## Partage entre instances
 
+Fait (homelab#461).
+
 - Tout propriétaire crée des partages de dossiers et / ou de tags de son instance, en lecture seule.
-- Destinataires : comptes d'autres instances (prévenus par e-mail) et / ou lien secret (inchangé).
-- « Partagés avec moi » regroupe tout ce qu'un compte a reçu, toutes instances confondues.
-- **Regarder = le partage ; garder = une copie.** « Copier dans mon instance » (si le téléchargement est autorisé) dépose
-  une copie JPEG dans la boîte d'arrivée du destinataire ; elle lui appartient et reste si le partage est retiré.
+- **Destinataires** : des comptes de son instance ou d'une autre, ajoutés par leur **adresse e-mail exacte**
+  (`POST /api/shares/recipient`, jamais de recherche partielle ni de liste des comptes du serveur, essais limités), et / ou
+  un lien secret pour qui n'a pas de compte. Les destinataires sont prévenus par e-mail. Le propriétaire de l'instance n'est
+  jamais destinataire : il voit déjà tout.
+- **Accès** : `hub.InstanceRoute` transmet le compte d'une autre instance comme visiteur (`request.state.visitor`) ; la
+  garde du partage ne le fait entrer que s'il est nommé. Le propriétaire d'une autre instance n'est qu'un destinataire :
+  pas d'aperçu des partages désactivés (`Shares.owns` vérifie l'instance).
+- « **Partagés avec moi** » regroupe tout ce qu'un compte a reçu, toutes instances confondues, avec le nom de l'instance
+  d'origine. Le propriétaire y a accès aussi.
+- **Regarder = le partage ; garder = une copie.** Le **propriétaire** d'une autre instance (pas un lecteur ni un opérateur)
+  peut copier une photo ou un dossier du partage, si le téléchargement est autorisé (`POST /api/shared/<partage>/import`,
+  500 photos au plus par copie). Les JPEG servis au téléchargement (sans GPS si le partage les masque, jamais le RAW ni
+  l'original) arrivent dans **sa boîte d'arrivée** comme un nouveau lot `AAAA-MM-JJ - <nom du partage>`, à ranger depuis
+  l'Atelier. Le lot n'apparaît qu'une fois complet (dossier caché puis renommé). La copie lui appartient et reste si le
+  partage est retiré. Audit des deux côtés.
+- **`hub.Bridge` est le seul pont** : la liste des partages reçus, la copie vers une autre boîte d'arrivée, et l'oubli d'un
+  compte supprimé dans les partages de toutes les instances.
 
 ## E-mails
 
@@ -173,10 +189,10 @@ branche sur la couche d'accès aux fichiers de l'instance. homelab#465 à #468.
 | Note d'architecture | homelab#455 | cette page |
 | Objet `Instance`, chemins d'instance, verrou par bibliothèque | homelab#456 | fait ; l'accès aux fichiers n'est pas encore centralisé dans une couche unique |
 | Base commune et console | homelab#457 | fait : base commune, base GeoNames, base par instance, console (web et ligne de commande). Les sauvegardes s'y ajouteront avec homelab#462 |
-| E-mails | homelab#458 | fait : file d'envoi, invitation, mot de passe oublié, partage reçu (même instance), alertes de connexion et de mot de passe. L'alerte de double authentification viendra avec homelab#419, celles de sauvegarde (modèle prêt) avec homelab#462, les partages entre instances avec homelab#461 |
+| E-mails | homelab#458 | fait : file d'envoi, invitation, mot de passe oublié, partage reçu, alertes de connexion et de mot de passe. L'alerte de double authentification viendra avec homelab#419, celles de sauvegarde (modèle prêt) avec homelab#462 |
 | Plusieurs instances étanches | homelab#459 | fait : un processus, une application par instance, test d'étanchéité |
 | Rôles propriétaire, opérateur, lecteur | homelab#460 | fait : droits par rôle, Réglages › Utilisateurs, périmètres des comptes retirés |
-| Partage entre instances | homelab#461 | à faire |
+| Partage entre instances | homelab#461 | fait : destinataire par adresse e-mail, « Partagés avec moi » de toutes les instances, copie dans sa boîte d'arrivée |
 | Sauvegarde PBS | homelab#462 | à faire |
 | Exposition et sécurité | homelab#463 | à faire |
 | Import par instance et mise à l'épreuve | homelab#464 | à faire |

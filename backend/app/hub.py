@@ -4,27 +4,37 @@ Chaque instance a **sa propre application** (`instance_app.create_instance_app`)
 objets (base, dossiers, verrous, comptes), il n'y a donc rien à filtrer ni à oublier dans une route. `Hub` les ouvre et
 les garde ; `InstanceRoute` aiguille chaque requête vers la bonne :
 
-- `/api/shared/<partage>/*` : l'instance qui possède le partage, quel que soit le compte connecté ;
+- `/api/shared/<partage>/*` : l'instance qui possède le partage, quel que soit le compte connecté ; un compte d'une
+  autre instance y est transmis comme visiteur (`request.state.visitor`), que seul un partage nommé fait entrer ;
 - tout autre `/api/*` : l'instance du compte de la session.
 
 L'aiguillage ne donne aucun droit : l'application de l'instance vérifie elle-même la session et le profil
 (`auth.api.guard`), avec un service de comptes qui ne connaît que les siens.
+
+`Bridge` est le seul pont entre instances, celui des partages (homelab#461) : la liste « Partagés avec moi » de toutes
+les instances, et la copie de photos d'un partage dans la boîte d'arrivée d'un autre propriétaire.
 """
 
 from __future__ import annotations
 
 import logging
+import os
 import re
+import shutil
 import threading
 import time
 from dataclasses import dataclass
+from datetime import date
+from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
 from starlette.concurrency import run_in_threadpool
 from starlette.routing import BaseRoute, Match
 from starlette.types import Receive, Scope, Send
 
+from .audit import record
 from .auth.api import read_session
+from .auth.passwords import random_token
 from .auth.service import Accounts, AuthService
 from .config import Settings
 from .db import Database
@@ -64,8 +74,8 @@ class Hub:
     def open_all(self) -> None:
         """Au démarrage : bases migrées et opérations interrompues défaites. Une instance en panne n'empêche pas les
         autres de servir."""
-        for record in self.registry.list():
-            self.get(record.id)
+        for item in self.registry.list():
+            self.get(item.id)
 
     def get(self, instance_id: str) -> Served | None:
         """L'instance, ouverte au besoin (la console peut en créer à tout moment) ; None si elle est inconnue ou en
@@ -106,11 +116,11 @@ class Hub:
             auth = AuthService(
                 self.core,
                 instance_id,
-                forget=instance.forget_user,
+                forget=self.forget_user,  # un compte supprimé disparaît des partages de toutes les instances
                 idle_hours=self.settings.session_idle_hours,
                 max_days=self.settings.session_max_days,
             )
-            shares = Shares(instance.db, auth, self.settings)
+            shares = Shares(instance.db, auth, self.settings, Bridge(self, instance_id))
             app = create_instance_app(instance, auth, shares, self.geo, self.settings)
         except BaseException:
             instance.db.dispose()
@@ -136,10 +146,81 @@ class Hub:
                 return served
         return None
 
+    def forget_user(self, user_id: int) -> None:
+        for served in self.all():
+            served.instance.forget_user(user_id)
+
     def dispose(self) -> None:
         for served in self._served.values():
             served.instance.db.dispose()
         self._served.clear()
+
+
+_LOT_UNSAFE = re.compile(r'[\x00-\x1f/\\:*?"<>|]+')
+
+
+def lot_name(label: str, today: date | None = None) -> str:
+    """Nom du lot déposé dans la boîte d'arrivée : `AAAA-MM-JJ - <nom du partage>`, sans séparateur de chemin."""
+    clean = " ".join(_LOT_UNSAFE.sub(" ", label).split()).strip(" .")[:80] or "Partage"
+    return f"{(today or date.today()).isoformat()} - {clean}"
+
+
+class Bridge:
+    """Ce qu'une instance peut demander aux autres, et seulement pour un partage (homelab#461)."""
+
+    def __init__(self, hub: Hub, instance_id: str):
+        self.hub, self.instance_id = hub, instance_id
+
+    def received(self, user) -> list[dict]:
+        """« Partagés avec moi » : les partages ouverts à ce compte dans toutes les instances. `instance` : nom de
+        l'instance d'origine, None pour celle du compte."""
+        names = {r.id: r.name for r in self.hub.registry.list()}
+        out = []
+        for served in self.hub.all():
+            here = served.instance.id == user.instance_id
+            for item in served.shares.received_by(user):
+                out.append({**item, "instance": None if here else names.get(served.instance.id, served.instance.id)})
+        return sorted(out, key=lambda x: (x["instance"] is not None, (x["name"] or "").lower()))
+
+    def deliver(self, user, label: str, files: list[tuple[str, Path]]) -> dict:
+        """Copie `files` (nom, fichier) dans un nouveau lot de la boîte d'arrivée de l'instance du compte. Le lot
+        n'apparaît qu'une fois complet (dossier caché, puis renommé) ; jamais d'écrasement."""
+        if user.instance_id == self.instance_id:
+            raise HTTPException(409, "ces photos sont déjà dans votre bibliothèque")
+        target = self.hub.get(user.instance_id)
+        if target is None:
+            raise HTTPException(503, "instance_unavailable")
+        inbox = target.instance.paths.inbox
+        inbox.mkdir(parents=True, exist_ok=True)
+        work = inbox / f".import-{random_token(8)}"
+        work.mkdir()
+        try:
+            used: set[str] = set()
+            for name, src in files:
+                stem, dot, ext = name.rpartition(".")
+                base, ext = (stem, f".{ext}") if dot else (name, "")
+                final, n = name, 1
+                while final.lower() in used:
+                    n += 1
+                    final = f"{base} ({n}){ext}"
+                used.add(final.lower())
+                shutil.copyfile(src, work / final)
+            name = lot_name(label)
+            dest, n = inbox / name, 1
+            while dest.exists():
+                n += 1
+                dest = inbox / f"{name} ({n})"
+            os.rename(work, dest)
+        except BaseException:
+            shutil.rmtree(work, ignore_errors=True)
+            raise
+        record(
+            target.instance.db,
+            user.username,
+            "share",
+            f"{len(files)} photo(s) reçue(s) du partage « {label} » dans la boîte d'arrivée : « {dest.name} »",
+        )
+        return {"lot": dest.name, "photos": len(files)}
 
 
 class InstanceRoute(BaseRoute):
@@ -159,6 +240,11 @@ class InstanceRoute(BaseRoute):
             served = self.hub.owner_of_share(path[len(_SHARED) :].split("/", 1)[0])
             if served is None:
                 raise HTTPException(404, "partage introuvable")
+            # Le compte connecté, quelle que soit son instance : la garde de l'instance du partage ne reconnaît que
+            # les siens, un compte d'ailleurs n'y entre que s'il est nommé dans le partage (homelab#461).
+            seen = read_session(self.accounts, self.settings, request)
+            if seen is not None and seen[0].instance_id != served.instance.id:
+                request.state.visitor = seen
             return served.app
         # lecture seule : c'est la garde de l'instance qui authentifie et compte l'utilisation de la session
         found = read_session(self.accounts, self.settings, request, touch=False)

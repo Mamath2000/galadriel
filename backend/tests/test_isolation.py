@@ -173,8 +173,8 @@ def test_nothing_of_an_instance_is_read_from_another(twins):
             images.append(pattern)
         elif secret(A) in own.text:
             texts.append(pattern)
-        if pattern.startswith("/api/shared/"):  # le partage d'alpha reste le sien, beta n'y entre pas
-            assert b["admin"].get(url).status_code == 401, url
+        if pattern.startswith("/api/shared/"):  # le partage d'alpha reste le sien, beta (non nommé) n'y entre pas
+            assert b["admin"].get(url).status_code == 404, url
             assert own.status_code == 200, (url, own.text)
     # le test mord : alpha, elle, lit bien ses textes et ses images par ces mêmes adresses
     assert len(texts) >= 20 and len(images) >= 8, (texts, images)
@@ -208,6 +208,8 @@ def bodies(w: dict) -> dict[tuple[str, str], dict]:
         ("POST", "/api/shares/preview"): scope,
         ("PATCH", "/api/shares/{share_id}"): {"name": "intrus"},
         ("POST", "/api/shares/{share_id}/secret"): {},
+        ("POST", "/api/shares/recipient"): {"email": f"viewer@{w['name']}.example"},
+        ("POST", "/api/shared/{share_id}/import"): {"uids": [uid]},
         ("POST", "/api/users"): {"username": "intrus", "profile": "reader"},
         ("PATCH", "/api/users/{user_id}"): {"name": "intrus"},
         ("POST", "/api/atelier/execute"): {"groups": None},
@@ -266,10 +268,13 @@ def test_no_write_reaches_another_instance(twins, ids_of):
         b["instance"].scan_job.wait(60)
     assert snapshot(app, a) == before_a
     # le test mord : avec ses propres identifiants, beta réussit toutes ces écritures (son groupe, exporté, n'existe
-    # plus au moment de le supprimer)
+    # plus au moment de le supprimer ; ses propres photos sont déjà dans sa bibliothèque, il n'y a rien à importer)
     assert snapshot(app, b) != before_b
     if ids_of == B:
-        assert set(writes) - set(done) == {("DELETE", "/api/atelier/groups/{gid}")}
+        assert set(writes) - set(done) == {
+            ("DELETE", "/api/atelier/groups/{gid}"),
+            ("POST", "/api/shared/{share_id}/import"),
+        }
     else:
         assert len(done) >= 15, done
 
@@ -286,8 +291,6 @@ def test_accounts_shares_and_sessions_of_another_instance_do_not_exist(twins):
         ("DELETE", f"/api/account/sessions/{a['params']['session_id']}"),
     ):
         assert admin.request(method, url).status_code == 404, url
-    body = {"name": "x", "folders": [b["folders"][""]], "users": [user]}
-    assert admin.post("/api/shares", json=body).status_code == 422  # le partage entre instances : homelab#461
 
 
 def test_a_secret_link_opens_its_own_instance_whoever_is_connected(twins):
@@ -295,7 +298,7 @@ def test_a_secret_link_opens_its_own_instance_whoever_is_connected(twins):
     app, a, b = twins
     sid = a["params"]["share_id"]
     for client in (TestClient(app), b["admin"]):
-        assert client.get(f"/api/shared/{sid}/photos").status_code == 401
+        assert client.get(f"/api/shared/{sid}/photos").status_code in (401, 404)
         r = client.post("/api/shared/open", json={"token": a["share"]["link_token"]})
         assert r.status_code == 200 and r.json()["id"] == sid and r.json()["name"] == secret(A)
         image = client.get(f"/api/shared/{sid}/photos/{a['params']['uid']}/image")
@@ -311,3 +314,80 @@ def test_every_route_is_really_visited(twins):
     assert instance_operations(app, A) == instance_operations(app, B)
     assert operations(app, A) == set(ROUTES)
     assert SKIP <= front_operations(app)  # aucune route d'une instance n'est sautée
+
+
+def test_a_share_opens_to_an_account_of_another_instance(twins):
+    """Partage entre instances (homelab#461) : alpha ouvre un partage au propriétaire et à un lecteur de beta. Ils le
+    trouvent dans « Partagés avec moi », le consultent ; seul le propriétaire peut copier des photos dans sa boîte
+    d'arrivée, et seulement si le partage autorise le téléchargement. Rien ne s'écrit chez alpha que son audit."""
+    app, a, b = twins
+    owner_b, reader_b = b["admin"], b["reader"]
+    # un destinataire se trouve par son adresse exacte, dans n'importe quelle instance ; jamais par un morceau
+    with app.state.core.session() as s:
+        s.query(User).filter(User.username == "admin-beta").one().email = "admin@beta.example"
+    found = a["admin"].post("/api/shares/recipient", json={"email": "Admin@Beta.example "})
+    assert found.status_code == 200 and found.json()["instance"] == "Instance beta"
+    assert a["admin"].post("/api/shares/recipient", json={"email": "beta.example"}).status_code == 404
+    assert a["admin"].post("/api/shares/recipient", json={"email": "viewer@alpha.example"}).json()["instance"] is None
+    assert reader_b.post("/api/shares/recipient", json={"email": "admin@beta.example"}).status_code == 403
+    ids = [found.json()["id"], b["params"]["user_id"]]
+    body = {"name": "Pour beta", "folders": [a["folders"]["2001"]], "users": ids, "allow_download": True}
+    share = a["admin"].post("/api/shares", json=body).json()
+    sid, uid = share["id"], a["params"]["uid"]
+    assert {p["instance"] for p in share["people"]} == {"Instance beta"}
+
+    for client in (owner_b, reader_b):
+        mine = {x["id"]: x for x in client.get("/api/shares/mine").json()}
+        assert mine[sid]["instance"] == "Instance alpha" and mine[sid]["photos"] == 2
+        assert a["share"]["id"] not in mine  # le partage d'alpha à son propre lecteur ne les regarde pas
+        image = client.get(f"/api/shared/{sid}/photos/{uid}/image")
+        assert image.content == (a["instance"].paths.library / REL).read_bytes()
+        info = client.get(f"/api/shared/{sid}/info").json()
+        assert info["owner_preview"] is False and info["can_copy"] is (client is owner_b)
+    # le lecteur d'alpha voit toujours son partage, marqué comme venant de chez lui
+    assert {x["id"]: x["instance"] for x in a["reader"].get("/api/shares/mine").json()}[a["share"]["id"]] is None
+
+    before = snapshot(app, a)
+    inbox = b["instance"].paths.inbox
+    lots = {p.name for p in inbox.iterdir()}
+    assert reader_b.post(f"/api/shared/{sid}/import", json={"uids": [uid]}).status_code == 403
+    assert a["admin"].post(f"/api/shared/{sid}/import", json={"uids": [uid]}).status_code == 409
+    uids = [p["uid"] for p in owner_b.get(f"/api/shared/{sid}/photos").json()["items"]]
+    r = owner_b.post(f"/api/shared/{sid}/import", json={"uids": uids})
+    assert r.status_code == 200, r.text
+    new = {p.name for p in inbox.iterdir()} - lots
+    assert new == {r.json()["lot"]} and r.json()["lot"].endswith(" - Pour beta") and r.json()["photos"] == 2
+    assert sorted(p.name for p in (inbox / r.json()["lot"]).iterdir()) == ["a.jpg", "b.jpg"]
+    # la photo d'alpha (les jumelles ont les mêmes numéros : c'est bien le fichier d'alpha qui est copié)
+    assert (inbox / r.json()["lot"] / "a.jpg").read_bytes() == (a["instance"].paths.library / REL).read_bytes()
+    assert not [p for p in inbox.iterdir() if p.name.startswith(".import-")]
+    after = snapshot(app, a)
+    assert after["files"] == before["files"] and after["users"] == before["users"]
+    assert [r for r in after["rows"] if "audit_event" not in r] == [r for r in before["rows"] if "audit_event" not in r]
+    # une photo hors du partage : refusée, rien n'est déposé
+    hors = a["admin"].get("/api/library/photos").json()["items"]
+    elsewhere = next(p["uid"] for p in hors if p["uid"] not in uids)
+    assert owner_b.post(f"/api/shared/{sid}/import", json={"uids": [elsewhere]}).status_code == 404
+    # sans téléchargement autorisé, pas de copie
+    assert a["admin"].patch(f"/api/shares/{sid}", json={"allow_download": False}).status_code == 200
+    assert owner_b.post(f"/api/shared/{sid}/import", json={"uids": uids}).status_code == 403
+    assert {p.name for p in inbox.iterdir()} - lots == new
+
+
+def test_the_owner_of_another_instance_is_only_a_recipient(twins):
+    """Le propriétaire de beta n'a pas l'aperçu de propriétaire d'un partage d'alpha : désactivé, il disparaît pour
+    lui comme pour les autres destinataires."""
+    app, a, b = twins
+    with app.state.core.session() as s:
+        beta = s.query(User).filter(User.username == "admin-beta").one().id
+    body = {"name": "Brouillon", "folders": [a["folders"][""]], "users": [beta], "active": False}
+    sid = a["admin"].post("/api/shares", json=body).json()["id"]
+    assert a["admin"].get(f"/api/shared/{sid}/info").json()["owner_preview"] is True
+    assert b["admin"].get(f"/api/shared/{sid}/info").status_code == 404
+    assert b["admin"].get(f"/api/shared/{sid}/photos").status_code == 404
+    assert sid not in {x["id"] for x in b["admin"].get("/api/shares/mine").json()}
+    # et le propriétaire d'alpha ne peut pas le nommer destinataire de ses propres partages
+    with app.state.core.session() as s:
+        alpha = s.query(User).filter(User.username == "admin-alpha").one().id
+    body = {"name": "x", "folders": [a["folders"][""]], "users": [alpha]}
+    assert a["admin"].post("/api/shares", json=body).status_code == 422

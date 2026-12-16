@@ -60,6 +60,35 @@ class Accounts(SessionService):
         with self.db.session() as s:
             return s.scalar(select(InstanceRecord.name).where(InstanceRecord.id == user.instance_id))
 
+    # --- destinataires d'un partage (homelab#461) : le partage est le seul pont entre instances ------------------
+
+    def recipients(self, ids: list[int] | set[int]) -> list[tuple[User, str]]:
+        """Les comptes parmi `ids`, de toutes les instances, avec le nom de leur instance (les autres sont ignorés).
+        Sans `_scope` : un partage peut s'ouvrir à quelqu'un d'une autre instance."""
+        if not ids:
+            return []
+        with self.db.session() as s:
+            rows = s.execute(
+                select(User, InstanceRecord.name)
+                .join(InstanceRecord, InstanceRecord.id == User.instance_id)
+                .where(User.id.in_(sorted(ids)))
+                .order_by(User.id)
+            )
+            return [(user, name) for user, name in rows]
+
+    def recipient(self, email: str) -> tuple[User, str] | None:
+        """Le compte de cette adresse exacte, quelle que soit son instance, ou None."""
+        address = (email or "").strip().lower()
+        if not address:
+            return None
+        with self.db.session() as s:
+            row = s.execute(
+                select(User, InstanceRecord.name)
+                .join(InstanceRecord, InstanceRecord.id == User.instance_id)
+                .where(User.email == address)
+            ).first()
+            return (row[0], row[1]) if row else None
+
     # --- liens reçus par e-mail (homelab#458) -----------------------------------------------------------------
 
     def forgot_password(self, email: str) -> None:

@@ -1,4 +1,4 @@
-/** Les partages actifs ouverts au compte connecté. */
+/** « Partagés avec moi » : les partages actifs ouverts au compte connecté, de sa photothèque et des autres (homelab#461). */
 import { useEffect, useState } from "react";
 import { photos, sharedClient } from "../library/api";
 import { Tile } from "../library/Tile";
@@ -18,7 +18,7 @@ export function MyShares() {
       <div className="page-head">
         <div>
           <div className="crumb">Consultation</div>
-          <h1>Mes partages</h1>
+          <h1>Partagés avec moi</h1>
         </div>
       </div>
       {error && <p className="error" role="alert">{error}</p>}
@@ -30,6 +30,7 @@ export function MyShares() {
             <div className="mine-meta">
               <strong>{s.name}</strong>
               {s.description && <p>{s.description}</p>}
+              {s.instance && <span className="mine-from">De la photothèque « {s.instance} »{s.by ? `, par ${s.by}` : ""}</span>}
               <span>
                 {photos(s.photos)}
                 {s.expires_on && ` · jusqu'au ${day(s.expires_on)}`}

@@ -132,6 +132,10 @@ def guard(auth: SessionService, settings: Settings):
         if level == "shared":
             # La garde du partage décide (dépendance de la route) ; la session, si elle existe, l'identifie.
             seen = read_session(auth, settings, request)
+            if seen is None:
+                # compte d'une autre instance, reconnu par l'aiguillage du hub (homelab#461) : il n'a ici que les
+                # droits que lui donne le partage (compte nommé)
+                seen = getattr(request.state, "visitor", None)
             if seen is not None and not seen[0].must_change_password:
                 request.state.user, request.state.session_id = seen
             return

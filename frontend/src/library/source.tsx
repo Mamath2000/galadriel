@@ -13,7 +13,13 @@ export interface Source {
     folder: (id: number) => string;
   };
   /** Présent dans un partage : lecture seule, avec ses options. */
-  share: { name: string; hideGps: boolean; download: ((uid: string) => string) | null } | null;
+  share: {
+    name: string;
+    hideGps: boolean;
+    download: ((uid: string) => string) | null;
+    /** Copie dans la boîte d'arrivée de sa propre photothèque (homelab#461), si le partage le permet. */
+    copy: ((uids: string[]) => Promise<{ lot: string; photos: number }>) | null;
+  } | null;
 }
 
 const LIBRARY: Source = {
