@@ -76,11 +76,9 @@ fichiers en lecture seule : les fichiers créés dans les partages restent à l'
 
 ## Téléphone
 
-Sur Android, installer **Syncthing-Fork** et partager le dossier de scans vers la boîte d'arrivée de l'instance
-(`data/instances/<id>/inbox`). Les
-fichiers apparaissent dans la file de l'interface dès qu'ils sont synchronisés. Le dossier doit être en **Envoi seul**
-sur le téléphone et en **Réception seule** sur le serveur : l'ouverture d'un lot déplace les fichiers hors de la boîte
-d'arrivée, ce qu'un partage dans les deux sens propagerait au téléphone (suppression).
+Sur Android, **Syncthing-Fork** envoie le dossier de scans vers la boîte d'arrivée de l'instance
+(`data/instances/<id>/inbox`), en **Envoi seul** sur le téléphone et en **Réception seule** sur le serveur. Appairage pas
+à pas, réseau hors Wi-Fi et dépannage : [Syncthing et téléphone](syncthing.md).
 
 ## Prérequis hors Docker
 

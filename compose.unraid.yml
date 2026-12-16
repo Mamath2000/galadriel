@@ -10,6 +10,7 @@
 #   GALADRIEL_PORT=8000            port publié sur Unraid
 #   GALADRIEL_CONSOLE_PORT=8010    port de la console, sur le réseau local : ne JAMAIS le publier derrière le proxy
 #   GALADRIEL_PUBLIC_URL           adresse de Galadriel vue par les proches (https://…), mise dans les liens des e-mails
+#   SYNCTHING_GUI_PORT=8384        interface de Syncthing, sur le réseau local ; SYNCTHING_CONFIG_DIR : sa configuration
 #
 # Fichier smtp.env (facultatif, mode 600) : le compte qui envoie les e-mails (GALADRIEL_SMTP_HOST, _USER, _PASSWORD, _FROM,
 # docs/configuration.md#e-mails). Lu par la console seulement : Galadriel, exposé, ne connaît pas ce mot de passe. Sans
@@ -64,3 +65,25 @@ services:
       GALADRIEL_PUBLIC_URL: ${GALADRIEL_PUBLIC_URL:-}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/api/health', timeout=4)"]
+
+  # Réception des scans du téléphone (docs/syncthing.md, homelab#401). Ne voit que les boîtes d'arrivée : une ligne de
+  # volume par instance, jamais une bibliothèque. Interface d'administration (8384) : réseau local / VPN seulement ; le
+  # protocole de synchronisation (22000) n'est pas du HTTP, il ne passe pas par NPM. Mettre un mot de passe à la
+  # première connexion à l'interface.
+  syncthing:
+    image: syncthing/syncthing:latest
+    container_name: galadriel-syncthing
+    restart: unless-stopped
+    hostname: galadriel-syncthing
+    environment:
+      TZ: Europe/Paris
+      PUID: ${PUID:-99}
+      PGID: ${PGID:-100}
+    ports:
+      - "${SYNCTHING_GUI_PORT:-8384}:8384"
+      - "22000:22000/tcp"
+      - "22000:22000/udp"
+    volumes:
+      - ${SYNCTHING_CONFIG_DIR:-/mnt/user/appdata/galadriel/syncthing}:/var/syncthing/config
+      # une ligne par instance (même dossier que `instances/<id>/inbox` du volume de données de Galadriel) :
+      # - ${GALADRIEL_DATA_DIR:-/mnt/user/galadriel}/instances/<id>/inbox:/var/syncthing/inbox/<id>
