@@ -1,7 +1,7 @@
 """Application web de la console : `uvicorn app.console.app:create_app --factory --port 8010`.
 
 Même image que Galadriel, autre processus, autre port, jamais publié derrière le proxy (docs/architecture.md). Elle
-démarre sans aucune instance : c'est elle qui crée la première.
+démarre sans aucune instance : c'est elle qui crée la première. Elle seule envoie les e-mails de la file (`app/mail/`).
 
 Garde : toute route demande une session de gestionnaire, sauf celles de `PUBLIC`.
 """
@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 
@@ -23,8 +24,11 @@ from ..auth.sessions import AuthError
 from ..config import Settings
 from ..db.core import Manager
 from ..errors import install_validation_handler
+from ..mail.config import MailSettings
+from ..mail.sender import Mailer
 from ..registry import RegistryError, open_core
 from .hosting import Hosting, owner_dto
+from .mails import create_mail_router
 from .managers import COOKIE, ManagerAuth, manager_dto
 
 PUBLIC = {
@@ -71,6 +75,7 @@ def create_router(hosting: Hosting) -> APIRouter:
                 owner_name=body.owner_name,
                 email=body.email,
                 by=manager.username,
+                invite=True,
             )
         except AuthError as e:
             raise http_error(e) from None
@@ -94,6 +99,14 @@ def create_router(hosting: Hosting) -> APIRouter:
             raise http_error(e) from None
         return {"username": user.username, "temporary_password": password}
 
+    @router.post("/api/instances/{instance_id}/owners/{user_id}/send-link")
+    def send_owner_link(instance_id: str, user_id: int, manager: CurrentManager):
+        try:
+            user = hosting.send_owner_link(instance_id, user_id, by=manager.username)
+        except AuthError as e:
+            raise http_error(e) from None
+        return owner_dto(user)
+
     @router.get("/api/journal")
     def journal():
         return [
@@ -111,11 +124,19 @@ def create_router(hosting: Hosting) -> APIRouter:
     return router
 
 
-def create_app(settings: Settings | None = None) -> FastAPI:
+def create_app(settings: Settings | None = None, mail: MailSettings | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     core = open_core(settings)
     auth = ManagerAuth(core, idle_hours=settings.session_idle_hours, max_days=settings.session_max_days)
-    hosting = Hosting(core, settings)
+    mailer = Mailer(core, mail or MailSettings.from_env())
+    mailer.publish()
+    hosting = Hosting(core, settings, mailer)
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI):
+        mailer.start()
+        yield
+        mailer.stop()
 
     def guard(request: Request) -> None:
         pattern = route_pattern(request)
@@ -123,9 +144,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             require_session(auth, settings, request, pattern, COOKIE)
 
     app = FastAPI(
-        title="Galadriel, console", dependencies=[Depends(guard)], docs_url=None, redoc_url=None, openapi_url=None
+        title="Galadriel, console",
+        dependencies=[Depends(guard)],
+        docs_url=None,
+        redoc_url=None,
+        openapi_url=None,
+        lifespan=lifespan,
     )
-    app.state.core, app.state.auth, app.state.hosting = core, auth, hosting
+    app.state.core, app.state.auth, app.state.hosting, app.state.mailer = core, auth, hosting, mailer
     install_validation_handler(app)
     auth.purge_expired()
     if auth.count_accounts() == 0:
@@ -135,6 +161,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     app.include_router(create_session_router(auth, settings, cookie=COOKIE, dto=manager_dto))
     app.include_router(create_router(hosting))
+    app.include_router(create_mail_router(mailer, auth))
 
     @app.get("/api/health")
     def health():

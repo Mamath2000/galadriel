@@ -52,14 +52,15 @@ L'API écoute sur le port 8000 et l'interface sur le 5173 (voir [Configuration](
 
 | Chemin | Contenu |
 |---|---|
-| `backend/app/main.py` | Application frontale : connexion, sessions, ouverture d'un lien secret, interface |
+| `backend/app/main.py` | Application frontale : connexion, sessions, liens reçus par e-mail, ouverture d'un lien secret, interface |
 | `backend/app/hub.py`, `instance_app.py` | Ouverture des instances et aiguillage des requêtes ; application d'une instance (toutes les routes de sa photothèque), voir [Architecture](architecture.md#une-application-par-instance) |
 | `backend/app/service.py` | Boîte d'arrivée, aperçus, export |
 | `backend/app/images.py`, `dng.py` | Chargement des images et RAW, détection des bords, redressement |
 | `backend/app/metadata.py` | Écriture des métadonnées (exiftool) |
 | `backend/app/instance.py`, `registry.py` | Objet `Instance` et arborescence `InstancePaths` ; registre des instances dans la base commune |
 | `backend/app/auth/` | Comptes, garde et droits ; `sessions.py` : mots de passe, sessions et connexion, communs aux comptes et aux gestionnaires |
-| `backend/app/console/` | Console : application web (`app.py`), gestionnaires (`managers.py`), actions sur les instances (`hosting.py`), ligne de commande `python -m app.console` |
+| `backend/app/mail/` | E-mails : file (`queue.py`), textes (`templates.py`), liens à usage unique (`links.py`), réglages (`config.py`), envoi par la console (`sender.py`), voir [Architecture](architecture.md#e-mails) |
+| `backend/app/console/` | Console : application web (`app.py`), gestionnaires (`managers.py`), actions sur les instances (`hosting.py`), écran E-mails (`mails.py`), ligne de commande `python -m app.console` |
 | `backend/app/db/` | Trois bases : commune (`core.py`), GeoNames (`geo.py`), instance (`models.py`, requêtes, sauvegarde) ; un arbre Alembic par base (`migrations/<schéma>/`), commandes `python -m app.db` |
 | `backend/app/library/` | Scanner : parcours, règle de date (`dates.py`), exiftool en `-stay_open`, miniatures, tâche de fond de l'API, `python -m app.library scan` |
 | `backend/app/atelier/` | Fichiers de l'atelier : JSON par photo, `plan.json`, groupes (`groups.py`), ouverture (`inbox.py`), exécution du plan (`execute.py`), routes `/api/atelier` (`api.py`) |

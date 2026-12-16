@@ -67,6 +67,10 @@ class SessionService:
         """Conditions que doit remplir un compte pour exister ici."""
         return []
 
+    def _password_set(self, s, user: Any, *, announce: bool) -> None:
+        """Appelé, dans la même transaction, quand un mot de passe est défini. `announce` : par la personne elle-même,
+        à la place d'un autre qu'elle avait choisi."""
+
     def _mine(self, s, user_id: int):
         user = s.scalar(select(self.Account).where(self.Account.id == user_id, *self._scope()))
         if user is None:
@@ -97,6 +101,7 @@ class SessionService:
             user = self._mine(s, user_id)
             user.password_hash = hash_password(password)
             user.must_change_password = True
+            self._password_set(s, user, announce=False)
             s.query(self.Session).filter(self.Session.user_id == user.id).delete()
         return password
 
@@ -109,6 +114,7 @@ class SessionService:
             raise AuthError(problem, 422)
         with self.db.session() as s:
             row = self._mine(s, user.id)
+            self._password_set(s, row, announce=not row.must_change_password)
             row.password_hash = hash_password(new)
             row.must_change_password = False
             # changer son mot de passe ferme ses autres sessions

@@ -25,6 +25,9 @@ Back **FastAPI** (`backend/`), front **React + Vite + TypeScript** (`frontend/`)
   gestionnaires (`Manager`) ne sont pas des comptes d'instance. Toute route y demande une session, sauf celles de `PUBLIC`.
   Elle montre des tailles et des nombres, jamais une photo ni un nom de fichier ; Galadriel ne sert rien d'elle (deux builds
   Vite, `dist/` et `dist-console/`).
+- **Seule la console envoie les e-mails** (`app/mail/`, homelab#458) : Galadriel dépose avec `mail.queue.enqueue`, dans la
+  transaction de l'appelant, et ne reçoit aucun réglage SMTP. Jamais de lien, de jeton ni de texte rédigé dans la table
+  `mail` ; l'adresse des liens vient de `GALADRIEL_PUBLIC_URL`, jamais d'une requête.
 - Les photos sont identifiées par un hash de leur chemin relatif, jamais par un chemin fourni par le client.
 - Les **écrans de consultation servent aussi aux galeries de partage** (`frontend/src/gallery/`) : ils prennent leur
   client d'API et leurs liens de `useSource()` (`library/source.tsx`), jamais `library.*` ni `href()` en dur ; toute

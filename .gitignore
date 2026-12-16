@@ -9,6 +9,7 @@ frontend/dist-console/
 data/
 *.egg-info/
 .env.local
+smtp.env
 .ruff_cache/
 data-images/
 build/

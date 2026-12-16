@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { auth, authMessage, type InstanceAccount, type Profile } from "./api";
 import { useAuth } from "./AuthProvider";
+import { ResetChoice } from "./ResetChoice";
 import { ScopeEditor } from "./ScopeEditor";
 import { TempPassword } from "./TempPassword";
 
@@ -9,10 +10,11 @@ const when = (iso: string | null) => (iso ? new Date(iso + "Z").toLocaleString("
 
 /** Page Administration › Comptes : les comptes de cette instance (admin). */
 export function Accounts() {
-  const me = useAuth().user;
+  const { user: me, mail } = useAuth();
   const [users, setUsers] = useState<InstanceAccount[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [temp, setTemp] = useState<{ username: string; password: string } | null>(null);
+  const [told, setTold] = useState<string | null>(null); // e-mail qui vient d'être demandé
   const [editing, setEditing] = useState<number | null>(null);
   const [scoping, setScoping] = useState<number | null>(null); // compte dont on règle le périmètre
   const [confirm, setConfirm] = useState<{ id: number; what: "delete" | "reset" } | null>(null);
@@ -26,6 +28,7 @@ export function Accounts() {
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
     setError(null);
+    setTold(null);
     try {
       await fn();
       load();
@@ -40,9 +43,13 @@ export function Accounts() {
     <div className="accounts">
       {error && <p className="error" role="alert">{error}</p>}
       {temp && <TempPassword {...temp} onClose={() => setTemp(null)} />}
-      <NewUser busy={busy} onCreate={(body) => run(async () => {
+      {told && <p className="notice acc-told" role="status">{told}</p>}
+      <NewUser busy={busy} mail={mail} onCreate={(body) => run(async () => {
         const r = await auth.users.create(body);
-        setTemp({ username: r.user.username, password: r.temporary_password });
+        if (r.temporary_password === null) {
+          setTemp(null);
+          setTold(`Invitation envoyée à ${r.user.email} : le compte ${r.user.username} s'ouvrira quand la personne aura choisi son mot de passe.`);
+        } else setTemp({ username: r.user.username, password: r.temporary_password });
       })} />
       <table className="acc-table">
         <thead>
@@ -71,14 +78,27 @@ export function Accounts() {
                 </td>
                 <td><span className={`acc-badge is-${u.profile}`}>{PROFILE_LABEL[u.profile]}</span></td>
                 <td>{when(u.last_login_at)}</td>
-                <td>{u.must_change_password ? <span className="acc-badge is-warn">Temporaire</span> : "Défini"}</td>
+                <td>
+                  {!u.activated ? <span className="acc-badge is-admin">Invitation en attente</span>
+                    : u.must_change_password ? <span className="acc-badge is-warn">Temporaire</span> : "Défini"}
+                </td>
                 <td className="acts">
-                  {confirm?.id === u.id ? (
+                  {confirm?.id === u.id && confirm.what === "reset" ? (
+                    <ResetChoice account={u} mail={mail} busy={busy} onCancel={() => setConfirm(null)}
+                      onLink={() => run(async () => {
+                        await auth.users.sendLink(u.id);
+                        setTold(`${u.activated ? "Lien" : "Nouvelle invitation"} envoyé${u.activated ? "" : "e"} à ${u.email}.`);
+                        setConfirm(null);
+                      })}
+                      onTemporary={() => run(async () => {
+                        setTemp({ username: u.username, password: (await auth.users.resetPassword(u.id)).temporary_password });
+                        setConfirm(null);
+                      })} />
+                  ) : confirm?.id === u.id ? (
                     <>
-                      <span className="hint">{confirm.what === "delete" ? "Supprimer ce compte ?" : "Nouveau mot de passe temporaire ?"}</span>
+                      <span className="hint">Supprimer ce compte ?</span>
                       <button className="btn small danger" disabled={busy} onClick={() => run(async () => {
-                        if (confirm.what === "delete") await auth.users.remove(u.id);
-                        else setTemp({ username: u.username, password: (await auth.users.resetPassword(u.id)).temporary_password });
+                        await auth.users.remove(u.id);
                         setConfirm(null);
                       })}>Oui</button>
                       <button className="btn small" onClick={() => setConfirm(null)}>Non</button>
@@ -108,7 +128,7 @@ export function Accounts() {
   );
 }
 
-function NewUser({ busy, onCreate }: { busy: boolean; onCreate: (b: { username: string; name?: string; email?: string; profile: Profile }) => void }) {
+function NewUser({ busy, mail, onCreate }: { busy: boolean; mail: boolean; onCreate: (b: { username: string; name?: string; email?: string; profile: Profile }) => void }) {
   const [username, setUsername] = useState("");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
@@ -126,7 +146,7 @@ function NewUser({ busy, onCreate }: { busy: boolean; onCreate: (b: { username: 
     >
       <label>Identifiant<input value={username} onChange={(e) => setUsername(e.target.value)} autoCapitalize="none" required /></label>
       <label>Nom<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Facultatif" /></label>
-      <label>E-mail<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Facultatif" autoCapitalize="none" /></label>
+      <label>E-mail<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={mail ? "Pour l'inviter" : "Facultatif"} autoCapitalize="none" /></label>
       <label>
         Profil
         <select className="select" aria-label="Profil" value={profile} onChange={(e) => setProfile(e.target.value as Profile)}>
@@ -134,7 +154,7 @@ function NewUser({ busy, onCreate }: { busy: boolean; onCreate: (b: { username: 
           <option value="admin">Administrateur : tout</option>
         </select>
       </label>
-      <button className="btn primary" type="submit" disabled={busy || !username}>Créer le compte</button>
+      <button className="btn primary" type="submit" disabled={busy || !username}>{mail && email ? "Inviter" : "Créer le compte"}</button>
     </form>
   );
 }

@@ -1,5 +1,6 @@
 """Schéma de la base commune (`GALADRIEL_DATA/console/core.db`, homelab#457) : ce qui concerne l'hébergement, jamais le
-contenu des photos. Registre des instances, comptes et sessions, gestionnaires de la console et leur journal.
+contenu des photos. Registre des instances, comptes et sessions, gestionnaires de la console et leur journal, e-mails à
+envoyer et liens à usage unique (homelab#458).
 
 Un compte appartient à une seule instance, avec un seul rôle : pas de table de membres, l'instance et le rôle sont sur
 le compte. Seule la console crée une instance ; Galadriel lit le registre et gère les comptes de son instance.
@@ -14,7 +15,7 @@ import enum
 import re
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, false, func
+from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, false, func
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from .base import enum_type, metadata
@@ -59,7 +60,7 @@ class User(CoreBase):
     name: Mapped[str | None] = mapped_column(String(120))
     instance_id: Mapped[str] = mapped_column(ForeignKey("instance.id", ondelete="CASCADE"), index=True)
     profile: Mapped[UserProfile] = mapped_column(enum_type(UserProfile, "user_profile"))
-    # `scrypt$N$r$p$sel$empreinte` ; vide = compte sans mot de passe (ne peut pas se connecter).
+    # `scrypt$N$r$p$sel$empreinte` ; vide = compte invité qui n'a pas encore choisi le sien (ne peut pas se connecter).
     password_hash: Mapped[str | None] = mapped_column(String(255))
     # Mot de passe temporaire : à remplacer avant tout autre usage.
     must_change_password: Mapped[bool] = mapped_column(default=False, server_default=false())
@@ -96,6 +97,8 @@ class Manager(CoreBase):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     username: Mapped[str] = mapped_column(String(64), unique=True)
     name: Mapped[str | None] = mapped_column(String(120))
+    # Où partent ses alertes et l'e-mail de test ; rien à voir avec l'adresse d'un compte d'instance.
+    email: Mapped[str | None] = mapped_column(String(254))
     password_hash: Mapped[str | None] = mapped_column(String(255))
     must_change_password: Mapped[bool] = mapped_column(default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
@@ -130,3 +133,72 @@ class ConsoleEvent(CoreBase):
     # pas de clé étrangère : le journal survit à ce qu'il nomme
     instance_id: Mapped[str | None] = mapped_column(String(32))
     summary: Mapped[str] = mapped_column(String(500))
+
+
+class AccountLink(CoreBase):
+    """Lien à usage unique envoyé par e-mail : activer un compte invité, ou choisir un nouveau mot de passe. Seule
+    l'empreinte du jeton est gardée, comme pour une session."""
+
+    __tablename__ = "account_link"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    expires_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+
+
+class KnownBrowser(CoreBase):
+    """Navigateur où un compte s'est déjà connecté (cookie `galadriel_browser`, par son empreinte) : une connexion
+    depuis un autre déclenche une alerte. Il ne donne aucun droit."""
+
+    __tablename__ = "known_browser"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"), primary_key=True, index=True)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+
+
+class MailStatus(enum.StrEnum):
+    PENDING = "pending"  # à envoyer, ou à réessayer à `next_at`
+    SENT = "sent"
+    FAILED = "failed"  # abandonné : refus définitif, ou trop d'essais
+    CANCELLED = "cancelled"  # sans objet au moment de l'envoi (compte supprimé ou déjà activé…)
+
+
+class Mail(CoreBase):
+    """File d'envoi et journal des e-mails. Galadriel et la console y déposent, **seule la console envoie**.
+
+    Ni texte ni lien : l'e-mail est rédigé, et son jeton créé, au moment de l'envoi. `params` (nom d'un partage, adresse
+    d'une connexion) est vidé dès que l'e-mail est parti ou abandonné.
+    """
+
+    __tablename__ = "mail"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[str] = mapped_column(String(32))  # `mail.templates.KINDS`
+    status: Mapped[MailStatus] = mapped_column(enum_type(MailStatus, "mail_status"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    # Destinataire : un compte ou un gestionnaire ; son adresse est relue à l'envoi.
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id", ondelete="SET NULL"), index=True)
+    manager_id: Mapped[int | None] = mapped_column(ForeignKey("manager.id", ondelete="SET NULL"), index=True)
+    # Pour le journal, qui survit au compte et à l'instance.
+    recipient: Mapped[str] = mapped_column(String(254))
+    instance_id: Mapped[str | None] = mapped_column(String(32))
+    # Ce dont il parle (identifiant public d'un partage) : ne pas prévenir deux fois la même personne.
+    ref: Mapped[str | None] = mapped_column(String(64))
+    params: Mapped[dict] = mapped_column(JSON, default=dict)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    next_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime)
+    error: Mapped[str | None] = mapped_column(String(300))
+
+
+class MailState(CoreBase):
+    """Ce que la console dit de l'envoi, à son démarrage (une seule ligne) : Galadriel ne connaît aucun réglage SMTP, il
+    lit ici s'il peut proposer une invitation ou « mot de passe oublié »."""
+
+    __tablename__ = "mail_state"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    enabled: Mapped[bool] = mapped_column(default=False, server_default=false())
+    updated_at: Mapped[datetime] = mapped_column(DateTime)

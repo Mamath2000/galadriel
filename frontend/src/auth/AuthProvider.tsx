@@ -10,6 +10,8 @@ interface Ctx {
   user: Me;
   /** Peut modifier la bibliothèque (admin). Le serveur vérifie chaque requête : l'interface ne fait que masquer. */
   canEdit: boolean;
+  /** Des e-mails peuvent partir du serveur : invitation, lien de mot de passe. */
+  mail: boolean;
   logout: () => Promise<void>;
 }
 
@@ -26,7 +28,7 @@ export function useCanEdit(): boolean {
   return useContext(AuthContext)?.canEdit ?? false;
 }
 
-type Phase = { name: "loading" } | { name: "out"; status: AuthStatus | null } | { name: "in"; user: Me };
+type Phase = { name: "loading" } | { name: "out"; status: AuthStatus | null } | { name: "in"; user: Me; mail: boolean };
 
 const NO_ACCOUNTS =
   "Ce serveur n'a encore aucune photothèque. La première, avec son propriétaire, est créée par le gestionnaire du serveur, depuis la console de gestion des instances.";
@@ -45,7 +47,7 @@ export function AuthGate({ children, badge, noAccounts = NO_ACCOUNTS }: GateProp
   const refresh = useCallback(async () => {
     try {
       const s = await auth.status();
-      setPhase(s.authenticated && s.user ? { name: "in", user: s.user } : { name: "out", status: s });
+      setPhase(s.authenticated && s.user ? { name: "in", user: s.user, mail: s.mail } : { name: "out", status: s });
     } catch {
       setPhase({ name: "out", status: null });
     }
@@ -70,7 +72,7 @@ export function AuthGate({ children, badge, noAccounts = NO_ACCOUNTS }: GateProp
   }, [refresh]);
 
   const value = useMemo<Ctx | null>(
-    () => (phase.name === "in" ? { user: phase.user, canEdit: phase.user.profile === "admin", logout } : null),
+    () => (phase.name === "in" ? { user: phase.user, canEdit: phase.user.profile === "admin", mail: phase.mail, logout } : null),
     [phase, logout],
   );
 

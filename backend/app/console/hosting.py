@@ -25,6 +25,7 @@ from ..db import Database, sqlite_url
 from ..db.core import ConsoleEvent, InstanceRecord, User, UserProfile
 from ..db.models import Photo
 from ..instance import InstancePaths
+from ..mail.sender import Mailer
 from ..registry import Registry
 
 log = logging.getLogger("galadriel.console")
@@ -110,8 +111,9 @@ class Usage:
 
 
 class Hosting:
-    def __init__(self, core: Database, settings: Settings):
+    def __init__(self, core: Database, settings: Settings, mailer: Mailer | None = None):
         self.core = core
+        self.mailer = mailer  # réveillé après un dépôt ; None en ligne de commande, la console web enverra
         self.data = settings.data
         self.registry = Registry(core, settings.instances)
         self.usage = Usage(lambda i: settings.instances / i)
@@ -134,8 +136,10 @@ class Hosting:
         owner_name: str | None = None,
         email: str | None = None,
         by: str | None = None,
-    ) -> tuple[InstanceRecord, User, str]:
-        """Crée une instance et son propriétaire ; renvoie aussi son mot de passe temporaire, montré une seule fois."""
+        invite: bool = False,
+    ) -> tuple[InstanceRecord, User, str | None]:
+        """Crée une instance et son propriétaire ; renvoie aussi son mot de passe temporaire, montré une seule fois, ou
+        None s'il est invité par e-mail (`AuthService.create_user`)."""
         auth = AuthService(self.core, instance_id)
         # Compte vérifié avant de créer quoi que ce soit : pas d'instance sans propriétaire.
         username, address = auth._clean_username(owner), auth._clean_email(email)
@@ -145,8 +149,12 @@ class Hosting:
             if address and s.scalar(select(User.id).where(User.email == address)) is not None:
                 raise AuthError("email_taken", 409)
         record = self.registry.create(instance_id, name)
-        user, password = auth.create_user(username, owner_name, UserProfile.ADMIN.value, address)
-        self.record(by, "instance_created", record.id, f"Instance « {record.name} » créée, propriétaire {username}")
+        user, password = auth.create_user(username, owner_name, UserProfile.ADMIN.value, address, invite=invite)
+        how = " invité par e-mail" if password is None else ""
+        self.record(
+            by, "instance_created", record.id, f"Instance « {record.name} » créée, propriétaire {username}{how}"
+        )
+        self._wake()
         return record, user, password
 
     def rename(self, instance_id: str, name: str, *, by: str | None = None) -> InstanceRecord:
@@ -156,13 +164,29 @@ class Hosting:
             self.record(by, "instance_renamed", record.id, f"« {before.name} » renommée « {record.name} »")
         return record
 
-    def reset_owner(self, instance_id: str, user_id: int, *, by: str | None = None) -> tuple[User, str]:
-        """Nouveau mot de passe temporaire pour un propriétaire. Les autres comptes sont l'affaire du propriétaire."""
-        auth = AuthService(self.core, instance_id)
-        user = auth.get_user(user_id)
+    def _wake(self) -> None:
+        if self.mailer is not None:
+            self.mailer.wake()
+
+    def _owner(self, instance_id: str, user_id: int) -> User:
+        """Un propriétaire de l'instance. Les autres comptes sont l'affaire du propriétaire."""
+        user = AuthService(self.core, instance_id).get_user(user_id)
         if user.profile is not UserProfile.ADMIN:
             raise AuthError("user_not_found", 404)
+        return user
+
+    def reset_owner(self, instance_id: str, user_id: int, *, by: str | None = None) -> tuple[User, str]:
+        """Nouveau mot de passe temporaire pour un propriétaire."""
+        user = self._owner(instance_id, user_id)
         return user, self.reset_account(user, by=by)
+
+    def send_owner_link(self, instance_id: str, user_id: int, *, by: str | None = None) -> User:
+        """Envoie à un propriétaire un lien pour choisir son mot de passe, ou une nouvelle invitation."""
+        user = AuthService(self.core, instance_id).send_link(self._owner(instance_id, user_id).id)
+        what = "Lien de mot de passe envoyé" if user.password_hash else "Nouvelle invitation envoyée"
+        self.record(by, "link_sent", instance_id, f"{what} à {user.username}")
+        self._wake()
+        return user
 
     def reset_account(self, user: User, *, by: str | None = None) -> str:
         password = AuthService(self.core, user.instance_id).reset_password(user.id)
@@ -206,5 +230,6 @@ def owner_dto(user: User) -> dict:
         "name": user.name,
         "email": user.email,
         "must_change_password": bool(user.must_change_password),
+        "activated": user.password_hash is not None,  # faux : invité, n'a pas encore choisi son mot de passe
         "last_login_at": user.last_login_at,
     }

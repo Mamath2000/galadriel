@@ -4,13 +4,14 @@ import { useAuth } from "../auth/AuthProvider";
 import { Brand } from "../auth/Brand";
 import { Instances } from "./Instances";
 import { Journal } from "./Journal";
+import { Mails } from "./Mails";
 
-const VIEWS = { "": "Instances", journal: "Journal" } as const;
+const VIEWS = { "": "Instances", mails: "E-mails", journal: "Journal" } as const;
 type View = keyof typeof VIEWS | "compte";
 
 const read = (): View => {
   const name = location.hash.replace(/^#\/?/, "");
-  return name === "journal" || name === "compte" ? name : "";
+  return name === "mails" || name === "journal" || name === "compte" ? name : "";
 };
 
 /** Coquille de la console : sa propre navigation, sans rien des photothèques. */
@@ -39,7 +40,7 @@ export function Console() {
         </div>
       </header>
       <main className="page">
-        {view === "journal" ? <Journal /> : view === "compte" ? <Account /> : <Instances />}
+        {view === "journal" ? <Journal /> : view === "mails" ? <Mails /> : view === "compte" ? <Account /> : <Instances />}
       </main>
     </div>
   );

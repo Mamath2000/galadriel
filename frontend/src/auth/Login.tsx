@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { auth, authMessage, type AuthStatus } from "./api";
 import { Brand } from "./Brand";
+import { Forgot } from "./Forgot";
 
 interface Props {
   status: AuthStatus | null;
@@ -10,7 +11,13 @@ interface Props {
   noAccounts: React.ReactNode;
 }
 
-export function Login({ status, onLogin, badge, noAccounts }: Props) {
+export function Login({ status: given, onLogin, badge, noAccounts }: Props) {
+  const [status, setStatus] = useState(given);
+  const [forgot, setForgot] = useState(false);
+  // session expirée pendant l'utilisation : l'écran s'affiche sans avoir redemandé l'état du serveur
+  useEffect(() => {
+    if (!given) auth.status().then(setStatus).catch(() => undefined);
+  }, [given]);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -33,6 +40,7 @@ export function Login({ status, onLogin, badge, noAccounts }: Props) {
     }
   };
 
+  if (forgot) return <Forgot onBack={() => setForgot(false)} />;
   return (
     <div className="auth-screen">
       <form className="auth-card" onSubmit={submit}>
@@ -62,6 +70,10 @@ export function Login({ status, onLogin, badge, noAccounts }: Props) {
         <button className="btn primary wide" type="submit" disabled={busy || !username || !password}>
           {busy ? "Connexion…" : "Se connecter"}
         </button>
+        {/* pas dans la console : un gestionnaire se dépanne en ligne de commande, sur le serveur */}
+        {status?.mail && !badge && (
+          <button className="auth-link" type="button" onClick={() => setForgot(true)}>Mot de passe oublié ?</button>
+        )}
       </form>
     </div>
   );

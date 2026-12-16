@@ -20,6 +20,12 @@ services:
     command: ["uvicorn", "app.console.app:create_app", "--factory", "--host", "0.0.0.0", "--port", "8010"]
     ports:
       - "8010:8010"
+    # e-mails (docs/configuration.md#e-mails) : la console seule envoie, Galadriel ne reçoit pas ces réglages
+    env_file:
+      - path: smtp.env
+        required: false
+    environment:
+      GALADRIEL_PUBLIC_URL: ${GALADRIEL_PUBLIC_URL:-}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/api/health', timeout=4)"]
 

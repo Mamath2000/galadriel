@@ -52,4 +52,14 @@
 .cs-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: end; }
 .cs-form .cs-note { padding: 12px 14px; font-size: 12px; color: var(--muted); }
 .cs-foot { display: flex; justify-content: flex-end; gap: 8px; padding-top: 16px; border-top: 1px solid var(--line); }
+.cs-bad { background: #3a1d1d; color: #f09a8f; font-weight: 600; }
+.cs-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.cs-mails { flex: 999 1 640px; min-width: 0; overflow: hidden; }
+.cs-mails h2 { margin: 0; font-size: 16px; color: var(--text); }
+.cs-mail-table { min-width: 760px; }
+.cs-mail-table .hint { overflow-wrap: anywhere; }
+.cs-settings { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; font-size: 13px; }
+.cs-settings dt { color: var(--muted); }
+.cs-settings dd { margin: 0; overflow-wrap: anywhere; }
+.cs-note ul { margin: 6px 0; padding-left: 18px; }
 @media (max-width: 1300px) { .cs-form { max-width: none; } }

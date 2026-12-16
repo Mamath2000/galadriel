@@ -1,4 +1,5 @@
-"""L'application que servent les navigateurs (homelab#459) : connexion, sessions, ouverture d'un lien secret, interface.
+"""L'application que servent les navigateurs (homelab#459) : connexion, sessions, liens reçus par e-mail, ouverture d'un
+lien secret, interface.
 
 Tout le reste de l'API appartient à une instance et lui est transmis (`hub.InstanceRoute`). Aucune route d'ici ne
 touche à une photothèque.
@@ -8,12 +9,13 @@ from __future__ import annotations
 
 import logging
 import os
+from functools import partial
 from pathlib import Path
 
 from fastapi import Depends, FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from .auth.api import create_session_router, guard
+from .auth.api import create_recovery_router, create_session_router, guard, recognise_browser
 from .auth.service import Accounts
 from .config import Settings
 from .db import Database
@@ -45,7 +47,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="Galadriel", version="0.1.0", dependencies=[Depends(guard(accounts, settings))])
     app.state.core, app.state.geo, app.state.auth, app.state.hub = core, geo, accounts, hub
     install_validation_handler(app)
-    app.include_router(create_session_router(accounts, settings))
+    app.include_router(
+        create_session_router(accounts, settings, on_login=partial(recognise_browser, accounts, settings))
+    )
+    app.include_router(create_recovery_router(accounts, settings))
     app.include_router(create_link_router(lambda: [served.shares for served in hub.all()], settings))
 
     @app.get("/api/health")

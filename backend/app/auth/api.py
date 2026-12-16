@@ -10,21 +10,28 @@ propres comptes.
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from datetime import UTC
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from ..config import Settings
 from ..db.core import User
-from .limits import ip_key
+from ..mail.queue import mail_enabled
+from .limits import FailureLimiter, ip_key
 from .policy import ALLOWED_BEFORE_PASSWORD_CHANGE, authorize, level_of
-from .service import AuthError, AuthService
+from .service import Accounts, AuthError, AuthService
 from .sessions import SessionService
 
+log = logging.getLogger("galadriel.auth")
+
 COOKIE = "galadriel_session"
+# Reconnaît un navigateur d'une connexion à l'autre, pour n'alerter que des nouveaux ; ne donne aucun droit.
+BROWSER_COOKIE = "galadriel_browser"
+BROWSER_DAYS = 400  # le maximum qu'accepte un navigateur
 # Envoyé par l'interface sur ce qu'elle demande sans que personne s'en serve (rafraîchissements) :
 # la session reste telle quelle.
 BACKGROUND_HEADER = "x-galadriel-background"
@@ -61,6 +68,7 @@ def user_dto(user: User) -> dict:
         "name": user.name,
         "profile": user.profile.value,
         "must_change_password": bool(user.must_change_password),
+        "activated": user.password_hash is not None,  # faux : invité, n'a pas encore choisi son mot de passe
         "created_at": user.created_at,
         "last_login_at": user.last_login_at,
     }
@@ -144,6 +152,18 @@ class PasswordChange(BaseModel):
     new_password: str = Field(max_length=1000)
 
 
+class Forgot(BaseModel):
+    email: str = Field(max_length=254)
+
+
+class Link(BaseModel):
+    token: str = Field(max_length=200)
+
+
+class LinkPassword(Link):
+    password: str = Field(max_length=1000)
+
+
 class NewUser(BaseModel):
     username: str = Field(max_length=200)
     name: str | None = Field(default=None, max_length=120)
@@ -165,23 +185,58 @@ def current(request: Request) -> User:
 CurrentUser = Annotated[User, Depends(current)]
 
 
+def set_session_cookie(
+    auth: SessionService, settings: Settings, request: Request, response: Response, token: str, cookie: str = COOKIE
+) -> None:
+    ends = auth.session_ends(token)
+    response.set_cookie(
+        cookie,
+        token,
+        httponly=True,
+        samesite="strict",
+        secure=cookie_secure(request, settings),
+        path="/",
+        expires=ends.replace(tzinfo=UTC) if ends else None,  # date UTC avec fuseau, exigée par Starlette
+    )
+
+
+def recognise_browser(
+    accounts: Accounts, settings: Settings, request: Request, response: Response, user: User, *, announce: bool = True
+) -> None:
+    """Retient ce navigateur pour ce compte, et prévient la personne si c'est un nouveau. Ne lève jamais : une alerte ne
+    doit pas empêcher une connexion."""
+    try:
+        token = accounts.recognise(
+            user,
+            request.cookies.get(BROWSER_COOKIE),
+            ip=client_ip(request, settings),
+            user_agent=request.headers.get("user-agent"),
+            announce=announce,
+        )
+    except Exception:  # noqa: BLE001
+        log.exception("navigateur non retenu")
+        return
+    response.set_cookie(
+        BROWSER_COOKIE,
+        token,
+        httponly=True,
+        samesite="strict",
+        secure=cookie_secure(request, settings),
+        path="/api/auth",
+        max_age=BROWSER_DAYS * 86400,
+    )
+
+
 def create_session_router(
-    auth: SessionService, settings: Settings, *, cookie: str = COOKIE, dto: Callable[[Any], dict] = user_dto
+    auth: SessionService,
+    settings: Settings,
+    *,
+    cookie: str = COOKIE,
+    dto: Callable[[Any], dict] = user_dto,
+    on_login: Callable[[Request, Response, Any], None] | None = None,
 ) -> APIRouter:
     """Connexion, mot de passe et sessions du compte connecté."""
     router = APIRouter()
-
-    def _set_cookie(request: Request, response: Response, token: str) -> None:
-        ends = auth.session_ends(token)
-        response.set_cookie(
-            cookie,
-            token,
-            httponly=True,
-            samesite="strict",
-            secure=cookie_secure(request, settings),
-            path="/",
-            expires=ends.replace(tzinfo=UTC) if ends else None,  # date UTC avec fuseau, exigée par Starlette
-        )
 
     @router.get("/api/auth/status")
     def status(request: Request):
@@ -195,6 +250,8 @@ def create_session_router(
             "no_accounts": user is None and auth.count_accounts() == 0,
             # attribut Secure du cookie qu'une connexion recevrait ici : refusé par le navigateur en http
             "cookie_secure": cookie_secure(request, settings),
+            # des e-mails peuvent partir : invitation, « mot de passe oublié »
+            "mail": mail_enabled(auth.db),
         }
 
     @router.post("/api/auth/login")
@@ -205,7 +262,9 @@ def create_session_router(
             )
         except AuthError as e:
             raise http_error(e) from None
-        _set_cookie(request, response, token)
+        set_session_cookie(auth, settings, request, response, token, cookie)
+        if on_login is not None:
+            on_login(request, response, user)
         return dto(user)
 
     @router.post("/api/auth/logout")
@@ -252,6 +311,54 @@ def create_session_router(
     return router
 
 
+def create_recovery_router(accounts: Accounts, settings: Settings) -> APIRouter:
+    """« Mot de passe oublié » et liens reçus par e-mail (homelab#458), sans session : application frontale seulement.
+    Le jeton d'un lien arrive dans le corps de la requête, jamais dans son adresse."""
+    router = APIRouter()
+    asking = FailureLimiter(free=5, base_delay=60, max_delay=3600, window=900)
+    guessing = FailureLimiter(free=5, base_delay=2, max_delay=300, window=900)
+
+    def refuse_if_blocked(limiter: FailureLimiter, ip: str) -> None:
+        wait = limiter.check(ip)
+        if wait > 0:
+            raise HTTPException(429, "too_many_attempts", headers={"Retry-After": str(int(wait) + 1)})
+
+    @router.post("/api/auth/forgot")
+    def forgot(body: Forgot, request: Request, background: BackgroundTasks):
+        """Toujours la même réponse. Le compte est cherché après l'avoir envoyée : sa durée ne dit rien non plus."""
+        ip = ip_key(client_ip(request, settings))
+        refuse_if_blocked(asking, ip)
+        asking.fail(ip)
+        background.add_task(accounts.forgot_password, body.email)
+        return {"ok": True}
+
+    def with_link(request: Request, action: Callable[[], Any]) -> Any:
+        ip = ip_key(client_ip(request, settings))
+        refuse_if_blocked(guessing, ip)
+        try:
+            return action()
+        except AuthError as e:
+            if e.code == "invalid_link":
+                guessing.fail(ip)
+            raise http_error(e) from None
+
+    @router.post("/api/auth/link")
+    def link_info(body: Link, request: Request):
+        return with_link(request, lambda: accounts.link_info(body.token))
+
+    @router.post("/api/auth/link/password")
+    def use_link(body: LinkPassword, request: Request, response: Response):
+        """Définit le mot de passe et connecte : la personne vient de prouver qu'elle lit l'adresse du compte."""
+        user = with_link(request, lambda: accounts.use_link(body.token, body.password))
+        token = accounts.open_session(user, ip_key(client_ip(request, settings)), request.headers.get("user-agent"))
+        set_session_cookie(accounts, settings, request, response, token)
+        # l'e-mail « mot de passe changé » suffit
+        recognise_browser(accounts, settings, request, response, user, announce=False)
+        return user_dto(user)
+
+    return router
+
+
 def create_router(auth: AuthService) -> APIRouter:
     """Gestion des comptes de l'instance (admin)."""
     router = APIRouter()
@@ -262,8 +369,9 @@ def create_router(auth: AuthService) -> APIRouter:
 
     @router.post("/api/users", status_code=201)
     def create_user(body: NewUser):
+        """Invitation par e-mail si c'est possible, sinon mot de passe temporaire à transmettre."""
         try:
-            user, password = auth.create_user(body.username, body.name, body.profile, body.email)
+            user, password = auth.create_user(body.username, body.name, body.profile, body.email, invite=True)
         except AuthError as e:
             raise http_error(e) from None
         return {"user": user_dto(user), "temporary_password": password}
@@ -293,5 +401,13 @@ def create_router(auth: AuthService) -> APIRouter:
         except AuthError as e:
             raise http_error(e) from None
         return {"temporary_password": password}
+
+    @router.post("/api/users/{user_id}/send-link")
+    def send_link(user_id: int):
+        """Lien pour choisir un mot de passe, ou nouvelle invitation ; le mot de passe actuel reste valable."""
+        try:
+            return user_dto(auth.send_link(user_id))
+        except AuthError as e:
+            raise http_error(e) from None
 
     return router

@@ -41,6 +41,9 @@ Un seul volume, `./data:/data`, la racine des données (`GALADRIEL_DATA`) :
 Syncthing ne doit voir que les boîtes d'arrivée, jamais une bibliothèque : pour chaque instance, ajouter au service
 `syncthing` la ligne `./data/instances/<id>/inbox:/var/syncthing/inbox/<id>`, puis créer le dossier dans son interface.
 
+Pour que les proches reçoivent une invitation et puissent remplacer un mot de passe oublié, régler l'envoi des
+[e-mails](configuration.md#e-mails) : fichier `smtp.env` à côté du compose et `GALADRIEL_PUBLIC_URL` dans le `.env`.
+
 Les comptes suivants se créent dans l'application, voir
 [Comptes](comptes.md#console) ; un mot de passe de propriétaire perdu se remplace
 depuis la console, celui d'un gestionnaire par
@@ -57,7 +60,8 @@ Hub (`mathmath350/galadriel`) au lieu de la construire.
 
 1. Sur Unraid, créer le dossier du compose (par défaut `/mnt/user/appdata/galadriel`), y copier `compose.unraid.yml`
    sous le nom `docker-compose.yml`, et un `.env` à côté (`GALADRIEL_DATA_DIR`, `PUID`, `PGID`,
-   port : voir les commentaires du fichier).
+   port, `GALADRIEL_PUBLIC_URL` : voir les commentaires du fichier), et un `smtp.env` pour les
+   [e-mails](configuration.md#e-mails).
 2. Créer le gestionnaire (`docker compose run --rm console python -m app.console create-manager <identifiant>`), lancer la
    stack (`docker compose up -d`) et créer l'instance dans la console (port `GALADRIEL_CONSOLE_PORT`, 8010 par défaut).
 3. **Ne déposer dans `instances/<id>/library/` qu'une copie de la base de photos.** L'application écrit dans la

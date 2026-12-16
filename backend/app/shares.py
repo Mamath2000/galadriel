@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
 from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 
@@ -42,6 +43,10 @@ from .db.models import (
     Tag,
 )
 from .library.scope import Scope
+from .mail.queue import already_told, enqueue
+from .mail.templates import SHARE
+
+log = logging.getLogger("galadriel.shares")
 
 GRANT_HOURS = 12  # durée d'une ouverture par lien secret (cookie), sauf fin de validité plus proche
 TOUCH_EVERY = timedelta(hours=1)  # « dernier accès » et audit d'un accès nommé : au plus une fois par heure
@@ -160,6 +165,20 @@ class Shares:
         """Un partage de cette instance porte ce lien secret (empreinte du jeton)."""
         with self.db.session() as s:
             return s.scalar(select(Share.id).where(Share.secret_hash == digest)) is not None
+
+    def tell(self, share_uid: str, name: str, people: set[int], by: User | None) -> None:
+        """Prévient par e-mail ceux qui ne l'ont pas encore été pour ce partage (homelab#458). Un compte invité qui ne
+        s'est pas activé ne l'est pas : il trouvera le partage en arrivant. Ne lève jamais."""
+        try:
+            users = [u for u in self.auth.users(people) if u.password_hash]
+            with self.auth.db.session() as s:
+                told = already_told(s, SHARE, share_uid, {u.id for u in users})
+                for user in users:
+                    if user.id not in told:
+                        params = {"name": name, "share": share_uid, "by": (by.name or by.username) if by else None}
+                        enqueue(s, SHARE, user, params, ref=share_uid)
+        except Exception:  # noqa: BLE001
+            log.exception("partage %s : destinataires non prévenus", share_uid)
 
     # --- accès ----------------------------------------------------------------------------------------------------
     def guard(self, request: Request, share_id: str) -> None:
@@ -438,6 +457,8 @@ def create_router(shares: Shares) -> tuple[APIRouter, APIRouter]:
             s.add(share)
             s.flush()
             out, row_id = shares.describe(s, share, now), share.id
+        if out["status"] == "active":
+            shares.tell(out["id"], out["name"], set(body.users), getattr(request.state, "user", None))
         record(db, actor(request), "share", f"Partage créé : « {out['name']} » ({out['photos']} photos)", row_id)
         # Le jeton n'est rendu qu'ici (jamais relisible) ; le lien est `<adresse du site>/#/partage/<jeton>`.
         return {**out, "link_token": token}
@@ -453,6 +474,8 @@ def create_router(shares: Shares) -> tuple[APIRouter, APIRouter]:
         given = body.model_fields_set
         with db.session() as s:
             share = load(s, share_id)
+            was_open = status_of(share, now) == "active"
+            before = {u.user_id for u in share.people}
             if "name" in given and body.name:
                 share.name = " ".join(body.name.split())
             if "description" in given:
@@ -478,6 +501,10 @@ def create_router(shares: Shares) -> tuple[APIRouter, APIRouter]:
                 set_scope(share, folders, tags, users)
             s.flush()
             out, row_id = shares.describe(s, share, now), share.id
+            people = {u.user_id for u in share.people}
+        if out["status"] == "active":  # ajoutés, ou tous si le partage s'ouvre seulement maintenant
+            new = people - before if was_open else people
+            shares.tell(out["id"], out["name"], new, getattr(request.state, "user", None))
         what = ", ".join(sorted(given)) or "rien"
         record(db, actor(request), "share", f"Partage modifié : « {out['name']} » ({what})", row_id)
         return out

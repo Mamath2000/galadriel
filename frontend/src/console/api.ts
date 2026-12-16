@@ -8,6 +8,7 @@ export interface Owner {
   name: string | null;
   email: string | null;
   must_change_password: boolean;
+  activated: boolean; // faux : invité, n'a pas encore choisi son mot de passe
   last_login_at: string | null;
 }
 
@@ -40,7 +41,39 @@ export interface Created {
   id: string;
   name: string;
   owner: Owner;
-  temporary_password: string;
+  temporary_password: string | null; // null : invité par e-mail
+}
+
+/** Un e-mail de la file, sans son contenu. */
+export interface MailInfo {
+  id: number;
+  kind: string;
+  status: "pending" | "sent" | "failed" | "cancelled";
+  created_at: string;
+  sent_at: string | null;
+  next_at: string | null;
+  recipient: string;
+  instance_id: string | null;
+  attempts: number;
+  error: string | null;
+}
+
+export interface MailOverview {
+  enabled: boolean;
+  problems: string[]; // ce qui manque dans l'environnement du serveur
+  settings: {
+    host: string;
+    port: number;
+    security: string;
+    user: string;
+    password_set: boolean;
+    sender: string;
+    sender_name: string;
+    public_url: string;
+  };
+  error: string | null; // panne en cours
+  paused_until: string | null;
+  mails: MailInfo[];
 }
 
 export interface ConsoleEvent {
@@ -61,5 +94,9 @@ export const hosting = {
   rename: (id: string, name: string) => coded<{ id: string; name: string }>(`/api/instances/${id}`, json("PATCH", { name })),
   resetOwner: (id: string, owner: number) =>
     coded<{ username: string; temporary_password: string }>(`/api/instances/${id}/owners/${owner}/reset-password`, { method: "POST" }),
+  sendLink: (id: string, owner: number) => coded<Owner>(`/api/instances/${id}/owners/${owner}/send-link`, { method: "POST" }),
+  mails: (background = false) => call<MailOverview>("/api/mails", background ? BACKGROUND : undefined),
+  testMail: () => coded<{ ok: true }>("/api/mails/test", { method: "POST" }),
+  setEmail: (email: string) => coded<{ email: string | null }>("/api/account/email", json("PUT", { email })),
   journal: () => call<ConsoleEvent[]>("/api/journal"),
 };

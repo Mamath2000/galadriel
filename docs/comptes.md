@@ -1,6 +1,6 @@
 ---
 title: Comptes et profils
-description: Console, profils admin / viewer, mots de passe temporaires, sessions, limitation des tentatives et récupération
+description: Console, profils admin / viewer, invitations et e-mails, mots de passe, sessions, limitation des tentatives et récupération
 sidebar_position: 3
 ---
 
@@ -9,7 +9,7 @@ sidebar_position: 3
 Reprise du fonctionnement de homelab-manager. **Un compte appartient à une seule instance** ([Architecture
 multi-instance](architecture.md#comptes-et-rôles)) : Galadriel ne voit que les comptes de l'instance qu'il sert, et un
 identifiant est unique sur tout le serveur. Toute l'API est protégée : sans session, chaque route répond `401`, sauf
-l'état de santé, la connexion et l'état de l'authentification.
+l'état de santé, la connexion, l'état de l'authentification et les liens (reçus par e-mail, ou de partage).
 
 ## Profils
 
@@ -114,9 +114,9 @@ docker compose run --rm console python -m app.console create-manager mathieu   #
 
 | Action | Effet |
 |---|---|
-| **Nouvelle instance** | Nom, identifiant (proposé d'après le nom, **figé** ensuite : c'est le nom du dossier), propriétaire. Crée l'arborescence, la base et le compte `admin`, puis affiche son mot de passe temporaire une seule fois. Un refus ne laisse rien derrière lui |
+| **Nouvelle instance** | Nom, identifiant (proposé d'après le nom, **figé** ensuite : c'est le nom du dossier), propriétaire. Crée l'arborescence, la base et le compte `admin`, puis l'invite par e-mail s'il a une adresse et que l'envoi est réglé ; sinon affiche son mot de passe temporaire une seule fois. Un refus ne laisse rien derrière lui |
 | **Renommer** | Change le nom affiché, jamais l'identifiant |
-| **Réinitialiser le mot de passe** | Nouveau mot de passe temporaire pour un propriétaire ; ses sessions sont fermées. Les autres comptes sont l'affaire du propriétaire |
+| **Réinitialiser le mot de passe** | Au choix, un [lien par e-mail](#e-mails) ou un mot de passe temporaire pour un propriétaire (ce dernier ferme ses sessions). Les autres comptes sont l'affaire du propriétaire |
 
 La liste donne le propriétaire, le nombre de comptes et de photos, et l'occupation du disque, mesurée en tâche de fond et
 gardée 10 minutes. **Le gestionnaire voit des tailles et des nombres, jamais les photos** ni un nom de fichier. Les actions
@@ -128,10 +128,20 @@ Une instance créée ici est servie aussitôt par Galadriel : son propriétaire 
 | Route (session de gestionnaire) | Rôle |
 |---|---|
 | `GET /api/instances` | Instances, propriétaires, nombres, occupation, espace du disque |
-| `POST /api/instances` | `{"id", "name", "owner", "owner_name"?, "email"?}` ; renvoie le mot de passe temporaire du propriétaire |
+| `POST /api/instances` | `{"id", "name", "owner", "owner_name"?, "email"?}` ; renvoie le mot de passe temporaire du propriétaire, ou `null` s'il est invité par e-mail |
 | `PATCH /api/instances/{id}` | `{"name"}` |
 | `POST /api/instances/{id}/owners/{user_id}/reset-password` | Nouveau mot de passe temporaire |
+| `POST /api/instances/{id}/owners/{user_id}/send-link` | Lien par e-mail, ou nouvelle invitation |
+| `GET /api/mails`, `POST /api/mails/test` | Réglages (sans le mot de passe) et 100 derniers e-mails ; e-mail de test au gestionnaire connecté |
+| `PUT /api/account/email` | Adresse du gestionnaire : `{"email"}`, vide pour l'effacer |
 | `GET /api/journal` | Les 200 derniers événements |
+
+### Écran des e-mails
+
+Montre les réglages de l'envoi, en lecture seule (ils sont dans [l'environnement de la
+console](configuration.md#e-mails)), ce qui y manque, la panne en cours s'il y en a une, et les e-mails des 90 derniers
+jours : type, destinataire, état et erreur, **jamais le contenu**. Chaque gestionnaire y donne son adresse, qui reçoit
+l'**e-mail de test** et les alertes (échecs de sauvegarde, avec homelab#462).
 
 ### Ligne de commande
 
@@ -149,11 +159,41 @@ Le propriétaire crée ensuite les autres comptes depuis **Administration › Co
 adresses e-mail sont uniques sur tout le serveur ; le numéro interne d'un compte supprimé n'est jamais réattribué (une
 trace oubliée dans une base d'instance ne passe pas à un nouveau compte).
 
+## E-mails
+
+Si l'envoi est [réglé](configuration.md#e-mails) et que le compte a une adresse :
+
+| E-mail | Quand | Effet |
+|---|---|---|
+| **Invitation** | création d'un compte avec une adresse | Le compte n'a pas de mot de passe et ne peut pas se connecter avant que la personne ait choisi le sien (lien valable **7 jours**) |
+| **Nouveau mot de passe** | « Mot de passe oublié » sur la page de connexion, ou **Réinitialiser › Envoyer un lien** par un administrateur | Lien valable **1 heure**. Le mot de passe actuel reste valable tant que le lien n'a pas servi ; ensuite toutes les sessions sont fermées |
+| **Partage reçu** | un partage actif est ouvert à un compte activé | Une seule fois par personne et par partage ; le lien mène à la galerie, avec connexion |
+| **Nouvelle connexion** | connexion depuis un navigateur que le compte n'a jamais utilisé, sauf la toute première | Donne la date, le navigateur et l'adresse IP |
+| **Mot de passe changé** | changement par la personne ou par un lien | Pas au remplacement d'un mot de passe temporaire |
+
+- **Un lien ne sert qu'une fois.** Définir un mot de passe ou changer l'adresse du compte annule tous les liens en cours.
+  Le jeton n'est jamais gardé (seulement son empreinte) et n'est dans aucun journal.
+- **« Mot de passe oublié » répond toujours la même chose**, que l'adresse soit connue ou non. Trois demandes par adresse
+  e-mail, puis une par heure ; au-delà de cinq demandes en 15 minutes, une adresse IP reçoit `429`. Une personne invitée
+  qui n'a pas encore activé son compte reçoit une nouvelle invitation.
+- Un navigateur est reconnu par le cookie `galadriel_browser` (400 jours), qui ne donne aucun droit. Effacer ses cookies ou
+  utiliser une fenêtre privée déclenche donc une alerte.
+- Un **gestionnaire** qui a perdu son mot de passe passe par la [ligne de commande](#ligne-de-commande), pas par un e-mail.
+
+| Route (sans session) | Rôle |
+|---|---|
+| `POST /api/auth/forgot` | `{"email"}` ; toujours `{"ok": true}` |
+| `POST /api/auth/link` | `{"token"}` : à qui est ce lien ; ne le consomme pas ; `403 invalid_link` s'il est expiré ou a servi |
+| `POST /api/auth/link/password` | `{"token", "password"}` : définit le mot de passe, consomme le lien et connecte |
+
+`POST /api/users/{id}/send-link` (admin) envoie un lien ou une nouvelle invitation : `409 no_email` sans adresse,
+`409 mail_disabled` si l'envoi n'est pas réglé.
+
 ## Mots de passe
 
-Créer un compte ou **réinitialiser son mot de passe** génère un mot de passe temporaire, affiché **une seule fois** avec un
-bouton pour le copier ; l'admin le transmet. À la connexion avec ce mot de passe, l'utilisateur doit en choisir un nouveau
-avant toute autre action. Une réinitialisation ferme aussi les sessions ouvertes du compte.
+Sans e-mail, créer un compte génère un mot de passe temporaire, affiché **une seule fois** avec un
+bouton pour le copier ; l'admin le transmet. **Réinitialiser** le propose toujours, à côté du lien par e-mail. À la connexion avec ce mot de passe, l'utilisateur doit en choisir un nouveau
+avant toute autre action. Une réinitialisation par mot de passe temporaire ferme aussi les sessions ouvertes du compte.
 
 Un mot de passe choisi par l'utilisateur doit :
 

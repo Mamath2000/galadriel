@@ -21,6 +21,11 @@ WEB_PORT ?= 5173
 CONSOLE_PORT     ?= 8010
 CONSOLE_WEB_PORT ?= 5174
 LOG      ?= info
+# Compte SMTP de la console (homelab#458), hors du dépôt : à saisir avec `make env-set FILE=galadriel-smtp VARS="…"` du
+# hub (docs/configuration.md#e-mails). Absent : pas d'e-mail, mots de passe temporaires affichés.
+SMTP_ENV ?= $(HOME)/.config/homelab-galadriel-smtp.env
+# Adresse de Galadriel mise dans les liens des e-mails envoyés en développement
+PUBLIC_URL ?= http://localhost:$(WEB_PORT)
 # Racine des données (docs/architecture.md) : console/core.db, shared/geonames/, instances/<id>/
 DATA     ?= $(CURDIR)/data
 # Instance visée par demo, scan et db-* (Galadriel, lui, les sert toutes) : `make instance-create`, puis .env.local
@@ -60,7 +65,9 @@ dev: ## Lance l'API (rechargement auto) + l'interface Vite ; Ctrl-C arrête tout
 console: ## Lance la console web de gestion des instances (API + Vite) ; Ctrl-C arrête tout. Premier gestionnaire : make manager-create
 	@[ -x $(PY) ] || { echo "Dépendances absentes : make install"; exit 1; }
 	@echo "console : http://localhost:$(CONSOLE_WEB_PORT)   ·   api : http://localhost:$(CONSOLE_PORT)"
-	@export GALADRIEL_DATA=$(DATA) GALADRIEL_API=http://127.0.0.1:$(CONSOLE_PORT); trap 'trap - INT TERM; kill 0' INT TERM; \
+	@if [ -r "$(SMTP_ENV)" ]; then set -a; . "$(SMTP_ENV)"; set +a; else echo "e-mails : non réglés ($(SMTP_ENV) absent)"; fi; \
+		export GALADRIEL_PUBLIC_URL=$(PUBLIC_URL); \
+		export GALADRIEL_DATA=$(DATA) GALADRIEL_API=http://127.0.0.1:$(CONSOLE_PORT); trap 'trap - INT TERM; kill 0' INT TERM; \
 		(cd backend && $(PY) -m uvicorn app.console.app:create_app --factory --reload --host 0.0.0.0 --port $(CONSOLE_PORT) --log-level $(LOG)) & \
 		(cd frontend && npm run dev:console -- --host 0.0.0.0 --port $(CONSOLE_WEB_PORT) --strictPort) & \
 		wait

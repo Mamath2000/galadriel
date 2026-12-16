@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from ..auth.passwords import hash_password, temporary_password
+from ..auth.service import clean_email
 from ..auth.sessions import AuthError, SessionService
 from ..db.core import Manager, ManagerSession
 
@@ -38,6 +39,14 @@ class ManagerAuth(SessionService):
             raise AuthError("username_taken", 409) from None
         return manager, password
 
+    def set_email(self, manager_id: int, email: str | None) -> Manager:
+        """Adresse des alertes et de l'e-mail de test ; vide, elle est effacée."""
+        address = clean_email(email)
+        with self.db.session() as s:
+            manager = self._mine(s, manager_id)
+            manager.email = address
+            return manager
+
     def find(self, username: str) -> Manager:
         with self.db.session() as s:
             found = s.scalar(select(Manager).where(Manager.username == username.strip().lower()))
@@ -51,6 +60,7 @@ def manager_dto(manager: Manager) -> dict:
         "id": manager.id,
         "username": manager.username,
         "name": manager.name,
+        "email": manager.email,
         "profile": "manager",  # l'interface partage ses écrans de compte avec Galadriel
         "must_change_password": bool(manager.must_change_password),
         "created_at": manager.created_at,

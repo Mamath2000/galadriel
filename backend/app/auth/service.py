@@ -15,24 +15,119 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
 from ..db import Database
-from ..db.core import AuthSession, User, UserProfile
-from .passwords import hash_password, temporary_password
-from .sessions import AuthError, SessionService, utcnow
+from ..db.core import AuthSession, InstanceRecord, KnownBrowser, User, UserProfile
+from ..mail import links
+from ..mail.queue import enqueue
+from ..mail.templates import INVITE, NEW_LOGIN, PASSWORD_CHANGED, RESET, browser_name, when_text
+from .limits import FailureLimiter
+from .passwords import hash_password, password_problem, random_token, temporary_password
+from .sessions import AuthError, SessionService, _sha256, utcnow
 
 __all__ = ["Accounts", "AuthError", "AuthService", "utcnow"]
 
 _EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]+\.[^@\s]+$")
 
 
+def clean_email(email: str | None) -> str | None:
+    value = (email or "").strip().lower()
+    if not value:
+        return None
+    if len(value) > 254 or not _EMAIL.match(value):
+        raise AuthError("invalid_email", 422)
+    return value
+
+
 class Accounts(SessionService):
-    """Les comptes de toutes les instances, pour la connexion et les sessions seulement (application frontale,
-    homelab#459) : un identifiant est unique sur le serveur, il suffit à trouver l'instance."""
+    """Les comptes de toutes les instances, pour la connexion, les sessions et les liens reçus par e-mail seulement
+    (application frontale, homelab#459) : un identifiant est unique sur le serveur, il suffit à trouver l'instance."""
 
     Account = User
     Session = AuthSession
 
+    def __init__(self, db: Database, **options):
+        super().__init__(db, **options)
+        # « Mot de passe oublié » : 3 demandes par adresse e-mail, puis une par heure au plus. En silence : le dire
+        # révélerait que l'adresse est connue.
+        self._asked = FailureLimiter(free=3, base_delay=3600, max_delay=3600, window=3600)
+
+    def _password_set(self, s, user: User, *, announce: bool) -> None:
+        links.revoke(s, user.id)
+        if announce:
+            enqueue(s, PASSWORD_CHANGED, user, {"when": when_text()})
+
+    # --- liens reçus par e-mail (homelab#458) -----------------------------------------------------------------
+
+    def forgot_password(self, email: str) -> None:
+        """Dépose un e-mail avec un lien si un compte a cette adresse (une nouvelle invitation s'il n'est pas encore
+        activé). Ne dit jamais si c'est le cas."""
+        address = (email or "").strip().lower()
+        if not address or self._asked.check(address):
+            return
+        self._asked.fail(address)
+        with self.db.session() as s:
+            user = s.scalar(select(User).where(User.email == address))
+            if user is not None:
+                enqueue(s, RESET if user.password_hash else INVITE, user)
+
+    def link_info(self, token: str) -> dict:
+        """Ce que montre la page d'un lien valable ; ne le consomme pas."""
+        with self.db.session() as s:
+            user = links.find(s, token, self.now())
+            if user is None:
+                raise AuthError("invalid_link", 403)
+            record = s.get(InstanceRecord, user.instance_id)
+            return {
+                "activated": user.password_hash is not None,
+                "username": user.username,
+                "name": user.name,
+                "instance": record.name if record else "",
+                "profile": user.profile.value,
+            }
+
+    def use_link(self, token: str, password: str) -> User:
+        """Définit le mot de passe et consomme le lien ; ferme toutes les sessions du compte. Un mot de passe refusé
+        laisse le lien valable."""
+        now = self.now()
+        with self.db.session() as s:
+            user = links.find(s, token, now)
+            if user is None:
+                raise AuthError("invalid_link", 403)
+            problem = password_problem(password, user.username)
+            if problem:
+                raise AuthError(problem, 422)
+        digest = hash_password(password)  # lent : hors de toute transaction
+        with self.db.session() as s:
+            user = links.find(s, token, now)
+            if user is None or not links.take(s, token, now):
+                raise AuthError("invalid_link", 403)
+            self._password_set(s, user, announce=user.password_hash is not None)
+            user.password_hash, user.must_change_password, user.last_login_at = digest, False, now
+            s.query(AuthSession).filter(AuthSession.user_id == user.id).delete()
+            return user
+
+    # --- navigateurs connus ----------------------------------------------------------------------------------
+
+    def recognise(
+        self, user: User, browser: str | None, *, ip: str, user_agent: str | None, announce: bool = True
+    ) -> str:
+        """Après une connexion : retient ce navigateur et prévient la personne s'il est nouveau (sauf à sa toute
+        première connexion). Renvoie le jeton à garder en cookie, le même s'il y en avait déjà un."""
+        token = browser if browser and len(browser) <= 100 else random_token()
+        now, key = self.now(), _sha256(token)
+        with self.db.session() as s:
+            known = s.get(KnownBrowser, (key, user.id))
+            if known is not None:
+                known.last_seen_at = now
+                return token
+            s.add(KnownBrowser(id=key, user_id=user.id, last_seen_at=now))
+            if announce and user.last_login_at is not None:
+                enqueue(s, NEW_LOGIN, user, {"when": when_text(), "ip": ip, "browser": browser_name(user_agent)})
+        return token
+
 
 class AuthService(Accounts):
+    _clean_email = staticmethod(clean_email)
+
     def __init__(self, db: Database, instance: str, *, forget: Callable[[int], None] | None = None, **options):
         super().__init__(db, **options)
         self.instance = instance
@@ -60,23 +155,19 @@ class AuthService(Accounts):
             )
 
     @staticmethod
-    def _clean_email(email: str | None) -> str | None:
-        value = (email or "").strip().lower()
-        if not value:
-            return None
-        if len(value) > 254 or not _EMAIL.match(value):
-            raise AuthError("invalid_email", 422)
-        return value
-
-    @staticmethod
     def _profile(profile: str) -> UserProfile:
         try:
             return UserProfile(profile)
         except ValueError:
             raise AuthError("invalid_profile", 422) from None
 
-    def create_user(self, username: str, name: str | None, profile: str, email: str | None = None) -> tuple[User, str]:
-        """Crée un compte avec un mot de passe temporaire, affiché une seule fois, à remplacer à la connexion."""
+    def create_user(
+        self, username: str, name: str | None, profile: str, email: str | None = None, *, invite: bool = False
+    ) -> tuple[User, str | None]:
+        """Crée un compte avec un mot de passe temporaire, affiché une seule fois, à remplacer à la connexion.
+
+        `invite` : si l'envoi des e-mails est réglé et qu'une adresse est donnée, le compte naît sans mot de passe et un
+        e-mail invite la personne à choisir le sien ; le mot de passe renvoyé est alors None."""
         username, prof, email = self._clean_username(username), self._profile(profile), self._clean_email(email)
         password = temporary_password()
         user = User(
@@ -98,7 +189,20 @@ class AuthService(Accounts):
                 s.flush()
             except IntegrityError:
                 raise AuthError("username_taken", 409) from None
+            if invite and enqueue(s, INVITE, user):
+                user.password_hash, user.must_change_password, password = None, False, None
         return user, password
+
+    def send_link(self, user_id: int) -> User:
+        """Envoie un lien pour choisir un mot de passe : une nouvelle invitation si le compte n'est pas activé. Son mot
+        de passe actuel reste valable tant que le lien n'a pas servi."""
+        with self.db.session() as s:
+            user = self._mine(s, user_id)
+            if not user.email:
+                raise AuthError("no_email", 409)
+            if not enqueue(s, RESET if user.password_hash else INVITE, user):
+                raise AuthError("mail_disabled", 409)
+            return user
 
     def _admins(self, s) -> int:
         return (
@@ -117,8 +221,9 @@ class AuthService(Accounts):
                 user.name = name.strip() or None
             if username is not None:
                 user.username = self._clean_username(username)
-            if email is not None:
-                user.email = self._clean_email(email)
+            if email is not None and (address := self._clean_email(email)) != user.email:
+                user.email = address
+                links.revoke(s, user.id)  # l'ancienne adresse ne doit plus pouvoir ouvrir le compte
             if profile is not None:
                 new = self._profile(profile)
                 if new is not user.profile:

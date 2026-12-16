@@ -4,7 +4,7 @@
 explicite, et `tests/test_auth_policy.py` échoue tant qu'une route de l'API n'est pas classée.
 
 Niveaux :
-  public    sans session : santé, connexion, état de l'authentification
+  public    sans session : santé, connexion, état de l'authentification, lien reçu par e-mail, lien de partage
   session   tout compte connecté : son compte, son mot de passe, ses sessions
   shared    un partage : la garde du partage décide (compte nommé, administrateur ou cookie d'un lien secret)
   viewer    lecture de la bibliothèque : `viewer` et `admin`
@@ -36,6 +36,8 @@ def _add(level: Level, methods: str, *patterns: str) -> None:
 
 _add("public", "GET", "/api/health", "/api/auth/status")
 _add("public", "POST", "/api/auth/login")
+# Mot de passe oublié et liens reçus par e-mail (homelab#458) : le jeton du lien fait foi, essais limités par adresse.
+_add("public", "POST", "/api/auth/forgot", "/api/auth/link", "/api/auth/link/password")
 
 _add("session", "POST", "/api/auth/logout", "/api/account/password")
 _add("session", "GET", "/api/auth/me", "/api/account/sessions")
@@ -76,7 +78,7 @@ _add("admin", "GET,PATCH,DELETE", "/api/shares/{share_id}")
 _add("admin", "POST,DELETE", "/api/shares/{share_id}/secret")
 
 _add("accounts", "GET,POST", "/api/users")
-_add("accounts", "POST", "/api/users/{user_id}/reset-password")
+_add("accounts", "POST", "/api/users/{user_id}/reset-password", "/api/users/{user_id}/send-link")
 _add("admin", "PATCH,DELETE", "/api/users/{user_id}")
 # Périmètre de visibilité d'un viewer (homelab#417).
 _add("admin", "GET,PUT", "/api/users/{user_id}/scope")

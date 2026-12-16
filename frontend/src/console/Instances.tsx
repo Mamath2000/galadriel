@@ -1,18 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
 import { authMessage } from "../auth/api";
+import { useAuth } from "../auth/AuthProvider";
+import { ResetChoice } from "../auth/ResetChoice";
 import { TempPassword } from "../auth/TempPassword";
-import { hosting, type Created, type InstanceInfo, type Overview, type Owner } from "./api";
+import { hosting, type InstanceInfo, type Overview, type Owner } from "./api";
 import { bytes, count, when } from "./format";
 import { InstanceForm } from "./InstanceForm";
 
-type Secret = { username: string; password: string; created?: Created };
+type Secret = { username: string; password: string };
 
 /** Les instances du serveur : propriétaire, comptes, nombre de photos, occupation (maquette 16, homelab#469). */
 export function Instances() {
+  const { mail } = useAuth();
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [secret, setSecret] = useState<Secret | null>(null);
+  const [told, setTold] = useState<string | null>(null); // ce qui vient d'être fait
 
   const load = useCallback(
     (background = false) =>
@@ -29,6 +33,7 @@ export function Instances() {
 
   const act = async (fn: () => Promise<void>) => {
     setError(null);
+    setTold(null);
     try {
       await fn();
       await load();
@@ -53,17 +58,8 @@ export function Instances() {
         )}
       </div>
       {error && <p className="error" role="alert">{error}</p>}
-      {secret && (
-        <>
-          <TempPassword username={secret.username} password={secret.password} onClose={() => setSecret(null)} />
-          {secret.created && (
-            <p className="notice cs-next">
-              Instance « {secret.created.name} » créée. Son propriétaire peut se connecter à Galadriel dès maintenant, sans
-              redémarrage.
-            </p>
-          )}
-        </>
-      )}
+      {secret && <TempPassword username={secret.username} password={secret.password} onClose={() => setSecret(null)} />}
+      {told && <p className="notice cs-next" role="status">{told}</p>}
       <div className="cs-columns">
         <section className="cs-panel cs-list" aria-label="Liste des instances">
           <div className="cs-panel-head">
@@ -90,6 +86,13 @@ export function Instances() {
                     instance={i}
                     total={data.disk.total}
                     onRename={(name) => act(async () => void (await hosting.rename(i.id, name)))}
+                    mail={mail}
+                    onLink={(o) =>
+                      act(async () => {
+                        await hosting.sendLink(i.id, o.id);
+                        setTold(`${o.activated ? "Lien de mot de passe envoyé" : "Nouvelle invitation envoyée"} à ${o.email}.`);
+                      })
+                    }
                     onReset={(o) =>
                       act(async () => {
                         const r = await hosting.resetOwner(i.id, o.id);
@@ -107,11 +110,19 @@ export function Instances() {
         </section>
         {creating && (
           <InstanceForm
+            mail={mail}
             onClose={() => setCreating(false)}
             onCreated={(created) => {
               setCreating(false);
               setError(null);
-              setSecret({ username: created.owner.username, password: created.temporary_password, created });
+              const { owner, temporary_password: password } = created;
+              setSecret(password === null ? null : { username: owner.username, password });
+              setTold(
+                `Instance « ${created.name} » créée. ` +
+                  (password === null
+                    ? `Une invitation part à ${owner.email} : son propriétaire choisira son mot de passe.`
+                    : "Son propriétaire peut se connecter à Galadriel dès maintenant, sans redémarrage."),
+              );
               void load();
             }}
           />
@@ -124,11 +135,13 @@ export function Instances() {
 interface RowProps {
   instance: InstanceInfo;
   total: number;
+  mail: boolean;
+  onLink: (owner: Owner) => Promise<void>;
   onRename: (name: string) => Promise<void>;
   onReset: (owner: Owner) => Promise<void>;
 }
 
-function Row({ instance: i, total, onRename, onReset }: RowProps) {
+function Row({ instance: i, total, mail, onRename, onLink, onReset }: RowProps) {
   const [name, setName] = useState<string | null>(null); // en cours de renommage
   const [reset, setReset] = useState<Owner | null>(null); // réinitialisation à confirmer
   const [busy, setBusy] = useState(false);
@@ -181,7 +194,9 @@ function Row({ instance: i, total, onRename, onReset }: RowProps) {
         )}
       </td>
       <td>
-        <span className={`acc-badge ${active ? "cs-ok" : "is-admin"}`}>{active ? "Active" : "Jamais connecté"}</span>
+        <span className={`acc-badge ${active ? "cs-ok" : "is-admin"}`}>
+          {active ? "Active" : i.owners.some((o) => !o.activated) ? "Invitation en attente" : "Jamais connecté"}
+        </span>
       </td>
       <td className="acts">
         {/* `key` : sans elle, React garde le bouton « Renommer » et en fait le bouton d'envoi pendant son propre clic, qui
@@ -192,11 +207,8 @@ function Row({ instance: i, total, onRename, onReset }: RowProps) {
             <button className="btn small" onClick={() => setName(null)}>Annuler</button>
           </>
         ) : reset ? (
-          <>
-            <span className="hint">Nouveau mot de passe pour {reset.username} ? Ses sessions seront fermées.</span>
-            <button className="btn small danger" disabled={busy} onClick={() => run(() => onReset(reset))}>Oui</button>
-            <button className="btn small" onClick={() => setReset(null)}>Non</button>
-          </>
+          <ResetChoice account={reset} mail={mail} busy={busy} onCancel={() => setReset(null)}
+            onLink={() => run(() => onLink(reset))} onTemporary={() => run(() => onReset(reset))} />
         ) : (
           <>
             <button key="rename" type="button" className="btn small" onClick={() => setName(i.name)}>Renommer</button>

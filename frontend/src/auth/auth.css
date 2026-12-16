@@ -11,6 +11,13 @@
 .auth-card .btn.wide { width: 100%; justify-content: center; height: 42px; }
 .auth-card .notice { margin: 0; font-size: 13px; padding: 12px 14px; }
 .auth-card code { background: var(--field); padding: 1px 6px; border-radius: 5px; }
+.auth-card .hint { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; font-weight: 400; }
+.auth-card input[readonly] { color: var(--muted); }
+.auth-card .error { margin: 0; }
+.auth-done { margin: 0; padding: 12px 14px; border-radius: 10px; background: #16281e; color: #7fd1a0; font-size: 13px; line-height: 1.5; }
+.auth-link { align-self: flex-start; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; }
+.auth-link:hover { text-decoration: underline; }
+.acc-told { margin: 0; font-size: 14px; }
 .auth-form { display: flex; flex-direction: column; gap: 14px; max-width: 420px; }
 .auth-form .hint, .acc-table .hint, .temp-pw .hint, .sessions .hint { font-size: 12px; color: var(--muted); line-height: 1.4; font-weight: 400; }
 .auth-page { max-width: 760px; }

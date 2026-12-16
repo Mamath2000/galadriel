@@ -10,12 +10,22 @@ export interface Me {
   name: string | null;
   profile: Profile | "manager"; // gestionnaire : dans la console seulement
   must_change_password: boolean;
+  activated?: boolean; // faux : invité, n'a pas encore choisi son mot de passe
   created_at: string;
   last_login_at: string | null;
 }
 
 /** Un compte de l'instance, tel que le voit son administrateur. */
-export type InstanceAccount = Me & { profile: Profile };
+export type InstanceAccount = Me & { profile: Profile; activated: boolean };
+
+/** Ce que montre la page d'un lien reçu par e-mail. */
+export interface LinkInfo {
+  activated: boolean; // faux : invitation ; vrai : nouveau mot de passe
+  username: string;
+  name: string | null;
+  instance: string;
+  profile: Profile;
+}
 
 /** Périmètre de visibilité d'un viewer (homelab#417) : ses dossiers (sous-dossiers compris) et ses tags. */
 export interface ScopeInfo {
@@ -30,6 +40,7 @@ export interface AuthStatus {
   user: Me | null;
   no_accounts: boolean;
   cookie_secure: boolean;
+  mail: boolean; // des e-mails peuvent partir
 }
 
 export interface SessionInfo {
@@ -71,6 +82,9 @@ export const auth = {
   logout: () => coded<{ ok: true }>("/api/auth/logout", { method: "POST" }),
   changePassword: (newPassword: string, currentPassword?: string) =>
     coded<{ ok: true }>("/api/account/password", json("POST", { new_password: newPassword, current_password: currentPassword })),
+  forgot: (email: string) => coded<{ ok: true }>("/api/auth/forgot", json("POST", { email })),
+  linkInfo: (token: string) => coded<LinkInfo>("/api/auth/link", json("POST", { token })),
+  useLink: (token: string, password: string) => coded<Me>("/api/auth/link/password", json("POST", { token, password })),
   sessions: () => call<SessionInfo[]>("/api/account/sessions"),
   closeSession: (id: string) => coded<{ ok: true }>(`/api/account/sessions/${id}`, { method: "DELETE" }),
   scope: {
@@ -82,11 +96,12 @@ export const auth = {
   users: {
     list: () => call<InstanceAccount[]>("/api/users"),
     create: (body: { username: string; name?: string; email?: string; profile: Profile }) =>
-      coded<{ user: Me; temporary_password: string }>("/api/users", json("POST", body)),
+      coded<{ user: Me; temporary_password: string | null }>("/api/users", json("POST", body)), // null : invité par e-mail
     update: (id: number, body: { username?: string; name?: string; email?: string; profile?: Profile }) =>
       coded<Me>(`/api/users/${id}`, json("PATCH", body)),
     remove: (id: number) => coded<{ ok: true }>(`/api/users/${id}`, { method: "DELETE" }),
     resetPassword: (id: number) => coded<{ temporary_password: string }>(`/api/users/${id}/reset-password`, { method: "POST" }),
+    sendLink: (id: number) => coded<Me>(`/api/users/${id}/send-link`, { method: "POST" }),
   },
 };
 
@@ -99,6 +114,9 @@ const MESSAGES: Record<string, string> = {
   username_taken: "Cet identifiant existe déjà.",
   email_taken: "Cette adresse e-mail est déjà utilisée par un compte.",
   invalid_email: "Adresse e-mail invalide.",
+  invalid_link: "Ce lien a expiré, a déjà servi ou n'est plus valable.",
+  no_email: "Aucune adresse e-mail enregistrée.",
+  mail_disabled: "L'envoi des e-mails n'est pas réglé sur ce serveur.",
   invalid_username: "Identifiant invalide : 2 à 64 caractères, lettres minuscules, chiffres, . _ @ -",
   invalid_profile: "Profil invalide.",
   last_admin: "Il faut garder au moins un administrateur.",

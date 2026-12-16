@@ -18,7 +18,7 @@ L'étape réalisée est indiquée en fin de page.
 
 | Application | Pour qui | Exposition | Ce qu'elle fait |
 |---|---|---|---|
-| **Console** « Gestion des instances » | le gestionnaire du serveur | réseau local / VPN seulement | créer une instance et son propriétaire, voir l'occupation, régler les e-mails, suivre les sauvegardes ; **ne voit jamais les photos** |
+| **Console** « Gestion des instances » | le gestionnaire du serveur | réseau local / VPN seulement | créer une instance et son propriétaire, voir l'occupation, envoyer les e-mails, suivre les sauvegardes ; **ne voit jamais les photos** |
 | **Galadriel** | les utilisateurs d'une instance | Internet, derrière le proxy | tout le reste : consultation, atelier d'import, tags, partages |
 
 Le compte du gestionnaire dans la console est distinct de son compte dans sa propre instance : autres tables
@@ -134,9 +134,23 @@ l'une n'est lu ni modifié avec une session de l'autre. Une nouvelle route y ent
 
 ## E-mails
 
-SMTP réglé hors du dépôt (`.env`). File d'envoi avec reprise et journal. Usages : invitation (la personne choisit son
-mot de passe), mot de passe oublié, partage reçu, alertes de sécurité et de sauvegarde ; au lot 2, notifications de
-l'accès d'urgence.
+Usages : invitation (la personne choisit son mot de passe), mot de passe oublié, partage reçu, alertes de sécurité et
+de sauvegarde ; au lot 2, notifications de l'accès d'urgence. Code : `app/mail/`. Réglages :
+[Configuration](configuration.md#e-mails) ; effets pour les comptes : [Comptes](comptes.md#e-mails).
+
+- **Seule la console envoie.** Galadriel, exposé sur Internet, dépose une demande dans la base commune (table `mail`) : il
+  ne connaît ni le compte SMTP ni son mot de passe. Au démarrage, la console écrit dans `mail_state` si elle a de quoi
+  envoyer ; Galadriel ne propose une invitation ou « Mot de passe oublié » que dans ce cas.
+- **Ni texte ni lien dans la file** : un type, un compte et quelques détails (nom du partage, adresse d'une connexion),
+  effacés dès que l'e-mail est parti ou abandonné. L'e-mail est rédigé au moment de l'envoi.
+- **Liens à usage unique** (`account_link`) : le jeton est créé à l'envoi, gardé seulement par son empreinte, et voyage dans
+  le fragment `#` de l'adresse puis dans le corps d'une requête : il n'apparaît dans aucun journal. L'adresse du site
+  vient de `GALADRIEL_PUBLIC_URL`, jamais de l'en-tête `Host` d'une requête.
+- **Reprise** : un e-mail est réservé avant l'envoi, donc un arrêt brutal ne le perd pas. Refus passager : nouvel essai après
+  1, 5, 15, 30, 60 puis 120 minutes, abandon au bout de 24 h. Refus définitif : abandon tout de suite. Serveur
+  injoignable ou mot de passe SMTP refusé : **tout l'envoi** est suspendu aussi longtemps, pour ne pas faire bloquer le
+  compte chez le fournisseur.
+- Envoi presque immédiat depuis la console, sous 10 secondes pour ce que dépose Galadriel.
 
 ## Sauvegarde
 
@@ -157,8 +171,8 @@ branche sur la couche d'accès aux fichiers de l'instance. homelab#465 à #468.
 |---|---|---|
 | Note d'architecture | homelab#455 | cette page |
 | Objet `Instance`, chemins d'instance, verrou par bibliothèque | homelab#456 | fait ; l'accès aux fichiers n'est pas encore centralisé dans une couche unique |
-| Base commune et console | homelab#457 | fait : base commune, base GeoNames, base par instance, console (web et ligne de commande). E-mails et sauvegardes s'y ajouteront avec homelab#458 et homelab#462 |
-| E-mails | homelab#458 | à faire |
+| Base commune et console | homelab#457 | fait : base commune, base GeoNames, base par instance, console (web et ligne de commande). Les sauvegardes s'y ajouteront avec homelab#462 |
+| E-mails | homelab#458 | fait : file d'envoi, invitation, mot de passe oublié, partage reçu (même instance), alertes de connexion et de mot de passe. L'alerte de double authentification viendra avec homelab#419, celles de sauvegarde (modèle prêt) avec homelab#462, les partages entre instances avec homelab#461 |
 | Plusieurs instances étanches | homelab#459 | fait : un processus, une application par instance, test d'étanchéité |
 | Rôles propriétaire, opérateur, lecteur | homelab#460 | à faire |
 | Partage entre instances | homelab#461 | à faire |

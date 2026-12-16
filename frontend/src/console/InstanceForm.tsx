@@ -3,9 +3,9 @@ import { authMessage } from "../auth/api";
 import { hosting, type Created } from "./api";
 import { slug } from "./format";
 
-/** Création d'une instance et de son propriétaire. L'invitation par e-mail viendra avec homelab#458 : d'ici là, le
- * gestionnaire transmet le mot de passe temporaire. */
-export function InstanceForm({ onCreated, onClose }: { onCreated: (c: Created) => void; onClose: () => void }) {
+/** Création d'une instance et de son propriétaire, invité par e-mail si l'envoi est réglé et qu'il a une adresse ; sinon
+ * le gestionnaire lui transmet un mot de passe temporaire. */
+export function InstanceForm({ mail, onCreated, onClose }: { mail: boolean; onCreated: (c: Created) => void; onClose: () => void }) {
   const [name, setName] = useState("");
   const [id, setId] = useState<string | null>(null); // null : proposé d'après le nom
   const [ownerName, setOwnerName] = useState("");
@@ -54,10 +54,13 @@ export function InstanceForm({ onCreated, onClose }: { onCreated: (c: Created) =
         </div>
         <label>
           E-mail
-          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="Facultatif" />
+          <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={mail ? "Pour l'inviter" : "Facultatif"} />
         </label>
         <p className="notice cs-note">
-          Un mot de passe temporaire s'affichera une seule fois, à transmettre au propriétaire. L'instance n'est pas chiffrée : le
+          {mail && email
+            ? "Un e-mail invitera le propriétaire à choisir son mot de passe. "
+            : "Un mot de passe temporaire s'affichera une seule fois, à transmettre au propriétaire. "}
+          L'instance n'est pas chiffrée : le
           gestionnaire du serveur peut techniquement accéder à ses fichiers, le propriétaire doit le savoir.
         </p>
         {error && <p className="error" role="alert">{error}</p>}

@@ -23,6 +23,8 @@ from PIL import Image
 from app.atelier.inbox import lot_id
 from app.auth.policy import ROUTES
 from app.config import Settings
+from app.db.core import User
+from app.mail.queue import set_enabled
 from app.main import create_app
 
 A, B = "alpha", "beta"
@@ -34,6 +36,9 @@ SKIP = {
     ("POST", "/api/auth/logout"),
     ("POST", "/api/auth/login"),
     ("POST", "/api/account/password"),
+    ("POST", "/api/auth/forgot"),
+    ("POST", "/api/auth/link"),
+    ("POST", "/api/auth/link/password"),
     ("POST", "/api/shared/open"),
 }
 
@@ -53,6 +58,8 @@ def fill(app, name: str) -> dict:
     inst, admin = served(app, name).instance, authed(app, "admin", f"admin-{name}", instance=name)
     viewer = authed(app, "viewer", f"viewer-{name}", instance=name)
     paths, mark = inst.paths, secret(name)
+    with app.state.core.session() as s:  # une adresse : les écritures qui envoient un e-mail doivent aboutir
+        s.query(User).filter(User.username == f"viewer-{name}").one().email = f"viewer@{name}.example"
     for i, rel in enumerate((REL, "2001/Noël/b.jpg", "2002/Été/c.jpg")):
         jpeg(paths.library / rel, name, i)
         subprocess.run(
@@ -129,6 +136,7 @@ def twins(tmp_path):
     make_instance(settings, A)
     make_instance(settings, B)
     app = create_app(settings)
+    set_enabled(app.state.core, True)
     a, b = fill(app, A), fill(app, B)
     # des jumelles : même photo, même dossier, même album, même lot… d'où l'intérêt du test
     for key in ("uid", "folder_id", "album_id", "lid", "lot_id"):
@@ -233,7 +241,8 @@ def snapshot(app, world: dict) -> dict:
             'SELECT id FROM auth_session WHERE user_id IN (SELECT id FROM "user" WHERE instance_id = ?) ORDER BY id',
             (name,),
         ).fetchall()
-    return {"files": files, "rows": rows, "users": users, "sessions": sessions}
+        mails = c.execute("SELECT * FROM mail WHERE instance_id = ? ORDER BY id", (name,)).fetchall()
+    return {"files": files, "rows": rows, "users": users, "sessions": sessions, "mails": mails}
 
 
 @pytest.mark.parametrize("ids_of", [A, B])
@@ -275,6 +284,7 @@ def test_accounts_shares_and_sessions_of_another_instance_do_not_exist(twins):
         ("DELETE", f"/api/shares/{share}"),
         ("DELETE", f"/api/users/{user}"),
         ("POST", f"/api/users/{user}/reset-password"),
+        ("POST", f"/api/users/{user}/send-link"),
         ("GET", f"/api/users/{user}/scope"),
         ("DELETE", f"/api/account/sessions/{a['params']['session_id']}"),
     ):

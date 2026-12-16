@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { Me } from "../auth/api";
+import { useAuth } from "../auth/AuthProvider";
 import { fmt, library, photos, type FolderInfo, type TagInfo } from "../library/api";
 import { Tile } from "../library/Tile";
 import { href } from "../router";
@@ -9,6 +10,7 @@ import "./shares.css";
 
 /** Créer ou modifier un partage : périmètre (dossiers, tags), nom, personnes, lien secret, options, aperçu. */
 export function ShareForm({ id, folder }: { id?: string; folder?: number }) {
+  const { mail } = useAuth();
   const [folders, setFolders] = useState<FolderInfo[]>([]);
   const [tags, setTags] = useState<TagInfo[]>([]);
   const [viewers, setViewers] = useState<Me[]>([]);
@@ -197,7 +199,7 @@ export function ShareForm({ id, folder }: { id?: string; folder?: number }) {
                 <option value="">+ ajouter une personne…</option>
                 {viewers.filter((v) => !users.includes(v.id)).map((v) => <option key={v.id} value={v.id}>{v.name || v.username}</option>)}
               </select>
-              <span className="hint">Chaque personne se connecte avec son compte et ne voit que ses partages. Les comptes se créent dans Administration.</span>
+              <span className="hint">Chaque personne se connecte avec son compte et ne voit que ses partages.{mail && " Elle est prévenue par e-mail si elle a une adresse."} Les comptes se créent dans Administration.</span>
             </div>
 
             {id === undefined ? (

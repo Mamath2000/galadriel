@@ -19,9 +19,39 @@ la racine des données à `/data`.
 | `GALADRIEL_COOKIE_SECURE` | vide | vide | `true` / `false` forcent l'attribut `Secure` du cookie de session ; vide = selon la requête |
 | `GALADRIEL_TRUST_PROXY` | vide | vide | Adresse exacte du proxy inverse de confiance (`X-Forwarded-For`, `X-Forwarded-Proto`) |
 | `GALADRIEL_TRASH_DAYS` | `30` | idem | Jours pendant lesquels une suppression reste restaurable, voir [Historique et corbeille](bibliotheque.md#historique-annulation-et-corbeille) |
+| `GALADRIEL_PUBLIC_URL`, `GALADRIEL_SMTP_*` | vide | vide | Console seulement : envoi des e-mails, voir [E-mails](#e-mails) |
 | `GALADRIEL_STATIC` | non défini | `/app/static` | Répertoire du build de l'interface, servi par l'API |
 | `GALADRIEL_CONSOLE_STATIC` | non défini | `/app/static-console` | Répertoire du build de la console, servi par son processus |
 | `GALADRIEL_API` | `http://127.0.0.1:8000` | — | Développement seulement : adresse de l'API pour le proxy de Vite |
+
+## E-mails
+
+La **console** seule envoie les e-mails ([Architecture](architecture.md#e-mails)) : ces variables vont dans son
+environnement, pas dans celui de Galadriel. S'il en manque une, rien n'est envoyé et les mots de passe temporaires
+s'affichent comme avant ; l'écran **E-mails** de la console dit laquelle.
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `GALADRIEL_PUBLIC_URL` | vide | Adresse de Galadriel vue par les destinataires (`https://…`), mise dans les liens |
+| `GALADRIEL_SMTP_HOST` | vide | Serveur SMTP (Orange : `smtp.orange.fr`) |
+| `GALADRIEL_SMTP_USER` / `GALADRIEL_SMTP_PASSWORD` | vide | Compte d'envoi ; les deux, ou aucun |
+| `GALADRIEL_SMTP_FROM` | vide | Adresse d'expédition, en général celle du compte |
+| `GALADRIEL_SMTP_FROM_NAME` | `Galadriel` | Nom affiché |
+| `GALADRIEL_SMTP_SECURITY` | `ssl` | `ssl` (TLS dès la connexion), `starttls`, ou `none` (relais local sans compte) ; le certificat du serveur est toujours vérifié |
+| `GALADRIEL_SMTP_PORT` | `465`, `587` ou `25` | Selon `GALADRIEL_SMTP_SECURITY` |
+
+Le compte SMTP est dans un fichier à part, hors du dépôt, en mode 600. Depuis le hub homelab, la saisie est masquée :
+
+```bash
+make env-set FILE=galadriel-smtp VARS="GALADRIEL_SMTP_HOST GALADRIEL_SMTP_USER GALADRIEL_SMTP_PASSWORD GALADRIEL_SMTP_FROM"
+```
+
+- **Développement** : `make console` lit ce fichier (`~/.config/homelab-galadriel-smtp.env`, variable `SMTP_ENV`). Les
+  liens mènent à `http://localhost:5173` (variable `PUBLIC_URL` du Makefile).
+- **Serveur** : le copier sous le nom `smtp.env` à côté du compose, qui le donne à la console seulement, mettre
+  `GALADRIEL_PUBLIC_URL` dans le `.env`, puis `docker compose up -d console`.
+
+Vérifier ensuite dans la console, écran **E-mails** : enregistrer son adresse, puis **Envoyer un e-mail de test**.
 
 ## Répertoires
 
@@ -30,7 +60,7 @@ se règle à part.
 
 ```
 GALADRIEL_DATA/
-  console/core.db              base commune : registre des instances, comptes, sessions, gestionnaires et journal de la console
+  console/core.db              base commune : registre des instances, comptes, sessions, e-mails, gestionnaires et journal de la console
   shared/geonames/             lieux GeoNames : fichiers téléchargés et geonames.db, communs à toutes les instances
   instances/<id>/
     library/                   bibliothèque de photos, destination des JPEG exportés, indexée par la base
