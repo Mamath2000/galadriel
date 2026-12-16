@@ -139,7 +139,7 @@ export function Shares() {
             <div className="share-access">
               <div className="share-people">
                 {s.people.map((p) => (
-                  <span key={p.id} className="share-person"><span className="avatar" aria-hidden="true">{(p.name || p.username)[0].toUpperCase()}</span>{p.name || p.username}</span>
+                  <span key={p.id} className="share-person"><span className="avatar" aria-hidden="true">{(p.name || p.username)[0].toUpperCase()}</span>{p.name || p.username}{p.instance && <span className="hint"> · {p.instance}</span>}</span>
                 ))}
                 {s.people.length === 0 && !s.secret.enabled && <span className="hint">Personne : aucun accès ouvert</span>}
               </div>

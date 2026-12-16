@@ -29,7 +29,7 @@ export function NamedGallery({ id }: { id: string }) {
       <div className="auth-card">
         <h1>Partage indisponible</h1>
         <p className="sub">Il n'existe pas, ne vous est pas ouvert, ou n'est plus actif.</p>
-        <a className="btn primary" href="#/mes-partages">Mes partages</a>
+        <a className="btn primary" href="#/mes-partages">Partagés avec moi</a>
       </div>
     </div>
   );

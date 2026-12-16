@@ -24,6 +24,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Select, and_, exists, func, or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from ..audit import record
 from ..db import Database, queries
 from ..db.models import Album, AlbumMatch, DatePrecision, Favorite, Folder, Photo, PhotoTag, Tag, TagCategory
 from ..images import load_image, orientation_for
@@ -309,6 +310,10 @@ def _folder_counts(s: Session, vis: list | None = None):
     return rows, direct, total, children
 
 
+class ImportBody(BaseModel):
+    uids: list[str] = Field(min_length=1, max_length=500)
+
+
 def create_router(
     db: Database,
     library: Path,
@@ -319,9 +324,11 @@ def create_router(
     *,
     prefix: str = "/api/library",
     shared: bool = False,
+    deliver: Callable[[Any, str, list[tuple[str, Path]]], dict] | None = None,
 ) -> APIRouter:
     """`journal(utilisateur, résumé)` : inscrit les modifications de métadonnées au journal des opérations, pour
-    pouvoir les annuler (library.ops, homelab#423)."""
+    pouvoir les annuler (library.ops, homelab#423). `deliver(compte, nom du lot, fichiers)` : dépose une copie dans la
+    boîte d'arrivée de l'instance du compte (`hub.Bridge.deliver`, homelab#461)."""
     r = APIRouter(prefix=prefix, tags=["partage" if shared else "bibliothèque"])
     # Partage (homelab#427) : la même consultation, en lecture seule, limitée au périmètre du partage. Les routes qui
     # écrivent, les albums, les originaux et les outils d'administration n'y existent pas (`w` ne les enregistre pas).
@@ -992,6 +999,48 @@ def create_router(
             if media == "image/jpeg" and not name.lower().endswith((".jpg", ".jpeg")):
                 name = name.rsplit(".", 1)[0] + ".jpg"  # image développée (RAW, TIFF)
             return _file(path, request, media, filename=name)
+
+        @r.post("/import")
+        def import_photos(body: ImportBody, request: Request):
+            """Copie des photos du partage dans la boîte d'arrivée du propriétaire d'**une autre** instance, comme un
+            lot à ranger (homelab#461). Mêmes fichiers que le téléchargement : JPEG, sans GPS si le partage les
+            masque, jamais le RAW ni l'original."""
+            if request.headers.get("sec-fetch-site") == "cross-site":
+                raise HTTPException(403, "cross_site")
+            user = getattr(request.state, "user", None)
+            share = request.state.share
+            if user is None or user.profile.value != "owner":
+                raise HTTPException(403, "réservé au propriétaire d'une instance")
+            if share["owner_preview"]:
+                raise HTTPException(409, "ces photos sont déjà dans votre bibliothèque")
+            scope = scope_of(request)
+            if not scope.allow_download:
+                raise HTTPException(403, "téléchargement non autorisé pour ce partage")
+            if deliver is None:
+                raise HTTPException(503, "import indisponible")
+            uids = list(dict.fromkeys(body.uids))
+            with db.session() as s:
+                found = {p.uid: p for p in s.scalars(select(Photo).where(Photo.uid.in_(uids), *vis(request, s)))}
+                for p in found.values():
+                    s.expunge(p)
+            if len(found) != len(uids):
+                raise HTTPException(404, "photo introuvable")
+            files = []
+            for uid in uids:
+                p = found[uid]
+                path, media = image_file(p, scope)
+                name = p.rel_path.rsplit("/", 1)[-1]
+                if media == "image/jpeg" and not name.lower().endswith((".jpg", ".jpeg")):
+                    name = name.rsplit(".", 1)[0] + ".jpg"
+                files.append((name, path))
+            out = deliver(user, share["name"], files)
+            record(
+                db,
+                user.username,
+                "share",
+                f"{len(files)} photo(s) copiée(s) depuis « {share['name']} » vers une autre instance",
+            )
+            return out
 
     @w.get("/photos/{uid}/original")
     def original(uid: str, request: Request, raw: bool = False):

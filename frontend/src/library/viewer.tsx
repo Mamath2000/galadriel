@@ -302,6 +302,7 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
                 Télécharger
               </a>
             )}
+            {share?.copy && <CopyPhoto key={p.uid} uid={p.uid} copy={share.copy} />}
             {canEdit && (
             <>
             <button className={`icon-btn ${detail?.favorite ? "fav" : ""}`} aria-pressed={!!detail?.favorite} aria-label={detail?.favorite ? "Retirer des favoris (F)" : "Ajouter aux favoris (F)"} onClick={toggleFavorite} disabled={!detail}>
@@ -531,5 +532,32 @@ function Viewer(p: { uid: string; source: Source | null; onShow: (uid: string) =
         <TagPicker busy={busy} target="Pour cette photo" current={detail.tags} onClose={() => setTagging(false)} onSubmit={(add, remove) => tag(add, remove)} />
       )}
     </div>
+  );
+}
+
+/** Partage (homelab#461) : copie de la photo dans la boîte d'arrivée de sa propre photothèque. */
+function CopyPhoto({ uid, copy }: { uid: string; copy: (uids: string[]) => Promise<{ lot: string; photos: number }> }) {
+  const [state, setState] = useState<"idle" | "busy" | "done" | "error">("idle");
+  const [message, setMessage] = useState("");
+  const run = async () => {
+    setState("busy");
+    try {
+      const r = await copy([uid]);
+      setState("done");
+      setMessage(`Copiée dans votre boîte d'arrivée : lot « ${r.lot} ».`);
+    } catch (e) {
+      setState("error");
+      setMessage((e as Error).message);
+    }
+  };
+  return (
+    <button
+      className="btn"
+      onClick={() => void run()}
+      disabled={state === "busy" || state === "done"}
+      title={message || "Une copie, à ranger depuis l'Atelier de votre photothèque"}
+    >
+      {state === "busy" ? "Copie…" : state === "done" ? "Copiée" : state === "error" ? "Copie impossible" : "Copier chez moi"}
+    </button>
   );
 }

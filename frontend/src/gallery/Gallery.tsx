@@ -8,7 +8,7 @@ import { PhotoGrid } from "../library/PhotoGrid";
 import { SourceContext, useSource, type Source } from "../library/source";
 import { ViewerProvider } from "../library/viewer";
 import { SlideshowProvider, useSlideshow } from "../library/Slideshow";
-import type { PublicShare } from "../shares/api";
+import { shares, type PublicShare } from "../shares/api";
 import { screenHref, useScreen, type Screen } from "./routes";
 import "./gallery.css";
 
@@ -31,7 +31,12 @@ export function Gallery({ info, base, account }: { info: PublicShare; base: stri
         month: (year, month) => screenHref(base, { name: "month", year, month }),
         folder: (id) => screenHref(base, { name: "folder", id }),
       },
-      share: { name: info.name, hideGps: info.hide_gps, download: info.allow_download ? client.download : null },
+      share: {
+        name: info.name,
+        hideGps: info.hide_gps,
+        download: info.allow_download ? client.download : null,
+        copy: info.can_copy ? (uids: string[]) => shares.copy(info.id, uids) : null,
+      },
     };
   }, [info, base]);
   return (
@@ -107,7 +112,7 @@ function Shell({ info, base, account }: { info: PublicShare; base: string; accou
         <div className="gl-name">
           {account && (
             <>
-              <a className="gl-wide" href="#/mes-partages">Mes partages</a>
+              <a className="gl-wide" href="#/mes-partages">Partagés avec moi</a>
               <span className="gl-wide" aria-hidden="true">›</span>
             </>
           )}
@@ -143,7 +148,7 @@ function Shell({ info, base, account }: { info: PublicShare; base: string; accou
             {info.expires_on && ` Partage ouvert jusqu'au ${day(info.expires_on)}.`}
           </div>
           <div className="gl-narrow">
-            {account && <a className="side-item accent" href="#/mes-partages">Mes partages</a>}
+            {account && <a className="side-item accent" href="#/mes-partages">Partagés avec moi</a>}
             {user}
           </div>
         </aside>
@@ -211,7 +216,7 @@ function SearchForm({ base, screen }: { base: string; screen: Screen }) {
 }
 
 function FolderScreen({ id, info }: { id: number; info: PublicShare }) {
-  const { client, links } = useSource();
+  const { client, links, share } = useSource();
   const slideshow = useSlideshow();
   const [detail, setDetail] = useState<FolderDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -259,6 +264,7 @@ function FolderScreen({ id, info }: { id: number; info: PublicShare }) {
               Présentation
             </button>
           )}
+          {share?.copy && detail.total > 0 && <CopyFolder id={detail.id} copy={share.copy} />}
           <label className="size gl-wide">
             Taille
             <input
@@ -290,6 +296,37 @@ function FolderScreen({ id, info }: { id: number; info: PublicShare }) {
       </div>
       <Subfolders folders={detail.children} />
       <PhotoGrid key={`${id}-${sort}`} filter={{ folder: id, sort }} version={0} tile={SIZES[size] ?? SIZES[2]} empty="Aucune photo dans ce dossier." />
+    </>
+  );
+}
+
+const COPY_MAX = 500; // comme le serveur : au-delà, copier dossier par dossier
+
+/** Copie les photos de ce dossier (sous-dossiers compris, comme dans la grille) dans sa propre boîte d'arrivée. */
+function CopyFolder({ id, copy }: { id: number; copy: (uids: string[]) => Promise<{ lot: string; photos: number }> }) {
+  const { client } = useSource();
+  const [state, setState] = useState<{ busy?: boolean; done?: string; error?: string }>({});
+  const run = async () => {
+    setState({ busy: true });
+    try {
+      const page = await client.photos({ folder: id }, null, COPY_MAX);
+      if (page.next) throw new Error(`Plus de ${COPY_MAX} photos : copiez les sous-dossiers un par un.`);
+      const r = await copy(page.items.map((p) => p.uid));
+      setState({ done: `${photos(r.photos)} copiée${r.photos > 1 ? "s" : ""} dans votre boîte d'arrivée : lot « ${r.lot} ».` });
+    } catch (e) {
+      setState({ error: (e as Error).message });
+    }
+  };
+  return (
+    <>
+      <button className="btn" onClick={() => void run()} disabled={state.busy} title="Une copie, à ranger depuis l'Atelier de votre photothèque">
+        {state.busy ? "Copie…" : "Copier dans ma photothèque"}
+      </button>
+      {(state.done || state.error) && (
+        <span className={state.error ? "error" : "hint"} role="status">
+          {state.done ?? state.error}
+        </span>
+      )}
     </>
   );
 }

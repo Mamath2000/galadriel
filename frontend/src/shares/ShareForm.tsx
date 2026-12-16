@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import type { Me } from "../auth/api";
 import { useAuth } from "../auth/AuthProvider";
 import { fmt, library, photos, type FolderInfo, type TagInfo } from "../library/api";
 import { Tile } from "../library/Tile";
 import { href } from "../router";
-import { shares, type ScopePreview, type Share } from "./api";
+import { shares, type Person, type ScopePreview, type Share } from "./api";
 import { LinkReveal } from "./Shares";
 import "./shares.css";
 
@@ -13,7 +12,9 @@ export function ShareForm({ id, folder }: { id?: string; folder?: number }) {
   const { mail } = useAuth();
   const [folders, setFolders] = useState<FolderInfo[]>([]);
   const [tags, setTags] = useState<TagInfo[]>([]);
-  const [people, setPeople] = useState<Me[]>([]);
+  const [people, setPeople] = useState<Person[]>([]); // ceux d'ici, plus ceux d'ailleurs déjà ajoutés
+  const [email, setEmail] = useState("");
+  const [finding, setFinding] = useState<string | null>(null); // message de la recherche par adresse
   const [loaded, setLoaded] = useState(id === undefined);
   const [existing, setExisting] = useState<Share | null>(null);
 
@@ -41,7 +42,7 @@ export function ShareForm({ id, folder }: { id?: string; folder?: number }) {
       .then(([f, t, v, s]) => {
         setFolders(f);
         setTags(t);
-        setPeople(v);
+        setPeople([...v, ...(s?.people.filter((p) => !v.some((x) => x.id === p.id)) ?? [])]);
         if (s) {
           setExisting(s);
           setName(s.name);
@@ -75,6 +76,31 @@ export function ShareForm({ id, folder }: { id?: string; folder?: number }) {
       window.clearTimeout(t);
     };
   }, [pickedFolders, pickedTags]);
+
+  /** Quelqu'un d'une autre photothèque (ou d'ici), par son adresse exacte : jamais de liste des comptes du serveur. */
+  const addByEmail = async () => {
+    const address = email.trim();
+    if (!address) return;
+    setFinding("Recherche…");
+    try {
+      const p = await shares.recipient(address);
+      setPeople((all) => (all.some((x) => x.id === p.id) ? all : [...all, p]));
+      setUsers((u) => (u.includes(p.id) ? u : [...u, p.id]));
+      setEmail("");
+      setFinding(null);
+    } catch (e) {
+      const code = (e as Error).message;
+      setFinding(
+        code === "unknown_recipient"
+          ? "Personne n'a de compte avec cette adresse : utilisez le lien secret."
+          : code === "owner_sees_all"
+            ? "C'est le propriétaire de cette photothèque : il voit déjà tout."
+            : code === "too_many_attempts"
+              ? "Trop de recherches : réessayez plus tard."
+              : code,
+      );
+    }
+  };
 
   const folderById = useMemo(() => new Map(folders.map((f) => [f.id, f])), [folders]);
   const tagById = useMemo(() => new Map(tags.map((t) => [t.id, t])), [tags]);
@@ -184,12 +210,13 @@ export function ShareForm({ id, folder }: { id?: string; folder?: number }) {
           <fieldset>
             <legend>3 · Qui peut voir</legend>
             <div className="share-people-pick">
-              <span className="scope-label">Personnes de cette photothèque</span>
+              <span className="scope-label">Personnes</span>
               <div className="scope-chips">
                 {users.map((uid) => {
                   const u = people.find((v) => v.id === uid);
                   return (
                     <span key={uid} className="scope-chip">{u ? u.name || u.username : `compte ${uid}`}
+                      {u?.instance && <span className="kind"> · {u.instance}</span>}
                       <button type="button" aria-label={`Retirer ${u?.username ?? uid}`} onClick={() => setUsers(users.filter((x) => x !== uid))}>×</button></span>
                   );
                 })}
@@ -197,9 +224,17 @@ export function ShareForm({ id, folder }: { id?: string; folder?: number }) {
               </div>
               <select aria-label="Ajouter une personne" value="" onChange={(e) => e.target.value && setUsers([...users, Number(e.target.value)])}>
                 <option value="">+ ajouter une personne…</option>
-                {people.filter((v) => !users.includes(v.id)).map((v) => <option key={v.id} value={v.id}>{v.name || v.username}</option>)}
+                {people.filter((v) => !users.includes(v.id) && !v.instance).map((v) => <option key={v.id} value={v.id}>{v.name || v.username}</option>)}
               </select>
-              <span className="hint">Elles voient déjà toute la photothèque : un partage leur met cette sélection en avant, dans « Mes partages ».{mail && " Elles sont prévenues par e-mail si elles ont une adresse."} Pour quelqu'un d'extérieur, utilisez le lien secret.</span>
+              <div className="share-fields">
+                <label>Quelqu'un d'une autre photothèque : son adresse e-mail
+                  <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="off"
+                    onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void addByEmail(); } }} />
+                </label>
+                <button type="button" className="btn small" disabled={!email.trim() || finding === "Recherche…"} onClick={() => void addByEmail()}>Ajouter</button>
+              </div>
+              {finding && <span className="hint" role="status">{finding}</span>}
+              <span className="hint">Le partage apparaît dans « Partagés avec moi ».{mail && " Chacun est prévenu par e-mail s'il a une adresse."} Le propriétaire d'une autre photothèque peut aussi copier les photos chez lui si le téléchargement est autorisé. Pour quelqu'un qui n'a pas de compte, utilisez le lien secret.</span>
             </div>
 
             {id === undefined ? (

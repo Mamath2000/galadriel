@@ -4,6 +4,10 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). L'h
 
 ## Non publié
 
+### Ajouté
+
+- **Partage entre instances** : un partage s'ouvre aussi à quelqu'un d'une autre photothèque, ajouté par son adresse e-mail exacte (jamais de liste des comptes du serveur). Il le retrouve, prévenu par e-mail, dans « **Partagés avec moi** », qui regroupe les partages reçus de toutes les photothèques avec leur origine ; le propriétaire y a accès aussi. Si le partage autorise le téléchargement, le **propriétaire** d'une autre photothèque peut **copier** une photo ou un dossier chez lui : les JPEG arrivent dans sa boîte d'arrivée comme un lot à ranger depuis l'Atelier. Qui n'a pas de compte garde le lien secret. Voir [Partage entre instances](docs/architecture.md#partage-entre-instances). (homelab#461)
+
 ### Modifié
 
 - **Rôles propriétaire, opérateur et lecteur** à la place des profils admin et viewer. L'**opérateur** importe dans l'Atelier, date, tague, édite, gère albums et dossiers, met à la corbeille et restaure ; seul le **propriétaire** gère les utilisateurs et les partages. Le réglage de périmètre par compte disparaît : **un lecteur voit toute la bibliothèque de son instance**, et pour n'en montrer qu'une partie on fait un partage. Les comptes existants sont convertis (admin devient propriétaire, viewer devient lecteur, y compris ceux qui avaient un périmètre). Nouvel écran Réglages › Utilisateurs avec invitation ; une adresse déjà utilisée dans une autre instance est refusée, avec un partage proposé à la place. La barre du haut montre l'instance et le rôle. Voir [Rôles](docs/comptes.md#rôles). (homelab#460)

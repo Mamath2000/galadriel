@@ -18,10 +18,18 @@ export interface Share {
   photos: number;
   folders: { id: number; rel_path: string; name: string; count: number }[];
   tags: { id: number; name: string; category: string; count: number }[];
-  people: { id: number; username: string; name: string | null }[];
+  people: Person[];
   secret: { enabled: boolean; password: boolean; expires_on: string | null };
   last_access_at: string | null;
   access_count: number;
+}
+
+/** Destinataire nommé ; `instance` : nom de sa photothèque s'il n'est pas d'ici (homelab#461). */
+export interface Person {
+  id: number;
+  username: string;
+  name: string | null;
+  instance?: string | null;
 }
 
 export interface ShareInput {
@@ -59,11 +67,21 @@ export interface PublicShare {
   hide_gps: boolean;
   expires_on: string | null;
   owner_preview?: boolean;
+  /** Propriétaire d'une autre photothèque, téléchargement autorisé : il peut copier des photos chez lui (homelab#461). */
+  can_copy?: boolean;
 }
 
 export interface MineShare extends PublicShare {
   photos: number;
   cover: string | null;
+  by: string | null;
+  instance: string | null; // photothèque d'origine, si ce n'est pas la sienne
+}
+
+/** Résultat d'une copie : le lot déposé dans la boîte d'arrivée. */
+export interface Copied {
+  lot: string;
+  photos: number;
 }
 
 /** Erreur de l'API avec le texte du serveur (`detail`). */
@@ -108,7 +126,11 @@ export const shares = {
     coded<{ link_token: string; secret: Share["secret"] }>(`/api/shares/${id}/secret`, json("POST", body)),
   dropSecret: (id: string) => coded<{ ok: true }>(`/api/shares/${id}/secret`, { method: "DELETE" }),
   /** À qui ouvrir un partage : les comptes de l'instance, sauf les propriétaires. */
-  people: async () => (await auth.users.list()).filter((u) => u.profile !== "owner"),
+  people: async (): Promise<Person[]> => (await auth.users.list()).filter((u) => u.profile !== "owner"),
+  /** Quelqu'un d'une autre photothèque, par son adresse e-mail exacte (erreur `unknown_recipient` sinon). */
+  recipient: (email: string) => coded<Person>("/api/shares/recipient", json("POST", { email })),
+  /** Copie des photos du partage dans sa propre boîte d'arrivée. */
+  copy: (id: string, uids: string[]) => coded<Copied>(`/api/shared/${id}/import`, json("POST", { uids })),
   mine: () => call<MineShare[]>("/api/shares/mine"),
   openLink,
   info: (id: string) => call<PublicShare>(`/api/shared/${id}/info`),

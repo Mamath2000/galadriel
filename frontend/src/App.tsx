@@ -41,7 +41,7 @@ const VIEWS: View[] = [
 const SHARES_VIEW: View = { label: "Partages", route: { name: "shares" }, match: ["shares", "share-form"] };
 const SETTINGS_VIEW: View = { label: "Réglages", route: { name: "accounts" }, match: ["accounts"] };
 
-const MY_SHARES_VIEW: View = { label: "Mes partages", route: { name: "my-shares" }, match: ["my-shares"] };
+const MY_SHARES_VIEW: View = { label: "Partagés avec moi", route: { name: "my-shares" }, match: ["my-shares"] };
 /** Écrans du seul propriétaire. */
 const OWNER_ROUTES: Route["name"][] = ["shares", "share-form", "accounts"];
 
@@ -56,7 +56,7 @@ export default function App() {
   const route = useRoute();
   const { user, canEdit, isOwner, instance, logout } = useAuth();
   // selon le rôle : l'Atelier demande de pouvoir éditer, Partages et Réglages sont au propriétaire (le serveur vérifie aussi)
-  const views = [...VIEWS.filter((v) => canEdit || v !== ATELIER_VIEW), ...(isOwner ? [SHARES_VIEW, SETTINGS_VIEW] : [MY_SHARES_VIEW])];
+  const views = [...VIEWS.filter((v) => canEdit || v !== ATELIER_VIEW), ...(isOwner ? [SHARES_VIEW, MY_SHARES_VIEW, SETTINGS_VIEW] : [MY_SHARES_VIEW])];
   const reserved = reservedTo(route, canEdit, isOwner);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [scan, setScan] = useState<ScanStatus | null>(null);

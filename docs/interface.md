@@ -27,7 +27,7 @@ navigateur fonctionne.
 | Regrouper | `#/atelier/regrouper` | Affecter les photos vérifiées aux groupes |
 | Revoir un groupe | `#/atelier/groupe/<id>` | Modifier l'ordre, les métadonnées et les tags |
 | Exécuter le plan | `#/atelier/exporter[/<id>]` | Prévisualiser puis exporter un groupe ou tous les groupes prêts |
-| Mes partages | `#/mes-partages` | Les partages ouverts au compte (opérateurs et lecteurs) : voir [Galerie de partage](#galerie-de-partage) |
+| Partagés avec moi | `#/mes-partages` | Les partages ouverts au compte, de son instance et des autres, avec leur origine (tous les rôles) : voir [Galerie de partage](#galerie-de-partage) |
 
 La colonne de gauche donne le nombre de photos, de favoris et de photos sans date, les albums, et le bouton
 **Mettre à jour l'index** (scan de la bibliothèque, avec sa progression).
@@ -47,6 +47,10 @@ Ce que voit la personne qui reçoit un [partage](comptes.md#galerie-du-destinata
 
 La visionneuse ajoute `?photo=<uid>`. Sur téléphone, un bouton menu ouvre les parcours, la recherche et
 l'arborescence ; mosaïque sur 3 colonnes.
+
+Si le partage autorise le téléchargement et que la personne est **propriétaire d'une autre photothèque**, un bouton
+« Copier dans ma photothèque » (dossier, sous-dossiers compris, 500 photos au plus) et « Copier chez moi » (visionneuse)
+déposent une copie dans sa boîte d'arrivée, comme un lot à ranger depuis l'Atelier (homelab#461).
 
 ## Dossiers
 

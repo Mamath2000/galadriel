@@ -53,7 +53,7 @@ de l'instance et, en option, à qui connaît un **lien secret** (Partages, menu 
 | Réglage | Effet |
 |---|---|
 | Périmètre | dossiers **et** tags, au moins un ; aperçu du nombre de photos avant création |
-| Personnes | lecteurs et opérateurs de l'instance, qui en voient déjà toutes les photos : le partage leur met une sélection en avant, dans « Mes partages » (`GET /api/shares/mine`). Les comptes d'autres instances viendront avec homelab#461 |
+| Personnes | lecteurs et opérateurs de l'instance, qui en voient déjà toutes les photos (le partage leur met une sélection en avant), et comptes d'autres instances, ajoutés par leur adresse e-mail exacte (`POST /api/shares/recipient`). Tous le retrouvent dans « Partagés avec moi » (`GET /api/shares/mine`). Le propriétaire d'une autre instance peut copier des photos chez lui si le téléchargement est autorisé ([Partage entre instances](architecture.md#partage-entre-instances), homelab#461) |
 | Lien secret | facultatif, jeton long ; mot de passe (6 caractères au moins) et date d'expiration facultatifs |
 | Téléchargement | JPEG en pleine taille ; jamais les RAW ni les originaux ; refusé par défaut |
 | Lieu exact | « masqué » : plus de coordonnées GPS, ni dans les réponses ni dans les fichiers servis (copie sans GPS) |
@@ -77,7 +77,7 @@ de l'instance et, en option, à qui connaît un **lien secret** (Partages, menu 
 Une consultation en lecture seule, limitée au partage, sans la navigation de l'application. Les adresses sont dans
 [Interface](interface.md#galerie-de-partage).
 
-- **Compte nommé** : « Mes partages » dans la barre du haut.
+- **Compte nommé** : « Partagés avec moi » dans la barre du haut, quelle que soit son instance.
 - **Lien secret** : aucun compte. L'adresse garde le jeton, un favori ou un rechargement rouvre le partage (mot de passe
   redemandé s'il y en a un) ; une ouverture expirée est renouvelée toute seule.
 - **Dossiers** (arborescence, fil d'Ariane, sous-dossiers, mosaïque, tri, taille), **années** puis mois (y compris
