@@ -8,8 +8,13 @@ import "./auth.css";
 
 interface Ctx {
   user: Me;
-  /** Peut modifier la bibliothèque (admin). Le serveur vérifie chaque requête : l'interface ne fait que masquer. */
+  /** Peut importer et modifier (opérateur, propriétaire). Le serveur vérifie chaque requête : l'interface ne fait que
+   * masquer. */
   canEdit: boolean;
+  /** Propriétaire de l'instance : en plus, les utilisateurs et les partages. */
+  isOwner: boolean;
+  /** Nom de l'instance ; aucun dans la console. */
+  instance: string | null;
   /** Des e-mails peuvent partir du serveur : invitation, lien de mot de passe. */
   mail: boolean;
   logout: () => Promise<void>;
@@ -28,7 +33,7 @@ export function useCanEdit(): boolean {
   return useContext(AuthContext)?.canEdit ?? false;
 }
 
-type Phase = { name: "loading" } | { name: "out"; status: AuthStatus | null } | { name: "in"; user: Me; mail: boolean };
+type Phase = { name: "loading" } | { name: "out"; status: AuthStatus | null } | { name: "in"; user: Me; instance: string | null; mail: boolean };
 
 const NO_ACCOUNTS =
   "Ce serveur n'a encore aucune photothèque. La première, avec son propriétaire, est créée par le gestionnaire du serveur, depuis la console de gestion des instances.";
@@ -40,14 +45,14 @@ interface GateProps {
 }
 
 /** Porte de l'application (et de la console, avec son badge) : connexion, mot de passe temporaire à remplacer, puis
- * l'application selon le profil. */
+ * l'application selon le rôle. */
 export function AuthGate({ children, badge, noAccounts = NO_ACCOUNTS }: GateProps) {
   const [phase, setPhase] = useState<Phase>({ name: "loading" });
 
   const refresh = useCallback(async () => {
     try {
       const s = await auth.status();
-      setPhase(s.authenticated && s.user ? { name: "in", user: s.user, mail: s.mail } : { name: "out", status: s });
+      setPhase(s.authenticated && s.user ? { name: "in", user: s.user, instance: s.instance, mail: s.mail } : { name: "out", status: s });
     } catch {
       setPhase({ name: "out", status: null });
     }
@@ -72,7 +77,12 @@ export function AuthGate({ children, badge, noAccounts = NO_ACCOUNTS }: GateProp
   }, [refresh]);
 
   const value = useMemo<Ctx | null>(
-    () => (phase.name === "in" ? { user: phase.user, canEdit: phase.user.profile === "admin", mail: phase.mail, logout } : null),
+    () => {
+      if (phase.name !== "in") return null;
+      const { user, instance, mail } = phase;
+      const isOwner = user.profile === "owner";
+      return { user, isOwner, canEdit: isOwner || user.profile === "operator", instance, mail, logout };
+    },
     [phase, logout],
   );
 

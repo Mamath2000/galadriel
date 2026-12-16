@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Account } from "./auth/Account";
 import { Accounts } from "./auth/Accounts";
+import { ROLE_LABEL } from "./auth/api";
 import { useAuth } from "./auth/AuthProvider";
 import { Export } from "./atelier/Export";
 import { GroupReview } from "./atelier/GroupReview";
@@ -22,26 +23,41 @@ import { ShareForm } from "./shares/ShareForm";
 import { Shares } from "./shares/Shares";
 import { href, useRoute, type Route } from "./router";
 import { MyShares } from "./gallery/MyShares";
-import { shares } from "./shares/api";
 import { SlideshowProvider } from "./library/Slideshow";
 
-const VIEWS: { label: string; route: Route; match: Route["name"][] }[] = [
+type View = { label: string; route: Route; match: Route["name"][] };
+const ATELIER_VIEW: View = {
+  label: "Atelier",
+  route: { name: "atelier" },
+  match: ["atelier", "atelier-lot", "atelier-edit", "atelier-group", "atelier-review", "atelier-export"],
+};
+const VIEWS: View[] = [
   { label: "Explorer", route: { name: "years" }, match: ["years", "year"] },
   { label: "Chronologie", route: { name: "timeline" }, match: ["timeline"] },
   { label: "Dossiers", route: { name: "folders" }, match: ["folders", "folder"] },
   { label: "Albums", route: { name: "albums" }, match: ["albums", "album"] },
-  { label: "Atelier", route: { name: "atelier" }, match: ["atelier", "atelier-lot", "atelier-edit", "atelier-group", "atelier-review", "atelier-export"] },
+  ATELIER_VIEW,
 ];
-const SHARES_VIEW = { label: "Partages", route: { name: "shares" } as Route, match: ["shares", "share-form"] as Route["name"][] };
-const ADMIN_VIEW = { label: "Administration", route: { name: "accounts" } as Route, match: ["accounts"] as Route["name"][] };
+const SHARES_VIEW: View = { label: "Partages", route: { name: "shares" }, match: ["shares", "share-form"] };
+const SETTINGS_VIEW: View = { label: "Réglages", route: { name: "accounts" }, match: ["accounts"] };
 
-const MY_SHARES_VIEW = { label: "Mes partages", route: { name: "my-shares" } as Route, match: ["my-shares"] as Route["name"][] };
+const MY_SHARES_VIEW: View = { label: "Mes partages", route: { name: "my-shares" }, match: ["my-shares"] };
+/** Écrans du seul propriétaire. */
+const OWNER_ROUTES: Route["name"][] = ["shares", "share-form", "accounts"];
+
+/** À qui un écran est réservé, si ce n'est pas à ce compte. */
+function reservedTo(route: Route, canEdit: boolean, isOwner: boolean): string | null {
+  if (!isOwner && OWNER_ROUTES.includes(route.name)) return "au propriétaire de la photothèque";
+  if (!canEdit && (route.name.startsWith("atelier") || route.name === "history")) return "au propriétaire et aux opérateurs";
+  return null;
+}
 
 export default function App() {
   const route = useRoute();
-  const { user, canEdit, logout } = useAuth();
-  // l'Atelier et l'Administration sont réservés aux administrateurs (le serveur le vérifie aussi)
-  const views = canEdit ? [...VIEWS, SHARES_VIEW, ADMIN_VIEW] : [...VIEWS.filter((v) => v.label !== "Atelier"), MY_SHARES_VIEW];
+  const { user, canEdit, isOwner, instance, logout } = useAuth();
+  // selon le rôle : l'Atelier demande de pouvoir éditer, Partages et Réglages sont au propriétaire (le serveur vérifie aussi)
+  const views = [...VIEWS.filter((v) => canEdit || v !== ATELIER_VIEW), ...(isOwner ? [SHARES_VIEW, SETTINGS_VIEW] : [MY_SHARES_VIEW])];
+  const reserved = reservedTo(route, canEdit, isOwner);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [scan, setScan] = useState<ScanStatus | null>(null);
   const [version, setVersion] = useState(0); // incrémenté après un scan : les vues rechargent leurs données
@@ -75,16 +91,6 @@ export default function App() {
     return () => window.clearInterval(poll.current);
   }, [refresh, watch]);
 
-  // Un lecteur sans périmètre propre mais avec des partages arrive sur « Mes partages » (homelab#428).
-  const nothingOfItsOwn = !canEdit && summary?.total === 0 && route.name === "years";
-  useEffect(() => {
-    if (!nothingOfItsOwn) return;
-    shares
-      .mine()
-      .then((m) => m.length && location.replace(href({ name: "my-shares" })))
-      .catch(() => {});
-  }, [nothingOfItsOwn]);
-
   const startScan = async () => {
     try {
       setScan(await library.scan());
@@ -111,6 +117,7 @@ export default function App() {
           </svg>
           Galadriel
         </a>
+        {instance && <span className="instance-name" title="Votre photothèque"><span aria-hidden="true">{[...instance][0]?.toUpperCase()}</span>{instance}</span>}
         <nav className="views" aria-label="Vues">
           {views.map((v) => (
             <a key={v.label} href={href(v.route)} aria-current={v.match.includes(route.name) ? "page" : undefined}>
@@ -143,7 +150,7 @@ export default function App() {
         </form>
         <div className="user-menu">
           <a className="who" href={href({ name: "account" })} title="Mon compte" aria-current={route.name === "account" ? "page" : undefined}>
-            {user.name || user.username}
+            {user.name || user.username} · {ROLE_LABEL[user.profile]}
           </a>
           <button className="btn small" onClick={logout}>
             Déconnexion
@@ -151,9 +158,9 @@ export default function App() {
         </div>
       </header>
 
-      {!canEdit && (route.name.startsWith("atelier") || route.name === "accounts" || route.name === "history" || route.name === "shares" || route.name === "share-form") ? (
+      {reserved ? (
         <main className="page">
-          <div className="notice">Cette page est réservée aux administrateurs.</div>
+          <div className="notice">Cette page est réservée {reserved}.</div>
         </main>
       ) : route.name === "my-shares" ? (
         <MyShares />
@@ -170,12 +177,11 @@ export default function App() {
           <Account />
         </main>
       ) : route.name === "accounts" ? (
-        <main className="page auth-page wide">
+        <main className="page">
           <div className="page-head">
             <div>
-              <div className="crumb">Administration</div>
-              <h1>Comptes</h1>
-              <div className="sub">Les lecteurs consultent la bibliothèque sans pouvoir la modifier. Les administrateurs peuvent tout faire.</div>
+              <div className="crumb">Réglages{instance ? ` de ${instance}` : ""}</div>
+              <h1>Utilisateurs</h1>
             </div>
           </div>
           <Accounts />
@@ -205,11 +211,10 @@ export default function App() {
             {error && <p className="error">{error}</p>}
             {!canEdit && summary?.total === 0 && (
               <p className="viewer-empty" role="status">
-                Aucune photo ne vous est ouverte pour l'instant. L'administrateur choisit les dossiers et les tags que ce
-                compte peut voir, ou vous ouvre un partage.
+                La photothèque est vide pour l'instant : les photos apparaîtront ici dès leur import.
               </p>
             )}
-            <Page route={route} version={version} onScan={startScan} onChanged={changed} />
+            <Page route={route} version={version} onScan={canEdit ? startScan : undefined} onChanged={changed} />
           </main>
         </div>
       )}
@@ -219,7 +224,7 @@ export default function App() {
   );
 }
 
-function Page({ route, version, onScan, onChanged }: { route: Route; version: number; onScan: () => void; onChanged: () => void }) {
+function Page({ route, version, onScan, onChanged }: { route: Route; version: number; onScan?: () => void; onChanged: () => void }) {
   switch (route.name) {
     case "years":
       return <YearsView version={version} onScan={onScan} />;

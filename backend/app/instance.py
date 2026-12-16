@@ -24,7 +24,6 @@ from .geo.recent import RecentPlaces
 from .library import Scanner
 from .library.job import ScanJob, ScanSlots
 from .library.ops import LibraryOps
-from .library.scope import Scopes
 from .library.writer import write_lock
 
 
@@ -108,7 +107,6 @@ class Instance:
             trash_days=trash_days,
             reindex=lambda rels: self.scanner().index_files(rels),
         )
-        self.scopes = Scopes(db)
         self.atelier = Atelier(paths.atelier)
         self.previews = Previews(paths.atelier_previews)
         self.plan_run = PlanRun(self.atelier, db, paths.library, paths.archive, paths.thumbs, self.previews)
@@ -139,8 +137,7 @@ class Instance:
     def forget_user(self, user_id: int) -> None:
         """Un compte de la base commune a été supprimé : ce qui le désigne ici disparaît (pas de clé étrangère entre
         les deux bases)."""
-        from .db.models import ShareUser, UserScope
+        from .db.models import ShareUser
 
         with self.db.session() as s:
-            s.query(UserScope).filter(UserScope.user_id == user_id).delete()
             s.query(ShareUser).filter(ShareUser.user_id == user_id).delete()

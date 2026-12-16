@@ -53,7 +53,7 @@ def operations(app, instance_id: str = INSTANCE) -> set[tuple[str, str]]:
     return front_operations(app) | instance_operations(app, instance_id)
 
 
-def authed(app, profile: str = "admin", username: str | None = None, instance: str = INSTANCE) -> TestClient:
+def authed(app, profile: str = "owner", username: str | None = None, instance: str = INSTANCE) -> TestClient:
     """Client de test connecté : compte de l'instance créé dans la base commune (sans mot de passe temporaire),
     cookie de session posé."""
     username = username or f"test-{profile}"

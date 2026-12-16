@@ -13,7 +13,7 @@ export function ShareForm({ id, folder }: { id?: string; folder?: number }) {
   const { mail } = useAuth();
   const [folders, setFolders] = useState<FolderInfo[]>([]);
   const [tags, setTags] = useState<TagInfo[]>([]);
-  const [viewers, setViewers] = useState<Me[]>([]);
+  const [people, setPeople] = useState<Me[]>([]);
   const [loaded, setLoaded] = useState(id === undefined);
   const [existing, setExisting] = useState<Share | null>(null);
 
@@ -37,11 +37,11 @@ export function ShareForm({ id, folder }: { id?: string; folder?: number }) {
   const [done, setDone] = useState(false);
 
   useEffect(() => {
-    Promise.all([library.folders(), library.tags(), shares.viewers(), id !== undefined ? shares.get(id) : Promise.resolve(null)])
+    Promise.all([library.folders(), library.tags(), shares.people(), id !== undefined ? shares.get(id) : Promise.resolve(null)])
       .then(([f, t, v, s]) => {
         setFolders(f);
         setTags(t);
-        setViewers(v);
+        setPeople(v);
         if (s) {
           setExisting(s);
           setName(s.name);
@@ -184,10 +184,10 @@ export function ShareForm({ id, folder }: { id?: string; folder?: number }) {
           <fieldset>
             <legend>3 · Qui peut voir</legend>
             <div className="share-people-pick">
-              <span className="scope-label">Personnes (comptes « lecteur »)</span>
+              <span className="scope-label">Personnes de cette photothèque</span>
               <div className="scope-chips">
                 {users.map((uid) => {
-                  const u = viewers.find((v) => v.id === uid);
+                  const u = people.find((v) => v.id === uid);
                   return (
                     <span key={uid} className="scope-chip">{u ? u.name || u.username : `compte ${uid}`}
                       <button type="button" aria-label={`Retirer ${u?.username ?? uid}`} onClick={() => setUsers(users.filter((x) => x !== uid))}>×</button></span>
@@ -197,9 +197,9 @@ export function ShareForm({ id, folder }: { id?: string; folder?: number }) {
               </div>
               <select aria-label="Ajouter une personne" value="" onChange={(e) => e.target.value && setUsers([...users, Number(e.target.value)])}>
                 <option value="">+ ajouter une personne…</option>
-                {viewers.filter((v) => !users.includes(v.id)).map((v) => <option key={v.id} value={v.id}>{v.name || v.username}</option>)}
+                {people.filter((v) => !users.includes(v.id)).map((v) => <option key={v.id} value={v.id}>{v.name || v.username}</option>)}
               </select>
-              <span className="hint">Chaque personne se connecte avec son compte et ne voit que ses partages.{mail && " Elle est prévenue par e-mail si elle a une adresse."} Les comptes se créent dans Administration.</span>
+              <span className="hint">Elles voient déjà toute la photothèque : un partage leur met cette sélection en avant, dans « Mes partages ».{mail && " Elles sont prévenues par e-mail si elles ont une adresse."} Pour quelqu'un d'extérieur, utilisez le lien secret.</span>
             </div>
 
             {id === undefined ? (

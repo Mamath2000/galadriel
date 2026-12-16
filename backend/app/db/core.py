@@ -39,10 +39,11 @@ class InstanceRecord(CoreBase):
 
 
 class UserProfile(enum.StrEnum):
-    """Rôle dans l'instance. Propriétaire, opérateur et lecteur viennent avec homelab#460."""
+    """Rôle dans l'instance (homelab#460) ; ce qu'il permet est dans `auth/policy.py`."""
 
-    ADMIN = "admin"
-    VIEWER = "viewer"
+    OWNER = "owner"  # propriétaire : tout, dont les utilisateurs et les partages
+    OPERATOR = "operator"  # opérateur : import, édition, albums, corbeille
+    READER = "reader"  # lecteur : consultation
 
 
 class User(CoreBase):

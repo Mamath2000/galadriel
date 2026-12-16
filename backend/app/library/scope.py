@@ -1,11 +1,11 @@
-"""Ce qu'un compte voit de la bibliothèque (homelab#417), et ce qu'un partage ouvre (homelab#426, #427).
+"""Ce qu'un partage ouvre de la bibliothèque (homelab#426, #427). Un compte de l'instance, lui, la voit en entier, quel
+que soit son rôle (homelab#460) : pour n'en montrer qu'une partie, on fait un partage.
 
 Le filtre est appliqué **côté serveur** à chaque requête qui touche des photos : listes, comptes (années, mois,
-dossiers, tags), recherche, albums, détail, miniature, image. Une photo hors périmètre n'est ni listée ni comptée ni
+dossiers, tags), recherche, détail, miniature, image. Une photo hors périmètre n'est ni listée ni comptée ni
 atteignable en devinant son identifiant (404, comme si elle n'existait pas).
 
-Périmètre = les photos de certains dossiers (sous-dossiers compris) **et** celles qui portent certains tags. Un
-administrateur voit tout ; un viewer sans aucun dossier ni tag ne voit rien.
+Périmètre = les photos de certains dossiers (sous-dossiers compris) **et** celles qui portent certains tags.
 """
 
 from __future__ import annotations
@@ -16,9 +16,7 @@ from fastapi import Request
 from sqlalchemy import and_, exists, false, or_, select
 from sqlalchemy.orm import Session, aliased
 
-from ..db import Database
-from ..db.core import User, UserProfile
-from ..db.models import Folder, Photo, PhotoTag, UserScope
+from ..db.models import Folder, Photo, PhotoTag
 
 
 def _like_escape(text: str) -> str:
@@ -90,28 +88,10 @@ class Scope:
 EVERYTHING = Scope()
 
 
-class Scopes:
-    """Périmètre d'un compte, lu en base à chaque requête (un changement vaut tout de suite)."""
-
-    def __init__(self, db: Database):
-        self.db = db
-
-    def of_user(self, user: User | None) -> Scope:
-        if user is None:
-            return Scope(restricted=True)  # personne : rien (ne devrait pas arriver, la garde exige une session)
-        if user.profile is not UserProfile.VIEWER:
-            return EVERYTHING
-        with self.db.session() as s:
-            rows = s.execute(select(UserScope.folder_id, UserScope.tag_id).where(UserScope.user_id == user.id)).all()
-        return Scope(
-            restricted=True,
-            folder_ids=tuple(sorted(f for f, _ in rows if f is not None)),
-            tag_ids=tuple(sorted(t for _, t in rows if t is not None)),
-        )
-
-    def for_request(self, request: Request) -> Scope:
-        """Le périmètre de la requête : celui d'un partage ouvert (posé par sa garde), sinon celui du compte."""
-        shared = getattr(request.state, "scope", None)
-        if shared is not None:
-            return shared
-        return self.of_user(getattr(request.state, "user", None))
+def request_scope(request: Request) -> Scope:
+    """Le périmètre de la requête : celui d'un partage ouvert (posé par sa garde), sinon toute la bibliothèque pour un
+    compte de l'instance, et rien pour personne (la garde exige déjà une session)."""
+    shared = getattr(request.state, "scope", None)
+    if shared is not None:
+        return shared
+    return EVERYTHING if getattr(request.state, "user", None) is not None else Scope(restricted=True)

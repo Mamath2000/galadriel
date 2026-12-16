@@ -1,4 +1,4 @@
-"""API des opérations sur les fichiers de la bibliothèque : `/api/library/ops*` (admin, voir auth/policy.py).
+"""API des opérations sur les fichiers de la bibliothèque : `/api/library/ops*` (opérateur, voir auth/policy.py).
 
 Toujours en deux temps dans l'interface : `preview` (ce qui sera fait, collisions, rien n'est modifié), puis
 l'exécution.

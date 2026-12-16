@@ -27,7 +27,7 @@ navigateur fonctionne.
 | Regrouper | `#/atelier/regrouper` | Affecter les photos vérifiées aux groupes |
 | Revoir un groupe | `#/atelier/groupe/<id>` | Modifier l'ordre, les métadonnées et les tags |
 | Exécuter le plan | `#/atelier/exporter[/<id>]` | Prévisualiser puis exporter un groupe ou tous les groupes prêts |
-| Mes partages | `#/mes-partages` | Les partages ouverts au compte (viewers) : voir [Galerie de partage](#galerie-de-partage) |
+| Mes partages | `#/mes-partages` | Les partages ouverts au compte (opérateurs et lecteurs) : voir [Galerie de partage](#galerie-de-partage) |
 
 La colonne de gauche donne le nombre de photos, de favoris et de photos sans date, les albums, et le bouton
 **Mettre à jour l'index** (scan de la bibliothèque, avec sa progression).
@@ -59,7 +59,7 @@ l'arborescence ; mosaïque sur 3 colonnes.
   (5 crans), tri par date ou par nom, réglages mémorisés dans le navigateur.
 - **Sélection** : case en haut à gauche de chaque photo (Maj+clic : toute la plage), puis barre d'actions :
   **Ajouter un tag**, **Déplacer vers…**, **Supprimer…** (corbeille), Tout sélectionner, Désélectionner.
-- **Dossier ▾** (admin) : dater et localiser tout le dossier, nouveau sous-dossier, renommer, déplacer, fusionner, changer
+- **Dossier ▾** (opérateur, propriétaire) : dater et localiser tout le dossier, nouveau sous-dossier, renommer, déplacer, fusionner, changer
   l'ordre des photos, historique du dossier, supprimer. Voir [Organiser la bibliothèque](bibliotheque.md#organiser-la-bibliothèque).
 
 Un tag a un nom et une catégorie (thème, personne, lieu) ; un tag existant proposé à la saisie reprend sa catégorie.
@@ -96,7 +96,7 @@ le dossier de la photo).
   la photo, frise des mois de son année avec son mois en évidence (« mois inconnu » pour une date à l'année).
 - **Écran tactile** : balayage vers la gauche (suivante) ou la droite (précédente).
 - **Clavier** : ← et → (photo précédente / suivante), Échap (fermer), F (favori).
-- **Modifier la photo** (crayon, administrateurs) : éditeur plein écran. Rotation (quarts de tour, demi-tour) et
+- **Modifier la photo** (crayon, opérateur et propriétaire) : éditeur plein écran. Rotation (quarts de tour, demi-tour) et
   miroirs par l'**orientation EXIF**, sans toucher aux pixels (JPEG et TIFF sans XMP annexe) ; date à sa précision
   (année, mois, jour, heure), lieu et coordonnées, description, tags. Rien n'est écrit avant **Enregistrer** (« Fermer sans
   enregistrer » demande confirmation s'il y a des changements) ; **Ctrl+Z** annule la dernière rotation ou le dernier
@@ -118,7 +118,7 @@ Le **favori** (étoile) reste dans la base, sauvegardé par l'export JSON ([Base
 ## Diaporama
 
 Bouton **Présentation** d'un dossier (bibliothèque et galerie de partage : ses photos, sous-dossiers compris) ou de la
-visionneuse (administrateurs et galeries de partage : la liste affichée, à partir de la photo en cours). Il couvre la
+visionneuse (opérateur, propriétaire et galeries de partage : la liste affichée, à partir de la photo en cours). Il couvre la
 fenêtre, en plein écran quand le navigateur le permet.
 
 | Réglage | Choix |

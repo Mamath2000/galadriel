@@ -114,7 +114,7 @@ MIN = 60.0
 
 class LoginLimits:
     """Connexion : un compte depuis un client (l'attaque ordinaire), un client sur tous les comptes, un compte depuis
-    tous les clients (rotation d'adresses). Le dernier ne fait que ralentir : personne ne verrouille l'admin dehors."""
+    tous les clients (rotation d'adresses). Le dernier ne fait que ralentir : personne n'est verrouillé dehors."""
 
     def __init__(self, now: Callable[[], float] = time.monotonic):
         self.pair = FailureLimiter(free=5, base_delay=2, max_delay=15 * MIN, window=15 * MIN, now=now)

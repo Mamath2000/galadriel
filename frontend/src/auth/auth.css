@@ -3,11 +3,11 @@
 .auth-card { width: 100%; max-width: 380px; padding: 28px; border: 1px solid var(--line-2); border-radius: 14px; background: var(--card); display: flex; flex-direction: column; gap: 14px; color: var(--text); }
 .auth-brand { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 16px; }
 .auth-card h1 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
-.auth-card label, .auth-form label, .acc-new label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; color: var(--text-2); }
-.auth-card input, .auth-form input, .acc-new input, .acc-table input {
+.auth-card label, .auth-form label { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; color: var(--text-2); }
+.auth-card input, .auth-form input, .acc-table input {
   height: 40px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line-3); background: var(--field); color: var(--text); font: inherit; font-size: 14px;
 }
-.auth-card input:focus-visible, .auth-form input:focus-visible, .acc-new input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.auth-card input:focus-visible, .auth-form input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .auth-card .btn.wide { width: 100%; justify-content: center; height: 42px; }
 .auth-card .notice { margin: 0; font-size: 13px; padding: 12px 14px; }
 .auth-card code { background: var(--field); padding: 1px 6px; border-radius: 5px; }
@@ -21,15 +21,12 @@
 .auth-form { display: flex; flex-direction: column; gap: 14px; max-width: 420px; }
 .auth-form .hint, .acc-table .hint, .temp-pw .hint, .sessions .hint { font-size: 12px; color: var(--muted); line-height: 1.4; font-weight: 400; }
 .auth-page { max-width: 760px; }
-.auth-page.wide { max-width: 1000px; }
 .auth-page .sub { color: var(--muted); font-size: 14px; line-height: 1.5; max-width: 640px; margin: 0 0 18px; }
 .acc-block { margin: 0 0 28px; }
 .acc-block h2 { margin: 0 0 12px; font-size: 18px; }
 .sessions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; max-width: 640px; }
 .sessions li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 14px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--card); font-size: 14px; }
 .accounts { display: flex; flex-direction: column; gap: 18px; }
-.acc-new { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; padding: 16px; border: 1px solid var(--line-2); border-radius: 12px; background: var(--card); }
-.acc-new label { flex: 1 1 180px; }
 .acc-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .acc-table th { text-align: left; padding: 8px 10px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
 .acc-table td { padding: 10px; border-top: 1px solid var(--line); vertical-align: middle; }
@@ -44,20 +41,41 @@
 .temp-pw code { margin-left: 8px; padding: 3px 9px; border-radius: 6px; background: var(--bg); font-size: 15px; letter-spacing: .03em; user-select: all; }
 .temp-pw .row { display: flex; gap: 8px; }
 .user-menu { display: flex; align-items: center; gap: 8px; flex: none; font-size: 13px; }
-.user-menu .who { color: var(--text-2); max-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.user-menu .who { color: var(--text-2); max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .user-menu .who:hover { color: var(--accent); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-/* Périmètre de visibilité d'un viewer (homelab#417) */
-.scope-editor { display: flex; flex-direction: column; gap: 14px; padding: 16px 18px; margin: 4px 0 10px; border: 1px solid var(--line-3); border-radius: 12px; background: var(--card); }
-.scope-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.scope-head h3 { margin: 0; font-size: 16px; }
+/* Dossiers et tags choisis pour un partage */
 .scope-group { display: flex; flex-direction: column; gap: 8px; }
 .scope-label { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
 .scope-chips { display: flex; flex-wrap: wrap; gap: 6px; min-height: 28px; align-items: center; }
 .scope-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 6px 5px 12px; border-radius: 14px; background: var(--active); font-size: 13px; }
 .scope-chip button { width: 18px; height: 18px; border-radius: 50%; border: 0; background: var(--line-3); color: var(--text-2); cursor: pointer; font-size: 12px; line-height: 1; padding: 0; }
 .scope-group select { max-width: 420px; height: 36px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--line-3); background: var(--card); color: var(--text); font: inherit; font-size: 14px; }
-.scope-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; border-top: 1px solid var(--line); padding-top: 12px; }
-.scope-visible { font-size: 14px; color: var(--text-2); }
 .viewer-empty { margin: 16px 0; padding: 14px 16px; border-radius: 12px; border: 1px dashed var(--line-3); color: var(--text-2); font-size: 14px; line-height: 1.5; }
+
+/* Nom de l'instance dans la barre du haut : affiché, il ne se change pas (un compte = une instance) */
+.instance-name { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px 0 6px; border-radius: 8px; background: var(--field); font-size: 14px; font-weight: 600; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
+.instance-name > span { width: 20px; height: 20px; flex: none; border-radius: 6px; background: var(--accent-bg); color: var(--accent); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; }
+
+/* Réglages › Utilisateurs (maquette 20) : la liste, et l'invitation à côté */
+.acc-layout { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+.acc-list { flex: 999 1 720px; min-width: 0; border: 1px solid var(--line-2); border-radius: 14px; background: var(--card); overflow-x: auto; }
+.acc-count { margin: 0; padding: 14px 18px; border-bottom: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+.acc-list .acc-table th, .acc-list .acc-table td { padding-left: 18px; padding-right: 18px; }
+.acc-badge.is-operator { background: #1c2633; color: #9cc3f0; font-weight: 600; }
+.acc-state { font-size: 13px; }
+.acc-state.is-on { color: #7fd1a0; }
+.acc-state.is-wait { color: var(--accent); }
+.acc-invite { flex: 1 1 340px; max-width: 460px; box-sizing: border-box; padding: 22px; border: 1px solid var(--line-2); border-radius: 14px; background: var(--card); display: flex; flex-direction: column; gap: 14px; }
+.acc-invite h2 { margin: 0; font-size: 20px; }
+.acc-invite label.f { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; color: var(--text-2); }
+.acc-invite label.f input { height: 40px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line-3); background: var(--field); color: var(--text); font: inherit; font-size: 14px; }
+.acc-invite .hint { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; font-weight: 400; }
+.acc-invite .btn.primary { justify-content: center; height: 42px; }
+.acc-roles { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.acc-roles legend { padding: 0; margin-bottom: 8px; font-size: 13px; font-weight: 500; color: var(--text-2); }
+.acc-roles label { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid var(--line-3); border-radius: 10px; cursor: pointer; }
+.acc-roles label:has(input:checked) { border-color: var(--accent); background: var(--field); }
+.acc-roles input { margin-top: 3px; accent-color: var(--accent); }
+.acc-roles strong { display: block; font-size: 14px; font-weight: 600; }

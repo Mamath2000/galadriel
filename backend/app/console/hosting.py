@@ -149,7 +149,7 @@ class Hosting:
             if address and s.scalar(select(User.id).where(User.email == address)) is not None:
                 raise AuthError("email_taken", 409)
         record = self.registry.create(instance_id, name)
-        user, password = auth.create_user(username, owner_name, UserProfile.ADMIN.value, address, invite=invite)
+        user, password = auth.create_user(username, owner_name, UserProfile.OWNER.value, address, invite=invite)
         how = " invité par e-mail" if password is None else ""
         self.record(
             by, "instance_created", record.id, f"Instance « {record.name} » créée, propriétaire {username}{how}"
@@ -171,7 +171,7 @@ class Hosting:
     def _owner(self, instance_id: str, user_id: int) -> User:
         """Un propriétaire de l'instance. Les autres comptes sont l'affaire du propriétaire."""
         user = AuthService(self.core, instance_id).get_user(user_id)
-        if user.profile is not UserProfile.ADMIN:
+        if user.profile is not UserProfile.OWNER:
             raise AuthError("user_not_found", 404)
         return user
 
@@ -199,7 +199,7 @@ class Hosting:
         with self.core.session() as s:
             accounts = dict(s.execute(select(User.instance_id, func.count()).group_by(User.instance_id)).all())
             owners: dict[str, list[User]] = {}
-            for u in s.scalars(select(User).where(User.profile == UserProfile.ADMIN).order_by(User.id)):
+            for u in s.scalars(select(User).where(User.profile == UserProfile.OWNER).order_by(User.id)):
                 owners.setdefault(u.instance_id, []).append(u)
         measures = self.usage.get([r.id for r in records])
         disk = shutil.disk_usage(self.data)

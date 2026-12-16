@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { auth, authMessage, type SessionInfo } from "./api";
+import { auth, authMessage, ROLE_LABEL, type SessionInfo } from "./api";
 import { useAuth } from "./AuthProvider";
 import { PasswordForm } from "./PasswordForm";
 
-const PROFILE = { admin: "Administrateur", viewer: "Lecteur", manager: "Gestionnaire de la console" } as const;
 const when = (iso: string) => new Date(iso + "Z").toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
 
 /** Mon compte : identité, mot de passe, sessions ouvertes. */
@@ -34,7 +33,7 @@ export function Account() {
           <div className="crumb">Mon compte</div>
           <h1>{user.name || user.username}</h1>
           <div className="sub">
-            {user.username} · {PROFILE[user.profile]}
+            {user.username} · {ROLE_LABEL[user.profile]}
           </div>
         </div>
         <button className="btn" onClick={logout}>Déconnexion</button>

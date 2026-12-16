@@ -45,7 +45,7 @@ def test_the_front_app_has_no_route_of_an_instance(app):
 
 def test_unclassified_route_is_refused_to_everyone():
     assert level_of("GET", "/api/inconnue") is None
-    for profile in ("admin", "viewer"):
+    for profile in ("owner", "operator", "reader", "admin"):
         assert authorize(profile, "GET", "/api/inconnue") is False
 
 
@@ -68,34 +68,55 @@ def test_anonymous_gets_401_everywhere_except_the_public_routes(app):
             assert r.status_code == 401, (method, pattern, r.status_code)
 
 
-def test_viewer_reads_the_library_and_is_refused_everything_else(app):
-    viewer = authed(app, "viewer")
+LEVELS = {
+    "reader": ("public", "session", "shared", "reader"),
+    "operator": ("public", "session", "shared", "reader", "operator"),
+    "owner": ("public", "session", "shared", "reader", "operator", "owner"),
+}
+
+
+@pytest.mark.parametrize("role", LEVELS)
+def test_each_role_reaches_its_routes_and_is_refused_the_others(app, role):
+    client = authed(app, role)
     for method, pattern in sorted(operations(app) - {LOGOUT}):
-        level = ROUTES[(method, pattern)]
-        r = viewer.request(method, concrete(pattern))
-        if level in ("public", "session", "viewer", "shared"):
+        r = client.request(method, concrete(pattern))
+        if ROUTES[(method, pattern)] in LEVELS[role]:
             assert r.status_code not in (401, 403), (method, pattern, r.status_code)
         else:
             assert r.status_code == 403, (method, pattern, r.status_code)
 
 
-def test_admin_can_reach_every_route(app):
-    admin = authed(app, "admin")
-    for method, pattern in sorted(operations(app)):
-        if (method, pattern) == LOGOUT:
-            continue
-        r = admin.request(method, concrete(pattern))
-        assert r.status_code not in (401, 403), (method, pattern, r.status_code)
+def test_what_separates_the_three_roles():
+    """Ce que dit docs/comptes.md, écrit en clair : une route mal classée se voit ici."""
+    everyone, editors, owner = {"reader", "operator", "owner"}, {"operator", "owner"}, {"owner"}
+    for who, method, pattern in (
+        (everyone, "GET", "/api/library/photos/{uid}/image"),
+        (everyone, "GET", "/api/library/albums"),
+        (everyone, "GET", "/api/shares/mine"),
+        (editors, "GET", "/api/library/photos/{uid}/original"),
+        (editors, "PATCH", "/api/library/photos/{uid}"),
+        (editors, "POST", "/api/library/albums"),
+        (editors, "POST", "/api/library/ops"),  # dont la mise à la corbeille
+        (editors, "POST", "/api/library/ops/{op_id}/undo"),  # dont la restauration
+        (editors, "POST", "/api/atelier/execute"),
+        (owner, "GET", "/api/users"),
+        (owner, "PATCH", "/api/users/{user_id}"),
+        (owner, "GET", "/api/shares"),
+        (owner, "POST", "/api/shares"),
+    ):
+        assert {r for r in LEVELS if authorize(r, method, pattern)} == who, (method, pattern)
 
 
 def test_no_route_manages_instances(app):
     """La gestion des instances appartient à la console, une autre application : Galadriel n'en a aucune route."""
     assert not [p for _, p in operations(app) if "instance" in p or "console" in p]
-    assert authorize("superadmin", "GET", "/api/users") is False
+    for unknown in ("superadmin", "admin", "viewer", "manager", ""):
+        assert authorize(unknown, "GET", "/api/users") is False
+        assert authorize(unknown, "GET", "/api/library/photos") is False
 
 
 def test_originals_and_the_atelier_are_not_for_viewers(app):
-    viewer = authed(app, "viewer")
+    viewer = authed(app, "reader")
     assert viewer.get("/api/library/photos/abc/original").status_code == 403
     assert viewer.get("/api/atelier/lots").status_code == 403
     assert viewer.patch("/api/library/photos/abc", json={}).status_code == 403

@@ -1,13 +1,13 @@
 """Partages (homelab#426, #427) : des dossiers et / ou des tags ouverts en lecture seule à des comptes nommés et, en
 option, à qui connaît un lien secret.
 
-- `/api/shares/*` (admin) : créer, modifier, lister avec statut, révoquer, lien secret ;
+- `/api/shares/*` (propriétaire) : créer, modifier, lister avec statut, révoquer, lien secret ;
 - `/api/shares/mine` : les partages ouverts au compte connecté ;
 - `/api/shared/open` : ouvre un lien secret (jeton et mot de passe dans le **corps** de la requête, jamais dans une
   adresse : le lien est `/#/partage/<jeton>`, la partie après `#` n'est jamais envoyée au serveur ni journalisée) ;
 - `/api/shared/{id}/*` : la consultation (`library.api` en lecture seule) limitée au périmètre du partage.
 
-Accès à un partage = administrateur (aperçu), ou compte nommé du partage, ou cookie d'un lien secret encore valable.
+Accès à un partage = propriétaire (aperçu), ou compte nommé du partage, ou cookie d'un lien secret encore valable.
 Un partage désactivé, expiré ou supprimé coupe tout de suite : les contrôles se font à chaque requête.
 Le jeton du lien n'est jamais gardé (seulement son empreinte) et n'apparaît ni dans les journaux ni dans l'audit.
 """
@@ -185,13 +185,13 @@ class Shares:
         """Dépendance des routes `/api/shared/{share_id}/*` : vérifie l'accès et pose le périmètre de la requête."""
         now = utcnow()
         user: User | None = getattr(request.state, "user", None)
-        admin = user is not None and user.profile is UserProfile.ADMIN
+        owner = user is not None and user.profile is UserProfile.OWNER
         audit: tuple[str, str, int] | None = None
         with self.db.session() as s:
             share = share_of(s, share_id)
             if share is None:
                 raise HTTPException(404, "partage introuvable")
-            if not admin:
+            if not owner:
                 if status_of(share, now) != "active":
                     raise HTTPException(404, "partage introuvable")
                 allowed = user is not None and s.get(ShareUser, (share.id, user.id)) is not None
@@ -205,7 +205,7 @@ class Shares:
                 if share.last_access_at is None or now - share.last_access_at >= TOUCH_EVERY:
                     audit = self._touch(share, now, user.username if allowed and user else None)
             request.state.scope = _scope(share)
-            request.state.share = {"id": share.uid, "name": share.name, "admin_preview": admin}
+            request.state.share = {"id": share.uid, "name": share.name, "owner_preview": owner}
         if audit:  # hors de la session : l'audit écrit dans sa propre transaction
             record(self.db, audit[0], "access", audit[1], audit[2])
 
@@ -278,7 +278,7 @@ class Shares:
             "expires_on": _on(share.expires_at),
         }
 
-    # --- description pour l'administration --------------------------------------------------------------------------
+    # --- description pour le propriétaire --------------------------------------------------------------------------
     def describe(self, s, share: Share, now: datetime) -> dict:
         scope = _scope(share)
         cond = scope.where(s)
@@ -348,10 +348,10 @@ def create_link_router(candidates: Callable[[], list[Shares]], settings: Setting
 
 
 def create_router(shares: Shares) -> tuple[APIRouter, APIRouter]:
-    """Deux routeurs de l'instance : administration (`/api/shares`) et ce que voit le destinataire
+    """Deux routeurs de l'instance : gestion (`/api/shares`, propriétaire) et ce que voit le destinataire
     (`/api/shared/{id}/info`, protégé par `shares.guard`)."""
     db = shares.db
-    admin = APIRouter(tags=["partages"])
+    manage = APIRouter(tags=["partages"])
     shared = APIRouter(tags=["partages"])
 
     def actor(request: Request) -> str | None:
@@ -370,9 +370,9 @@ def create_router(shares: Shares) -> tuple[APIRouter, APIRouter]:
             raise HTTPException(422, "dossier inconnu")
         if set(s.scalars(select(Tag.id).where(Tag.id.in_(tags)))) != set(tags):
             raise HTTPException(422, "tag inconnu")
-        ok = {u.id for u in shares.auth.users(users) if u.profile is UserProfile.VIEWER}
+        ok = {u.id for u in shares.auth.users(users) if u.profile is not UserProfile.OWNER}
         if ok != set(users):
-            raise HTTPException(422, "seuls les comptes viewer peuvent recevoir un partage")
+            raise HTTPException(422, "seuls les opérateurs et les lecteurs de l'instance peuvent recevoir un partage")
 
     def set_scope(share: Share, folders: list[int], tags: list[int], users: list[int]) -> None:
         if not folders and not tags:
@@ -391,14 +391,14 @@ def create_router(shares: Shares) -> tuple[APIRouter, APIRouter]:
         share.secret_expires_at = _end_of_day(_parse_day(body.expires_on, "expiration du lien"))
         return token
 
-    @admin.get("/api/shares")
+    @manage.get("/api/shares")
     def list_shares():
         now = utcnow()
         with db.session() as s:
             rows = list(s.scalars(select(Share).order_by(Share.created_at.desc(), Share.id.desc())))
             return [shares.describe(s, x, now) for x in rows]
 
-    @admin.get("/api/shares/mine")
+    @manage.get("/api/shares/mine")
     def mine(request: Request):
         """Les partages ouverts à ce compte (actifs, non expirés), pour sa page d'accueil de partage."""
         user = request.state.user
@@ -415,7 +415,7 @@ def create_router(shares: Shares) -> tuple[APIRouter, APIRouter]:
                 out.append({**shares.public_info(x), "photos": photos, "cover": cover})
         return out
 
-    @admin.post("/api/shares/preview")
+    @manage.post("/api/shares/preview")
     def preview(body: PreviewBody):
         """Ce qu'ouvrirait ce périmètre : nombre de photos, couvertures, lieux et coordonnées, sans date."""
         scope = Scope(
@@ -437,7 +437,7 @@ def create_router(shares: Shares) -> tuple[APIRouter, APIRouter]:
                 "undated": n(Photo.year.is_(None)),
             }
 
-    @admin.post("/api/shares", status_code=201)
+    @manage.post("/api/shares", status_code=201)
     def create(body: ShareBody, request: Request):
         now = utcnow()
         with db.session() as s:
@@ -463,12 +463,12 @@ def create_router(shares: Shares) -> tuple[APIRouter, APIRouter]:
         # Le jeton n'est rendu qu'ici (jamais relisible) ; le lien est `<adresse du site>/#/partage/<jeton>`.
         return {**out, "link_token": token}
 
-    @admin.get("/api/shares/{share_id}")
+    @manage.get("/api/shares/{share_id}")
     def get_share(share_id: str):
         with db.session() as s:
             return shares.describe(s, load(s, share_id), utcnow())
 
-    @admin.patch("/api/shares/{share_id}")
+    @manage.patch("/api/shares/{share_id}")
     def update(share_id: str, body: SharePatch, request: Request):
         now = utcnow()
         given = body.model_fields_set
@@ -509,7 +509,7 @@ def create_router(shares: Shares) -> tuple[APIRouter, APIRouter]:
         record(db, actor(request), "share", f"Partage modifié : « {out['name']} » ({what})", row_id)
         return out
 
-    @admin.delete("/api/shares/{share_id}")
+    @manage.delete("/api/shares/{share_id}")
     def revoke(share_id: str, request: Request):
         """Révocation : le partage disparaît, avec ses accès, son lien et les ouvertures en cours. Immédiat."""
         with db.session() as s:
@@ -519,7 +519,7 @@ def create_router(shares: Shares) -> tuple[APIRouter, APIRouter]:
         record(db, actor(request), "share", f"Partage révoqué : « {name} »", row_id)
         return {"ok": True}
 
-    @admin.post("/api/shares/{share_id}/secret")
+    @manage.post("/api/shares/{share_id}/secret")
     def rotate_secret(share_id: str, body: SecretBody, request: Request):
         """(Re)crée le lien secret : l'ancien cesse de marcher et les ouvertures en cours se ferment."""
         with db.session() as s:
@@ -532,7 +532,7 @@ def create_router(shares: Shares) -> tuple[APIRouter, APIRouter]:
         record(db, actor(request), "share", f"Lien secret créé pour « {name} »", row_id)
         return {"link_token": token, "secret": secret}
 
-    @admin.delete("/api/shares/{share_id}/secret")
+    @manage.delete("/api/shares/{share_id}/secret")
     def drop_secret(share_id: str, request: Request):
         with db.session() as s:
             share = load(s, share_id)
@@ -548,7 +548,7 @@ def create_router(shares: Shares) -> tuple[APIRouter, APIRouter]:
         with db.session() as s:
             share = load(s, share_id)
             out = shares.public_info(share)
-        out["admin_preview"] = request.state.share["admin_preview"]
+        out["owner_preview"] = request.state.share["owner_preview"]
         return out
 
-    return admin, shared
+    return manage, shared

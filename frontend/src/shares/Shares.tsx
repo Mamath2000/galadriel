@@ -56,7 +56,7 @@ export function LinkReveal({ token, onClose }: { token: string; onClose: () => v
   );
 }
 
-/** Partages en cours (admin) : périmètre, accès, dernier accès, expiration, statut ; modifier, désactiver, révoquer. */
+/** Partages en cours (propriétaire) : périmètre, accès, dernier accès, expiration, statut ; modifier, désactiver, révoquer. */
 export function Shares() {
   const [list, setList] = useState<Share[] | null>(null);
   const [filter, setFilter] = useState<ShareStatus | "all">("all");

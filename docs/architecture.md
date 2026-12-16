@@ -47,10 +47,11 @@ route de gestion des instances.
 
 | Rôle | Droits |
 |---|---|
-| Propriétaire | tout : import, édition, tags, albums, partages, corbeille, utilisateurs de l'instance |
-| Opérateur | import dans l'atelier, dates, lieux, tags, édition ; ni utilisateurs ni partages |
-| Lecteur | consultation et diaporama |
+| Propriétaire | tout, dont les utilisateurs de l'instance et les partages |
+| Opérateur | import dans l'atelier, dates, lieux, tags, albums, édition, dossiers, corbeille ; ni utilisateurs ni partages |
+| Lecteur | consultation de toute la bibliothèque et diaporama |
 
+- Pas de périmètre par compte : pour ne montrer qu'une partie des photos, on fait un partage. Détails : [Comptes](comptes.md#rôles).
 - La **boîte d'arrivée** appartient au propriétaire (Syncthing, un dossier par instance).
 - Les droits restent vérifiés par le serveur, route par route (`auth/policy.py`) ; l'interface ne fait que masquer.
 
@@ -109,7 +110,7 @@ d'atteindre une autre instance, et il n'y a pas de filtre à ne pas oublier. Co�
 | le reste | l'interface |
 
 - **L'aiguillage (`app/hub.py`) ne donne aucun droit** : l'application de l'instance vérifie de nouveau la session, avec un
-  service de comptes qui ne connaît que les siens, puis le profil (`auth/policy.py`).
+  service de comptes qui ne connaît que les siens, puis le rôle (`auth/policy.py`).
 - **Ouverture** : toutes les instances au démarrage (migrations sous verrou de fichier, opérations interrompues défaites),
   puis à la demande celles que la console crée ensuite. Une instance en panne répond `503` à ses comptes sans gêner les
   autres, avec un nouvel essai toutes les 10 secondes. Un dossier d'instance absent n'est jamais recréé vide.
@@ -174,7 +175,7 @@ branche sur la couche d'accès aux fichiers de l'instance. homelab#465 à #468.
 | Base commune et console | homelab#457 | fait : base commune, base GeoNames, base par instance, console (web et ligne de commande). Les sauvegardes s'y ajouteront avec homelab#462 |
 | E-mails | homelab#458 | fait : file d'envoi, invitation, mot de passe oublié, partage reçu (même instance), alertes de connexion et de mot de passe. L'alerte de double authentification viendra avec homelab#419, celles de sauvegarde (modèle prêt) avec homelab#462, les partages entre instances avec homelab#461 |
 | Plusieurs instances étanches | homelab#459 | fait : un processus, une application par instance, test d'étanchéité |
-| Rôles propriétaire, opérateur, lecteur | homelab#460 | à faire |
+| Rôles propriétaire, opérateur, lecteur | homelab#460 | fait : droits par rôle, Réglages › Utilisateurs, périmètres des comptes retirés |
 | Partage entre instances | homelab#461 | à faire |
 | Sauvegarde PBS | homelab#462 | à faire |
 | Exposition et sécurité | homelab#463 | à faire |

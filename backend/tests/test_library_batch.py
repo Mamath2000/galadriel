@@ -148,7 +148,7 @@ def test_used_places_are_suggested_most_frequent_first(app):
 
 
 def test_viewer_cannot_edit_but_can_read_the_queue(app):
-    c = authed(app, "viewer")
+    c = authed(app, "reader")
     assert c.get("/api/library/undated").status_code == 200
     assert c.get("/api/library/places").status_code == 403
     assert c.post("/api/library/edit", json={"uids": ["x"], "date": "1980"}).status_code == 403

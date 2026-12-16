@@ -215,27 +215,6 @@ class Favorite(Base):
     photo: Mapped[Photo] = relationship(back_populates="favorite")
 
 
-class UserScope(Base):
-    """Périmètre de visibilité d'un compte `viewer` (homelab#417) : un dossier (sous-dossiers compris) ou un tag.
-
-    Un viewer voit les photos de ses dossiers **et** celles de ses tags ; sans aucune ligne, il ne voit rien.
-    Disparaît avec le dossier ou le tag (clés étrangères) et avec le compte (`Instance.forget_user`) : le périmètre
-    ne s'élargit jamais tout seul.
-    """
-
-    __tablename__ = "user_scope"
-    __table_args__ = (
-        CheckConstraint("(folder_id IS NULL) <> (tag_id IS NULL)", name="folder_xor_tag"),
-        UniqueConstraint("user_id", "folder_id", name="uq_user_scope_user_folder"),
-        UniqueConstraint("user_id", "tag_id", name="uq_user_scope_user_tag"),
-    )
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True)
-    user_id: Mapped[int] = mapped_column(Integer, index=True)  # compte de la base commune
-    folder_id: Mapped[int | None] = mapped_column(ForeignKey("folder.id", ondelete="CASCADE"))
-    tag_id: Mapped[int | None] = mapped_column(ForeignKey("tag.id", ondelete="CASCADE"))
-
-
 class Share(Base):
     """Partage (homelab#426, #427) : des dossiers et / ou des tags ouverts, en lecture seule, à des comptes nommés
     et, en option, à qui connaît un lien secret. Le jeton du lien n'est jamais gardé : seulement son empreinte."""

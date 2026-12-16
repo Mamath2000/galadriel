@@ -1,7 +1,14 @@
 import { call, json } from "../library/api";
 
-/** Profil d'un compte dans une instance. */
-export type Profile = "admin" | "viewer";
+/** Rôle d'un compte dans son instance (homelab#460) : propriétaire, opérateur, lecteur. */
+export type Profile = "owner" | "operator" | "reader";
+
+export const ROLE_LABEL: Record<Profile | "manager", string> = {
+  owner: "Propriétaire",
+  operator: "Opérateur",
+  reader: "Lecteur",
+  manager: "Gestionnaire de la console",
+};
 
 export interface Me {
   id: number;
@@ -15,7 +22,7 @@ export interface Me {
   last_login_at: string | null;
 }
 
-/** Un compte de l'instance, tel que le voit son administrateur. */
+/** Un compte de l'instance, tel que le voit son propriétaire. */
 export type InstanceAccount = Me & { profile: Profile; activated: boolean };
 
 /** Ce que montre la page d'un lien reçu par e-mail. */
@@ -27,17 +34,10 @@ export interface LinkInfo {
   profile: Profile;
 }
 
-/** Périmètre de visibilité d'un viewer (homelab#417) : ses dossiers (sous-dossiers compris) et ses tags. */
-export interface ScopeInfo {
-  restricted: boolean;
-  folders: { id: number; rel_path: string; name: string; count: number }[];
-  tags: { id: number; name: string; category: string; count: number }[];
-  visible: number; // photos qu'il voit
-}
-
 export interface AuthStatus {
   authenticated: boolean;
   user: Me | null;
+  instance: string | null; // nom de l'instance du compte connecté
   no_accounts: boolean;
   cookie_secure: boolean;
   mail: boolean; // des e-mails peuvent partir
@@ -87,12 +87,6 @@ export const auth = {
   useLink: (token: string, password: string) => coded<Me>("/api/auth/link/password", json("POST", { token, password })),
   sessions: () => call<SessionInfo[]>("/api/account/sessions"),
   closeSession: (id: string) => coded<{ ok: true }>(`/api/account/sessions/${id}`, { method: "DELETE" }),
-  scope: {
-    get: (userId: number) => call<ScopeInfo>(`/api/users/${userId}/scope`),
-    put: (userId: number, folders: number[], tags: number[]) =>
-      coded<ScopeInfo>(`/api/users/${userId}/scope`, json("PUT", { folders, tags })),
-    mine: () => call<{ restricted: boolean; visible: number | null }>("/api/account/scope"),
-  },
   users: {
     list: () => call<InstanceAccount[]>("/api/users"),
     create: (body: { username: string; name?: string; email?: string; profile: Profile }) =>
@@ -113,17 +107,19 @@ const MESSAGES: Record<string, string> = {
   password_same_as_username: "Le mot de passe ne peut pas être l'identifiant.",
   username_taken: "Cet identifiant existe déjà.",
   email_taken: "Cette adresse e-mail est déjà utilisée par un compte.",
+  email_elsewhere:
+    "Cette personne a déjà un compte dans une autre photothèque de ce serveur, et un compte n'en ouvre qu'une : faites-lui un partage plutôt qu'une invitation.",
   invalid_email: "Adresse e-mail invalide.",
   invalid_link: "Ce lien a expiré, a déjà servi ou n'est plus valable.",
   no_email: "Aucune adresse e-mail enregistrée.",
   mail_disabled: "L'envoi des e-mails n'est pas réglé sur ce serveur.",
   invalid_username: "Identifiant invalide : 2 à 64 caractères, lettres minuscules, chiffres, . _ @ -",
-  invalid_profile: "Profil invalide.",
-  last_admin: "Il faut garder au moins un administrateur.",
+  invalid_profile: "Rôle invalide.",
+  last_owner: "Il faut garder au moins un propriétaire.",
   cannot_delete_self: "Vous ne pouvez pas supprimer votre propre compte.",
   user_not_found: "Compte introuvable.",
   session_not_found: "Session introuvable.",
-  forbidden: "Action non autorisée pour votre profil.",
+  forbidden: "Action non autorisée pour votre rôle.",
   unauthorized: "Session expirée : reconnectez-vous.",
   cross_site: "Requête refusée (autre site).",
 };

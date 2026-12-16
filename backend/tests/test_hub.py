@@ -34,7 +34,7 @@ def test_the_app_starts_without_any_instance(tmp_path):
 
 def test_an_instance_created_while_running_is_served_at_once(app, settings):
     make_instance(settings, "nouvelle")  # ce que fait la console, dans un autre processus
-    assert authed(app, "admin", "eve", instance="nouvelle").get("/api/library/summary").json()["total"] == 0
+    assert authed(app, "owner", "eve", instance="nouvelle").get("/api/library/summary").json()["total"] == 0
 
 
 def test_one_broken_instance_does_not_stop_the_others(settings, monkeypatch):
@@ -43,7 +43,7 @@ def test_one_broken_instance_does_not_stop_the_others(settings, monkeypatch):
     broken.database.write_bytes(b"pas une base SQLite" * 100)
     app = create_app(settings)
     assert authed(app).get("/api/library/summary").status_code == 200
-    victim = authed(app, "admin", "victime", instance="cassee")
+    victim = authed(app, "owner", "victime", instance="cassee")
     r = victim.get("/api/library/summary")
     assert r.status_code == 503 and r.json()["detail"] == "instance_unavailable"
     assert victim.get("/api/auth/me").status_code == 200  # la session, elle, est dans la base commune

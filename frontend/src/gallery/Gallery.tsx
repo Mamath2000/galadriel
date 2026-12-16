@@ -121,7 +121,7 @@ function Shell({ info, base, account }: { info: PublicShare; base: string; accou
         </div>
       </header>
 
-      {info.admin_preview && <div className="gl-preview">Aperçu administrateur : voici ce que voient les destinataires.</div>}
+      {info.owner_preview && <div className="gl-preview">Aperçu du propriétaire : voici ce que voient les destinataires.</div>}
 
       <div className="body">
         {drawer && <button className="gl-backdrop" aria-label="Fermer le menu" onClick={() => setDrawer(false)} />}

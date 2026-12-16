@@ -105,7 +105,7 @@ def rows(app, model=Mail) -> list:
         return list(s.query(model).order_by(model.id))
 
 
-def add_user(app, username="sophie", email="sophie@example.org", profile="viewer", **extra) -> User:
+def add_user(app, username="sophie", email="sophie@example.org", profile="reader", **extra) -> User:
     """Compte déjà activé, avec un mot de passe choisi."""
     with app.state.core.session() as s:
         user = User(username=username, email=email, instance_id=INSTANCE, profile=profile,
@@ -120,7 +120,7 @@ def login(client, username="sophie", password=PASSWORD, agent="Mozilla/5.0 (X11;
 
 
 def invite(app, **body) -> dict:
-    body = {"username": "sophie", "name": "Sophie", "email": "sophie@example.org", "profile": "viewer", **body}
+    body = {"username": "sophie", "name": "Sophie", "email": "sophie@example.org", "profile": "reader", **body}
     r = authed(app).post("/api/users", json=body)
     assert r.status_code == 201, r.text
     return r.json()
@@ -162,7 +162,7 @@ def test_a_wrong_setting_is_named_and_disables_sending(change, named):
 @pytest.mark.parametrize("kind", sorted(KINDS))
 def test_every_template_escapes_what_people_typed(kind):
     evil = "<script>x</script>\r\nBcc: tout@le.monde"
-    context = Context(name=evil, username="sophie", url=URL, instance=evil, owner=True, link=f"{URL}/#/activation/x",
+    context = Context(name=evil, username="sophie", url=URL, instance=evil, role="owner", link=f"{URL}/#/activation/x",
                       params=dict.fromkeys(("by", "name", "detail", "browser", "ip", "when"), evil))  # fmt: skip
     subject, text, page = render(kind, context)
     assert "\n" not in subject and "\r" not in subject
@@ -195,7 +195,7 @@ def test_an_invited_person_chooses_their_password(app, anon, mailer, post):
 
     info = anon.post("/api/auth/link", json={"token": token}).json()
     assert info == {"activated": False, "username": "sophie", "name": "Sophie", "instance": "Instance test",
-                    "profile": "viewer"}  # fmt: skip
+                    "profile": "reader"}  # fmt: skip
     weak = anon.post("/api/auth/link/password", json={"token": token, "password": "court"})
     assert weak.status_code == 422 and weak.json()["detail"] == "password_too_short"
 
@@ -659,7 +659,7 @@ def test_the_console_invites_an_owner(manager, console, post, tmp_path):
     made = manager.post("/api/instances", json=body).json()
     assert made["temporary_password"] is None and made["owner"]["activated"] is False
     console.state.mailer.run()
-    assert "Famille Martin" in post.last and "créée pour vous" in post.last
+    assert "Famille Martin" in post.last and "comme propriétaire" in post.last
 
     galadriel = TestClient(create_app(Settings(data=tmp_path / "console")))
     r = galadriel.post("/api/auth/link/password", json={"token": post.token(), "password": NEW})

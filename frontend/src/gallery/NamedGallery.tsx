@@ -1,4 +1,4 @@
-/** Galerie d'un partage pour un compte connecté (destinataire nommé, ou aperçu d'un administrateur). */
+/** Galerie d'un partage pour un compte connecté (destinataire nommé, ou aperçu du propriétaire). */
 import { useEffect, useState } from "react";
 import { useAuth } from "../auth/AuthProvider";
 import { SHARE_UNAUTHORIZED, UNAUTHORIZED } from "../auth/http";

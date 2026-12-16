@@ -55,6 +55,11 @@ class Accounts(SessionService):
         if announce:
             enqueue(s, PASSWORD_CHANGED, user, {"when": when_text()})
 
+    def place(self, user: User) -> str | None:
+        """Nom affiché de l'instance du compte."""
+        with self.db.session() as s:
+            return s.scalar(select(InstanceRecord.name).where(InstanceRecord.id == user.instance_id))
+
     # --- liens reçus par e-mail (homelab#458) -----------------------------------------------------------------
 
     def forgot_password(self, email: str) -> None:
@@ -154,6 +159,12 @@ class AuthService(Accounts):
                 )
             )
 
+    def _check_email(self, s, email: str) -> None:
+        """Une adresse = un compte = une instance : à quelqu'un d'une autre instance, on fait un partage."""
+        found = s.scalar(select(User.instance_id).where(User.email == email))
+        if found is not None:
+            raise AuthError("email_taken" if found == self.instance else "email_elsewhere", 409)
+
     @staticmethod
     def _profile(profile: str) -> UserProfile:
         try:
@@ -182,8 +193,8 @@ class AuthService(Accounts):
         with self.db.session() as s:
             if s.scalar(select(User.id).where(User.username == username)) is not None:
                 raise AuthError("username_taken", 409)
-            if email and s.scalar(select(User.id).where(User.email == email)) is not None:
-                raise AuthError("email_taken", 409)
+            if email:
+                self._check_email(s, email)
             s.add(user)
             try:
                 s.flush()
@@ -204,31 +215,34 @@ class AuthService(Accounts):
                 raise AuthError("mail_disabled", 409)
             return user
 
-    def _admins(self, s) -> int:
+    def _owners(self, s) -> int:
         return (
             s.scalar(
                 select(func.count())
                 .select_from(User)
-                .where(User.instance_id == self.instance, User.profile == UserProfile.ADMIN)
+                .where(User.instance_id == self.instance, User.profile == UserProfile.OWNER)
             )
             or 0
         )
 
     def update_user(self, user_id: int, *, name=None, username=None, profile=None, email=None, acting: User) -> User:
-        with self.db.session() as s:
+        # sans écriture anticipée : un identifiant déjà pris se découvre au `flush` ci-dessous, pas dans une lecture
+        with self.db.session() as s, s.no_autoflush:
             user = self._mine(s, user_id)
             if name is not None:
                 user.name = name.strip() or None
             if username is not None:
                 user.username = self._clean_username(username)
             if email is not None and (address := self._clean_email(email)) != user.email:
+                if address:
+                    self._check_email(s, address)
                 user.email = address
                 links.revoke(s, user.id)  # l'ancienne adresse ne doit plus pouvoir ouvrir le compte
             if profile is not None:
                 new = self._profile(profile)
                 if new is not user.profile:
-                    if user.profile is UserProfile.ADMIN and self._admins(s) <= 1:
-                        raise AuthError("last_admin", 409)
+                    if user.profile is UserProfile.OWNER and self._owners(s) <= 1:
+                        raise AuthError("last_owner", 409)
                     user.profile = new
                     # changer de profil déconnecte : les droits d'une session ouverte ne doivent pas survivre
                     s.query(AuthSession).filter(AuthSession.user_id == user.id).delete()
@@ -243,8 +257,8 @@ class AuthService(Accounts):
             user = self._mine(s, user_id)
             if user.id == acting.id:
                 raise AuthError("cannot_delete_self", 409)
-            if user.profile is UserProfile.ADMIN and self._admins(s) <= 1:
-                raise AuthError("last_admin", 409)
+            if user.profile is UserProfile.OWNER and self._owners(s) <= 1:
+                raise AuthError("last_owner", 409)
             s.delete(user)
         if self.forget:
             self.forget(user_id)

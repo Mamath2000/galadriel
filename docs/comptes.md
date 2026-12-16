@@ -1,81 +1,74 @@
 ---
-title: Comptes et profils
-description: Console, profils admin / viewer, invitations et e-mails, mots de passe, sessions, limitation des tentatives et récupération
+title: Comptes et rôles
+description: Console, rôles propriétaire / opérateur / lecteur, invitations et e-mails, mots de passe, sessions, limitation des tentatives et récupération
 sidebar_position: 3
 ---
 
-# Comptes et profils
+# Comptes et rôles
 
 Reprise du fonctionnement de homelab-manager. **Un compte appartient à une seule instance** ([Architecture
 multi-instance](architecture.md#comptes-et-rôles)) : Galadriel ne voit que les comptes de l'instance qu'il sert, et un
 identifiant est unique sur tout le serveur. Toute l'API est protégée : sans session, chaque route répond `401`, sauf
 l'état de santé, la connexion, l'état de l'authentification et les liens (reçus par e-mail, ou de partage).
 
-## Profils
+## Rôles
 
-| Profil | Droits |
-|---|---|
-| `admin` | Tout : consultation, modification de la bibliothèque, Atelier d'import, fichiers d'origine, comptes |
-| `viewer` | Consultation seule de la bibliothèque (années, dossiers, albums, recherche, visionneuse). Ni modification, ni Atelier, ni fichiers d'origine, ni comptes |
+Un compte a **un seul rôle** dans son instance, choisi par le propriétaire. Chaque rôle a les droits du précédent :
+
+| Rôle | Valeur | Droits |
+|---|---|---|
+| Lecteur | `reader` | Consulter **toute** la bibliothèque (années, dossiers, albums, recherche, visionneuse) et lancer un diaporama |
+| Opérateur | `operator` | En plus : Atelier d'import, dates, lieux, tags et édition des photos, albums, favoris, dossiers (créer, renommer, déplacer, fusionner), **mise à la corbeille et restauration**, historique, indexation, fichiers d'origine |
+| Propriétaire | `owner` | En plus : utilisateurs de l'instance et partages |
+
+Une instance a au moins un propriétaire, et peut en avoir plusieurs.
 
 **Les droits sont vérifiés par le serveur sur chaque requête** : l'interface ne fait que masquer ce qui n'est pas autorisé.
 Chaque route de l'API est classée dans `backend/app/auth/policy.py` ; **tout ce qui n'est pas classé est refusé,
-administrateur compris**, et un test échoue tant qu'une route n'a pas de niveau.
+propriétaire compris**, et un test échoue tant qu'une route n'a pas de niveau.
 
-Un `viewer` ne voit que la bibliothèque en lecture, **et seulement ce qui lui est ouvert** : voir [Périmètre de
-visibilité](#périmètre-de-visibilité).
+**Il n'y a pas de réglage « ce compte ne voit que ces dossiers »** (il existait avant homelab#460) : pour ne montrer qu'une
+partie des photos, on fait un [partage](#partages).
 
-## Périmètre de visibilité
+### Utilisateurs de l'instance
 
-Un compte `viewer` reçoit, d'un administrateur, des **dossiers** (sous-dossiers compris) et / ou des **tags**
-(Administration › Comptes › **Périmètre**). Il voit les photos de ses dossiers **et** celles qui portent ses tags ; le
-reste n'existe pas pour lui. **Sans aucun dossier ni tag, il ne voit rien** (c'est le réglage par défaut d'un nouveau
-compte) ; un administrateur voit toujours tout. Le dossier racine ouvre toute la bibliothèque.
+**Réglages › Utilisateurs** (propriétaire) : liste des comptes avec leur rôle, leur dernière connexion et leur état, et
+invitation par e-mail. L'identifiant de connexion est proposé d'après l'adresse. Sans e-mail, un mot de passe temporaire est
+affiché une seule fois.
 
-Le filtre est appliqué **côté serveur**, à chaque requête qui touche des photos :
+**Un compte = une adresse = une instance.** Une adresse déjà utilisée dans une autre instance du serveur ne peut pas être
+invitée (`409 email_elsewhere`) : l'écran propose un partage à la place.
 
-| Ce qui est filtré | Comment |
+| Route (propriétaire) | Rôle |
 |---|---|
-| Listes de photos, chronologie, dossiers, albums, recherche | Seules les photos visibles ; les comptes (années, mois, dossiers, tags) ne comptent qu'elles |
-| Dossiers | Un dossier sans photo visible n'est pas listé ; ses parents le sont, comme chemin |
-| Tags | Seuls ceux de ses photos, comptés sur ses photos ; une règle d'album ne nomme pas un tag qu'il ne voit pas |
-| Albums | Seuls ceux qui contiennent au moins une photo visible |
-| Détail d'une photo, miniature, image | `404` hors périmètre, **même en devinant l'identifiant** (comme si la photo n'existait pas) |
-| Suggestions de recherche | Dossiers et tags de ses photos seulement |
-| Avancement du scan | Un viewer ne voit pas les chiffres de la bibliothèque, seulement « en cours » |
-
-Un changement de périmètre vaut **tout de suite**, sans nouvelle connexion. Le périmètre suit le dossier ou le tag qu'il
-nomme : si l'un disparaît de l'index, le périmètre se **réduit** (il ne s'élargit jamais tout seul). Chaque
-changement est inscrit à l'audit (table `audit_event`).
-
-| Route | Rôle |
-|---|---|
-| `GET` / `PUT /api/users/{id}/scope` (admin) | Lire / remplacer le périmètre d'un viewer : `{"folders": [ids], "tags": [ids]}` ; la réponse donne le nombre de photos visibles ; `409` pour un administrateur |
-| `GET /api/account/scope` | Pour l'interface : le compte est-il restreint, et combien de photos voit-il |
+| `GET` / `POST /api/users` | Lister / créer : `{"username", "name"?, "email"?, "profile"?}`, `profile` valant `reader` par défaut |
+| `PATCH` / `DELETE /api/users/{id}` | Modifier (dont le rôle, champ `profile`) / supprimer |
+| `POST /api/users/{id}/reset-password`, `…/send-link` | Mot de passe temporaire / lien par e-mail |
 
 ## Partages
 
-Un **partage** ouvre des dossiers (sous-dossiers compris) et / ou des tags **en lecture seule** à des comptes `viewer` nommés
-et, en option, à qui connaît un **lien secret** (Partages, menu du haut, administrateur seulement).
+Un **partage** ouvre des dossiers (sous-dossiers compris) et / ou des tags **en lecture seule** à des comptes nommés
+de l'instance et, en option, à qui connaît un **lien secret** (Partages, menu du haut, propriétaire seulement).
 
 | Réglage | Effet |
 |---|---|
 | Périmètre | dossiers **et** tags, au moins un ; aperçu du nombre de photos avant création |
-| Personnes | comptes `viewer` nommés ; chacun ne voit que ses partages (`GET /api/shares/mine`) |
+| Personnes | lecteurs et opérateurs de l'instance, qui en voient déjà toutes les photos : le partage leur met une sélection en avant, dans « Mes partages » (`GET /api/shares/mine`). Les comptes d'autres instances viendront avec homelab#461 |
 | Lien secret | facultatif, jeton long ; mot de passe (6 caractères au moins) et date d'expiration facultatifs |
 | Téléchargement | JPEG en pleine taille ; jamais les RAW ni les originaux ; refusé par défaut |
 | Lieu exact | « masqué » : plus de coordonnées GPS, ni dans les réponses ni dans les fichiers servis (copie sans GPS) |
-| Expiration, actif | l'expiration prend effet à la fin du jour choisi, à l'heure locale du serveur (`TZ`) ; un partage expiré ou désactivé ne s'ouvre plus ; l'administrateur peut toujours le consulter (aperçu) |
+| Expiration, actif | l'expiration prend effet à la fin du jour choisi, à l'heure locale du serveur (`TZ`) ; un partage expiré ou désactivé ne s'ouvre plus ; le propriétaire peut toujours le consulter (aperçu) |
 | Révoquer | supprime le partage, ses accès, son lien et les ouvertures en cours, tout de suite |
 
-- **Le périmètre d'un partage ouvre ses photos quel que soit le périmètre de compte de la personne** : un viewer sans
-  périmètre propre voit quand même ses partages.
+- **Le périmètre est appliqué par le serveur**, à chaque requête : ce qui est hors du partage n'est ni listé, ni compté, ni
+  suggéré, et répond `404` même en devinant un identifiant. Si un dossier ou un tag du partage disparaît de l'index, le
+  périmètre se **réduit** ; il ne s'élargit jamais tout seul.
 - **Le jeton du lien n'est jamais gardé** (seulement son empreinte), n'est montré qu'à la création ou au
   renouvellement, et n'apparaît ni dans les journaux ni dans l'audit : le lien est `/#/partage/<jeton>`, et la partie
   après `#` n'est jamais envoyée au serveur ; l'ouverture (`POST /api/shared/open`) le reçoit dans le corps.
   Un nouveau lien ou une suppression du lien ferme les ouvertures en cours. Les essais ratés sont limités par adresse.
 - La consultation d'un partage (`/api/shared/{id}/…`) est la même que celle de la bibliothèque, **sans ses routes d'écriture**,
-  sans albums ni favoris, limitée au périmètre du partage (`404` hors périmètre). Accès : administrateur, compte nommé,
+  sans albums ni favoris, limitée au périmètre du partage (`404` hors périmètre). Accès : propriétaire, compte nommé,
   ou cookie d'un lien secret encore valable, contrôlés à chaque requête.
 - Audit (table `audit_event`) : création, modification, révocation, lien, et accès (au plus un par heure et par partage).
 
@@ -84,14 +77,14 @@ et, en option, à qui connaît un **lien secret** (Partages, menu du haut, admin
 Une consultation en lecture seule, limitée au partage, sans la navigation de l'application. Les adresses sont dans
 [Interface](interface.md#galerie-de-partage).
 
-- **Compte nommé** : « Mes partages » dans la barre du haut ; un viewer sans périmètre propre y arrive directement.
+- **Compte nommé** : « Mes partages » dans la barre du haut.
 - **Lien secret** : aucun compte. L'adresse garde le jeton, un favori ou un rechargement rouvre le partage (mot de passe
   redemandé s'il y en a un) ; une ouverture expirée est renouvelée toute seule.
 - **Dossiers** (arborescence, fil d'Ariane, sous-dossiers, mosaïque, tri, taille), **années** puis mois (y compris
   « mois inconnu » et « sans date ») et **recherche**. Ni tags à parcourir, ni albums, ni favoris.
 - **Visionneuse** sans aucune modification : balayage ou flèches, **Télécharger** photo par photo si le partage
   l'autorise. Aucun chemin de fichier, RAW ni original ; lieu exact masqué si le partage le demande.
-- Le créateur du partage n'est jamais montré. Un administrateur ouvre l'aperçu avec **Voir la galerie** (écran Partages).
+- Le créateur du partage n'est jamais montré. Le propriétaire ouvre l'aperçu avec **Voir la galerie** (écran Partages).
 
 ## Console
 
@@ -114,7 +107,7 @@ docker compose run --rm console python -m app.console create-manager mathieu   #
 
 | Action | Effet |
 |---|---|
-| **Nouvelle instance** | Nom, identifiant (proposé d'après le nom, **figé** ensuite : c'est le nom du dossier), propriétaire. Crée l'arborescence, la base et le compte `admin`, puis l'invite par e-mail s'il a une adresse et que l'envoi est réglé ; sinon affiche son mot de passe temporaire une seule fois. Un refus ne laisse rien derrière lui |
+| **Nouvelle instance** | Nom, identifiant (proposé d'après le nom, **figé** ensuite : c'est le nom du dossier), propriétaire. Crée l'arborescence, la base et le compte propriétaire, puis l'invite par e-mail s'il a une adresse et que l'envoi est réglé ; sinon affiche son mot de passe temporaire une seule fois. Un refus ne laisse rien derrière lui |
 | **Renommer** | Change le nom affiché, jamais l'identifiant |
 | **Réinitialiser le mot de passe** | Au choix, un [lien par e-mail](#e-mails) ou un mot de passe temporaire pour un propriétaire (ce dernier ferme ses sessions). Les autres comptes sont l'affaire du propriétaire |
 
@@ -153,9 +146,9 @@ Les mêmes actions, dans le conteneur ou avec `make` :
 | `python -m app.console reset-manager <identifiant>` | `make manager-reset MANAGER=…` | Nouveau mot de passe temporaire d'un gestionnaire ; ses sessions sont fermées |
 | `python -m app.console create-instance <id> --owner <compte> [--name …] [--owner-name …] [--email …]` | `make instance-create ID=… OWNER=… [NAME=…] [EMAIL=…]` | Crée une instance et son propriétaire |
 | `python -m app.console list` | `make instance-list` | Instances du registre et nombre de comptes |
-| `python -m app.console reset-password <compte>` | `make account-reset ACCOUNT=…` | Nouveau mot de passe temporaire d'un compte d'instance, quel que soit son profil |
+| `python -m app.console reset-password <compte>` | `make account-reset ACCOUNT=…` | Nouveau mot de passe temporaire d'un compte d'instance, quel que soit son rôle |
 
-Le propriétaire crée ensuite les autres comptes depuis **Administration › Comptes**. Les identifiants de compte et les
+Le propriétaire crée ensuite les autres comptes depuis **Réglages › Utilisateurs**. Les identifiants de compte et les
 adresses e-mail sont uniques sur tout le serveur ; le numéro interne d'un compte supprimé n'est jamais réattribué (une
 trace oubliée dans une base d'instance ne passe pas à un nouveau compte).
 
@@ -166,7 +159,7 @@ Si l'envoi est [réglé](configuration.md#e-mails) et que le compte a une adress
 | E-mail | Quand | Effet |
 |---|---|---|
 | **Invitation** | création d'un compte avec une adresse | Le compte n'a pas de mot de passe et ne peut pas se connecter avant que la personne ait choisi le sien (lien valable **7 jours**) |
-| **Nouveau mot de passe** | « Mot de passe oublié » sur la page de connexion, ou **Réinitialiser › Envoyer un lien** par un administrateur | Lien valable **1 heure**. Le mot de passe actuel reste valable tant que le lien n'a pas servi ; ensuite toutes les sessions sont fermées |
+| **Nouveau mot de passe** | « Mot de passe oublié » sur la page de connexion, ou **Réinitialiser › Envoyer un lien** par le propriétaire | Lien valable **1 heure**. Le mot de passe actuel reste valable tant que le lien n'a pas servi ; ensuite toutes les sessions sont fermées |
 | **Partage reçu** | un partage actif est ouvert à un compte activé | Une seule fois par personne et par partage ; le lien mène à la galerie, avec connexion |
 | **Nouvelle connexion** | connexion depuis un navigateur que le compte n'a jamais utilisé, sauf la toute première | Donne la date, le navigateur et l'adresse IP |
 | **Mot de passe changé** | changement par la personne ou par un lien | Pas au remplacement d'un mot de passe temporaire |
@@ -186,13 +179,13 @@ Si l'envoi est [réglé](configuration.md#e-mails) et que le compte a une adress
 | `POST /api/auth/link` | `{"token"}` : à qui est ce lien ; ne le consomme pas ; `403 invalid_link` s'il est expiré ou a servi |
 | `POST /api/auth/link/password` | `{"token", "password"}` : définit le mot de passe, consomme le lien et connecte |
 
-`POST /api/users/{id}/send-link` (admin) envoie un lien ou une nouvelle invitation : `409 no_email` sans adresse,
+`POST /api/users/{id}/send-link` (propriétaire) envoie un lien ou une nouvelle invitation : `409 no_email` sans adresse,
 `409 mail_disabled` si l'envoi n'est pas réglé.
 
 ## Mots de passe
 
 Sans e-mail, créer un compte génère un mot de passe temporaire, affiché **une seule fois** avec un
-bouton pour le copier ; l'admin le transmet. **Réinitialiser** le propose toujours, à côté du lien par e-mail. À la connexion avec ce mot de passe, l'utilisateur doit en choisir un nouveau
+bouton pour le copier ; le propriétaire le transmet. **Réinitialiser** le propose toujours, à côté du lien par e-mail. À la connexion avec ce mot de passe, l'utilisateur doit en choisir un nouveau
 avant toute autre action. Une réinitialisation par mot de passe temporaire ferme aussi les sessions ouvertes du compte.
 
 Un mot de passe choisi par l'utilisateur doit :
@@ -206,7 +199,7 @@ Un mot de passe choisi par l'utilisateur doit :
 Ces règles ne s'appliquent qu'aux **nouveaux** mots de passe. Les mots de passe sont stockés en scrypt, jamais en clair.
 Changer son mot de passe ferme ses autres sessions.
 
-Garde-fous : on ne peut ni supprimer son propre compte, ni supprimer ou rétrograder le dernier `admin`. Changer le profil
+Garde-fous : on ne peut ni supprimer son propre compte, ni supprimer ou rétrograder le dernier propriétaire. Changer le rôle
 d'un compte le déconnecte. L'identifiant est toujours en minuscules (`Alice` et `alice` désignent le même compte).
 
 ## Sessions
@@ -228,7 +221,7 @@ Le serveur compte les **échecs** de connexion de trois façons :
 | un compte, toutes adresses confondues | 50 échecs en 1 h | ralentissement (2 s, doublé, 5 min au plus) |
 
 Un refus répond `429` avec l'en-tête `Retry-After`. Le dernier compteur ne fait que ralentir : un tiers qui tape de faux mots
-de passe ne peut pas bloquer durablement le compte d'un admin. Une adresse IPv6 compte pour son préfixe `/64`. Les compteurs
+de passe ne peut pas bloquer durablement le compte d'un propriétaire. Une adresse IPv6 compte pour son préfixe `/64`. Les compteurs
 sont en mémoire : **redémarrer l'application les remet à zéro**.
 
 ## Derrière un proxy inverse

@@ -1,19 +1,18 @@
-"""Droits par profil, décidés sur le motif de la route (`/api/library/photos/{uid}`), jamais sur l'adresse brute.
+"""Droits par rôle (homelab#460), décidés sur le motif de la route (`/api/library/photos/{uid}`), jamais sur l'adresse
+brute.
 
-**Tout ce qui n'est pas classé ici est refusé, administrateur compris** : une nouvelle route doit recevoir un niveau
+**Tout ce qui n'est pas classé ici est refusé, propriétaire compris** : une nouvelle route doit recevoir un niveau
 explicite, et `tests/test_auth_policy.py` échoue tant qu'une route de l'API n'est pas classée.
 
 Niveaux :
   public    sans session : santé, connexion, état de l'authentification, lien reçu par e-mail, lien de partage
   session   tout compte connecté : son compte, son mot de passe, ses sessions
-  shared    un partage : la garde du partage décide (compte nommé, administrateur ou cookie d'un lien secret)
-  viewer    lecture de la bibliothèque : `viewer` et `admin`
-  accounts  gestion des comptes de l'instance : `admin`
-  admin     tout le reste : `admin` seulement (écritures, atelier, originaux, modification et suppression de comptes)
+  shared    un partage : la garde du partage décide (compte nommé, propriétaire ou cookie d'un lien secret)
+  reader    consultation de la bibliothèque : tous les rôles
+  operator  écritures de la bibliothèque, albums, corbeille, originaux, atelier d'import : opérateur et propriétaire
+  owner     utilisateurs de l'instance et partages : propriétaire seulement
 
-Profils (rôles propriétaire, opérateur, lecteur : homelab#460) :
-  admin       tout ce qui est classé
-  viewer      lecture seule de la bibliothèque (consultation), ni atelier ni originaux ni comptes
+Chaque rôle a les droits du précédent : lecteur (`reader`), opérateur (`operator`), propriétaire (`owner`).
 
 La gestion des instances n'est pas ici : elle appartient à la console, une autre application (docs/architecture.md).
 """
@@ -22,7 +21,10 @@ from __future__ import annotations
 
 from typing import Literal
 
-Level = Literal["public", "session", "shared", "viewer", "accounts", "admin"]
+Level = Literal["public", "session", "shared", "reader", "operator", "owner"]
+
+# Rôles (`UserProfile`), du moins au plus de droits ; un rôle inconnu n'en a aucun.
+ROLES = ("reader", "operator", "owner")
 
 # (méthode, motif de route) -> niveau
 ROUTES: dict[tuple[str, str], Level] = {}
@@ -43,11 +45,9 @@ _add("session", "POST", "/api/auth/logout", "/api/account/password")
 _add("session", "GET", "/api/auth/me", "/api/account/sessions")
 _add("session", "DELETE", "/api/account/sessions/{session_id}")
 
-_add("session", "GET", "/api/account/scope")
-
 # Partages (homelab#426, #427). L'ouverture d'un lien secret est publique : le jeton est dans le corps, le mot de passe
 # et la limitation des essais sont contrôlés par la route. Les routes `/api/shared/{id}/*` laissent la garde du
-# partage décider (compte nommé, administrateur, cookie d'un lien) ; elles ne font que lire.
+# partage décider (compte nommé, propriétaire, cookie d'un lien) ; elles ne font que lire.
 _add("public", "POST", "/api/shared/open")
 _add(
     "shared",
@@ -71,21 +71,19 @@ _add(
         )
     ),
 )
-_add("viewer", "GET", "/api/shares/mine")
-_add("admin", "GET,POST", "/api/shares")
-_add("admin", "POST", "/api/shares/preview")
-_add("admin", "GET,PATCH,DELETE", "/api/shares/{share_id}")
-_add("admin", "POST,DELETE", "/api/shares/{share_id}/secret")
+_add("reader", "GET", "/api/shares/mine")
+_add("owner", "GET,POST", "/api/shares")
+_add("owner", "POST", "/api/shares/preview")
+_add("owner", "GET,PATCH,DELETE", "/api/shares/{share_id}")
+_add("owner", "POST,DELETE", "/api/shares/{share_id}/secret")
 
-_add("accounts", "GET,POST", "/api/users")
-_add("accounts", "POST", "/api/users/{user_id}/reset-password", "/api/users/{user_id}/send-link")
-_add("admin", "PATCH,DELETE", "/api/users/{user_id}")
-# Périmètre de visibilité d'un viewer (homelab#417).
-_add("admin", "GET,PUT", "/api/users/{user_id}/scope")
+_add("owner", "GET,POST", "/api/users")
+_add("owner", "POST", "/api/users/{user_id}/reset-password", "/api/users/{user_id}/send-link")
+_add("owner", "PATCH,DELETE", "/api/users/{user_id}")
 
-# Consultation : lecture seule, ouverte au viewer.
+# Consultation : lecture seule, ouverte à tous les rôles.
 _add(
-    "viewer",
+    "reader",
     "GET",
     "/api/library/albums",
     "/api/library/albums/{album_id}",
@@ -104,10 +102,10 @@ _add(
     "/api/library/undated",
 )
 
-# Écritures de la bibliothèque et fichiers d'origine : admin.
-_add("admin", "GET", "/api/library/photos/{uid}/original")
+# Écritures de la bibliothèque et fichiers d'origine : opérateur.
+_add("operator", "GET", "/api/library/photos/{uid}/original")
 _add(
-    "admin",
+    "operator",
     "POST",
     "/api/library/albums",
     "/api/library/albums/preview",
@@ -115,19 +113,19 @@ _add(
     "/api/library/tags/apply",
     "/api/library/edit",
 )
-_add("admin", "GET", "/api/library/places")
-_add("admin", "PUT,DELETE", "/api/library/albums/{album_id}")
-_add("admin", "PATCH", "/api/library/photos/{uid}")
-_add("admin", "PUT,DELETE", "/api/library/photos/{uid}/favorite")
+_add("operator", "GET", "/api/library/places")
+_add("operator", "PUT,DELETE", "/api/library/albums/{album_id}")
+_add("operator", "PATCH", "/api/library/photos/{uid}")
+_add("operator", "PUT,DELETE", "/api/library/photos/{uid}/favorite")
 
-# Opérations sur les fichiers (dossiers, ordre, corbeille, annulation) et leur journal : admin (homelab#421-423).
-_add("admin", "GET", "/api/library/ops")
-_add("admin", "POST", "/api/library/ops", "/api/library/ops/preview")
-_add("admin", "POST", "/api/library/ops/{op_id}/undo", "/api/library/ops/{op_id}/undo/preview")
+# Opérations sur les fichiers (dossiers, ordre, corbeille, annulation) et leur journal : opérateur (homelab#421-423).
+_add("operator", "GET", "/api/library/ops")
+_add("operator", "POST", "/api/library/ops", "/api/library/ops/preview")
+_add("operator", "POST", "/api/library/ops/{op_id}/undo", "/api/library/ops/{op_id}/undo/preview")
 
-# Atelier d'import : admin (il manipule les fichiers bruts de la boîte d'arrivée).
+# Atelier d'import : opérateur (il manipule les fichiers bruts de la boîte d'arrivée).
 _add(
-    "admin",
+    "operator",
     "GET",
     "/api/atelier/execute",
     "/api/atelier/execute/preview",
@@ -145,7 +143,7 @@ _add(
     "/api/atelier/tags",
 )
 _add(
-    "admin",
+    "operator",
     "POST",
     "/api/atelier/execute",
     "/api/atelier/groups",
@@ -156,9 +154,15 @@ _add(
     "/api/atelier/lots/{lid}/sort-by-date",
     "/api/atelier/photos/{uid}/detect",
 )
-_add("admin", "PATCH", "/api/atelier/groups/{gid}", "/api/atelier/photos/{uid}")
-_add("admin", "DELETE", "/api/atelier/groups/{gid}")
-_add("admin", "PUT", "/api/atelier/groups/{gid}/order", "/api/atelier/lots/{lid}/order", "/api/atelier/lots/{lid}/kind")
+_add("operator", "PATCH", "/api/atelier/groups/{gid}", "/api/atelier/photos/{uid}")
+_add("operator", "DELETE", "/api/atelier/groups/{gid}")
+_add(
+    "operator",
+    "PUT",
+    "/api/atelier/groups/{gid}/order",
+    "/api/atelier/lots/{lid}/order",
+    "/api/atelier/lots/{lid}/kind",
+)
 
 # Ce qu'un compte au mot de passe temporaire peut faire avant de le remplacer.
 ALLOWED_BEFORE_PASSWORD_CHANGE = {
@@ -180,8 +184,4 @@ def authorize(profile: str, method: str, route: str) -> bool:
         return False
     if level in ("public", "session", "shared"):
         return True
-    if level == "accounts":
-        return profile == "admin"
-    if level == "viewer":
-        return profile in ("admin", "viewer")
-    return profile == "admin"
+    return profile in ROLES and ROLES.index(profile) >= ROLES.index(level)

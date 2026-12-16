@@ -8,7 +8,7 @@ from sqlalchemy.dialects import postgresql, sqlite
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.schema import CreateIndex, CreateTable
 
-from app.db import Database, backup, queries
+from app.db import Database, backup, queries, sqlite_url
 from app.db.models import (
     Album,
     AlbumMatch,
@@ -109,6 +109,48 @@ def test_existing_shares_get_a_public_id_and_keep_their_scope(db):
         shares = s.scalars(select(Share)).all()
         assert len({x.uid for x in shares}) == 2 and all(len(x.uid) == 16 for x in shares)
         assert [len(x.people) for x in shares] == [1, 1]
+
+
+def test_roles_replace_profiles_without_losing_what_names_an_account(tmp_path):
+    """Migration 7b3e02c4d9a1 (homelab#460) : la table des comptes est recréée, leurs sessions restent."""
+    core = Database(sqlite_url(tmp_path / "core.db"), "core")
+    core.upgrade("142aa63f007a")
+    with core.engine.begin() as c:
+        c.execute(text("INSERT INTO instance (id, name) VALUES ('famille', 'Famille')"))
+        for i, profile in ((1, "admin"), (2, "viewer"), (9, "viewer")):
+            c.execute(
+                text("INSERT INTO \"user\" (id, username, instance_id, profile) VALUES (:i, :n, 'famille', :p)"),
+                {"i": i, "n": f"u{i}", "p": profile},
+            )
+        c.execute(
+            text(
+                "INSERT INTO auth_session (id, user_id, created_at, last_seen_at, expires_at, ends_at) "
+                "VALUES ('s', 1, :d, :d, :d, :d)"
+            ),
+            {"d": "2026-12-01 00:00:00"},
+        )
+        c.execute(text('DELETE FROM "user" WHERE id = 9'))
+    core.upgrade()
+    core.check()
+
+    def state():
+        with core.engine.begin() as c:
+            assert c.execute(text("PRAGMA foreign_keys")).scalar() == 1  # rétablies après les migrations
+            users = c.execute(text('SELECT id, profile FROM "user" ORDER BY id')).all()
+            return [tuple(u) for u in users], c.execute(text("SELECT user_id FROM auth_session")).scalars().all()
+
+    assert state() == ([(1, "owner"), (2, "reader")], [1])
+    with core.engine.begin() as c:  # le numéro d'un compte supprimé n'est pas réattribué
+        new = "INSERT INTO \"user\" (username, instance_id, profile) VALUES ('op', 'famille', 'operator') RETURNING id"
+        assert c.execute(text(new)).scalar() == 10
+    with pytest.raises(IntegrityError), core.engine.begin() as c:
+        c.execute(text("UPDATE \"user\" SET profile = 'admin'"))
+    core.downgrade("142aa63f007a")
+    assert state() == ([(1, "admin"), (2, "viewer"), (10, "viewer")], [1])  # opérateur : le profil le moins permissif
+    core.upgrade()
+    core.downgrade("base")
+    core.upgrade()
+    core.dispose()
 
 
 # --- date de prise de vue ------------------------------------------------------------------------------------------

@@ -430,7 +430,7 @@ def test_api_preview_run_history_and_undo(lib, settings):
     body = {"kind": "rename_folder", "folder": folder_id(lib, MONT), "name": "Alpes"}
     assert c.post("/api/library/ops/preview", json=body).json()["ok"]
     op = c.post("/api/library/ops", json=body).json()
-    assert op["status"] == "done" and op["user"] == "test-admin" and op["target_id"] == folder_id(lib, "1987/Alpes")
+    assert op["status"] == "done" and op["user"] == "test-owner" and op["target_id"] == folder_id(lib, "1987/Alpes")
     hist = c.get("/api/library/ops", params={"folder": folder_id(lib, "1987/Alpes")}).json()
     assert [h["id"] for h in hist] == [op["id"]]
     assert c.get("/api/library/ops", params={"folder": folder_id(lib, "vrac")}).json() == []
@@ -452,8 +452,18 @@ def test_api_direct_photos_of_a_folder(lib):
     assert [i["uid"] for i in got.json()["items"]] == want  # sans Sous/s1.jpg
 
 
-def test_history_is_admin_only(lib):
-    viewer = authed(lib, "viewer")
+def test_an_operator_bins_and_restores(lib):
+    operator = authed(lib, "operator")
+    target = folder_id(lib, "vrac")
+    r = operator.post("/api/library/ops", json={"kind": "delete_folder", "folder": target})
+    assert r.status_code == 200, r.text
+    assert operator.get("/api/library/ops").json()
+    assert operator.post(f"/api/library/ops/{r.json()['id']}/undo").status_code == 200
+    assert folder_id(lib, "vrac")
+
+
+def test_history_is_not_for_readers(lib):
+    viewer = authed(lib, "reader")
     assert viewer.get("/api/library/ops").status_code == 403
     assert viewer.post("/api/library/ops/preview", json={"kind": "delete_folder", "folder": 1}).status_code == 403
 

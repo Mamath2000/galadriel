@@ -22,7 +22,7 @@ from sqlalchemy import delete, func, select, update
 
 from ..auth.sessions import utcnow
 from ..db import Database
-from ..db.core import InstanceRecord, KnownBrowser, Mail, MailStatus, Manager, User, UserProfile
+from ..db.core import InstanceRecord, KnownBrowser, Mail, MailStatus, Manager, User
 from . import links
 from .config import MailSettings
 from .queue import set_enabled
@@ -293,7 +293,7 @@ class Mailer:
                     username=user.username,
                     url=self.settings.public_url,
                     instance=record.name if record else "",
-                    owner=user.profile is UserProfile.ADMIN,
+                    role=user.profile.value,
                     link=link,
                     params=mail.params,
                 )

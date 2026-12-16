@@ -58,7 +58,7 @@ export interface PublicShare {
   allow_download: boolean;
   hide_gps: boolean;
   expires_on: string | null;
-  admin_preview?: boolean;
+  owner_preview?: boolean;
 }
 
 export interface MineShare extends PublicShare {
@@ -107,7 +107,8 @@ export const shares = {
   rotateSecret: (id: string, body: SecretInput) =>
     coded<{ link_token: string; secret: Share["secret"] }>(`/api/shares/${id}/secret`, json("POST", body)),
   dropSecret: (id: string) => coded<{ ok: true }>(`/api/shares/${id}/secret`, { method: "DELETE" }),
-  viewers: async () => (await auth.users.list()).filter((u) => u.profile === "viewer"),
+  /** À qui ouvrir un partage : les comptes de l'instance, sauf les propriétaires. */
+  people: async () => (await auth.users.list()).filter((u) => u.profile !== "owner"),
   mine: () => call<MineShare[]>("/api/shares/mine"),
   openLink,
   info: (id: string) => call<PublicShare>(`/api/shared/${id}/info`),

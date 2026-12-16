@@ -179,15 +179,15 @@ l'[historique](#historique-annulation-et-corbeille) et **s'annule** (« Annuler 
 options séparent le lot en deux jeux de photos (par exemple dater toutes les photos mais ne remplacer le lieu que de
 certaines), il y a une écriture, donc une entrée d'historique, par jeu ; « Annuler » les défait dans l'ordre inverse.
 
-| Route (admin sauf indication) | Rôle |
+| Route (opérateur sauf indication) | Rôle |
 |---|---|
-| `GET /api/library/undated` (viewer) | File « À dater » : groupes par dossier, couverture, piste |
+| `GET /api/library/undated` (lecteur) | File « À dater » : groupes par dossier, couverture, piste |
 | `GET /api/library/places?q=` | Lieux déjà utilisés, avec leur nombre de photos |
 | `POST /api/library/edit` | `uids` ou `folder` (+ `direct`), `date` et / ou `place`, `keep_dates`, `keep_places` ; renvoie `op_ids` |
 
 ## Organiser la bibliothèque
 
-Depuis le menu **Dossier ▾** de l'écran Dossiers et la barre de sélection (admin seulement). Chaque opération passe
+Depuis le menu **Dossier ▾** de l'écran Dossiers et la barre de sélection (opérateur et propriétaire). Chaque opération passe
 par une fenêtre qui montre un **aperçu** (fichiers touchés, photos renommées, collisions) ; rien n'est modifié tant
 qu'on n'a pas confirmé, et l'exécution est refusée s'il y a la moindre collision.
 

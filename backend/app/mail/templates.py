@@ -26,7 +26,7 @@ class Context:
     username: str
     url: str  # adresse publique de Galadriel
     instance: str = ""  # nom de l'instance
-    owner: bool = False
+    role: str = "reader"  # rôle dans l'instance
     link: str = ""  # lien à usage unique (invitation, mot de passe)
     params: dict = field(default_factory=dict)
 
@@ -47,12 +47,12 @@ def one_line(value: object, limit: int = 120) -> str:
 
 
 def _invite(c: Context) -> Draft:
-    what = (
-        f"une photothèque « {c.instance} » a été créée pour vous. Vous pourrez y ranger, dater, taguer et partager vos "
-        "photos."
-        if c.owner
-        else f"la photothèque « {c.instance} » vous est ouverte en consultation."
-    )
+    what = {
+        "owner": f"la photothèque « {c.instance} » vous est ouverte comme propriétaire. Vous pourrez y ranger, dater, "
+        "taguer et partager les photos.",
+        "operator": f"la photothèque « {c.instance} » vous est ouverte comme opérateur. Vous pourrez y importer, "
+        "dater, taguer et ranger les photos.",
+    }.get(c.role, f"la photothèque « {c.instance} » vous est ouverte en consultation.")
     return Draft(
         subject="Votre invitation sur Galadriel",
         title="Votre invitation sur Galadriel",

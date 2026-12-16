@@ -67,6 +67,10 @@ class SessionService:
         """Conditions que doit remplir un compte pour exister ici."""
         return []
 
+    def place(self, user: Any) -> str | None:
+        """Nom de l'instance du compte ; aucun pour un gestionnaire de la console."""
+        return None
+
     def _password_set(self, s, user: Any, *, announce: bool) -> None:
         """Appelé, dans la même transaction, quand un mot de passe est défini. `announce` : par la personne elle-même,
         à la place d'un autre qu'elle avait choisi."""

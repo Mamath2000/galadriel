@@ -13,12 +13,12 @@ export type Route =
   | { name: "albums"; edit?: number | "new" }
   | { name: "album"; id: number }
   | { name: "history"; folder?: number; photo?: string } // historique des opérations, annulation, corbeille
-  | { name: "shares" } // partages en cours (admin)
+  | { name: "shares" } // partages en cours (propriétaire)
   | { name: "share-form"; id?: string; folder?: number } // créer (depuis un dossier) ou modifier un partage
   | { name: "my-shares" }
   | { name: "shared"; id: string } // galerie d'un partage : la suite de l'adresse est lue par la galerie
   | { name: "account" } // mon compte : mot de passe, sessions
-  | { name: "accounts" } // administration des comptes
+  | { name: "accounts" } // réglages : utilisateurs de l'instance
   | { name: "atelier" }
   | { name: "atelier-lot"; id: string } // trier : mosaïque du lot (sens, ordre, mise de côté)
   | { name: "atelier-edit"; id: string; n?: number } // retoucher, n : rang de la photo dans le lot (0, 1…)
@@ -53,7 +53,8 @@ export function parse(hash: string): Route {
     }
     case "compte":
       return { name: "account" };
-    case "administration":
+    case "reglages":
+    case "administration": // ancienne adresse
       return { name: "accounts" };
     case "a-dater":
       return { name: "undated" };
@@ -141,7 +142,7 @@ export function href(r: Route): string {
     case "account":
       return "#/compte";
     case "accounts":
-      return "#/administration/comptes";
+      return "#/reglages/utilisateurs";
     case "atelier":
       return "#/atelier";
     case "atelier-lot":

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { auth, authMessage, type LinkInfo } from "./api";
+import { auth, authMessage, ROLE_LABEL, type LinkInfo } from "./api";
 import "./auth.css";
 import { Brand } from "./Brand";
 
@@ -7,8 +7,6 @@ import { Brand } from "./Brand";
 export function activationToken(hash: string): string | null {
   return /^#\/activation\/([A-Za-z0-9_-]+)$/.exec(hash)?.[1] ?? null;
 }
-
-const ROLE = { admin: "propriétaire", viewer: "lecteur" } as const;
 
 /** Activer un compte invité, ou choisir un nouveau mot de passe (maquette 18, homelab#469). */
 export function Activation({ token }: { token: string }) {
@@ -59,7 +57,7 @@ export function Activation({ token }: { token: string }) {
         <h1>{first ? `Bienvenue${info.name ? `, ${info.name}` : ""}` : "Nouveau mot de passe"}</h1>
         {first && (
           <p className="hint">
-            Vous êtes <strong>{ROLE[info.profile]}</strong> de la photothèque <strong>{info.instance}</strong>.
+            Vous êtes <strong>{ROLE_LABEL[info.profile].toLowerCase()}</strong> de la photothèque <strong>{info.instance}</strong>.
           </p>
         )}
         <label>
@@ -76,7 +74,7 @@ export function Activation({ token }: { token: string }) {
           <input type="password" value={again} onChange={(e) => setAgain(e.target.value)} autoComplete="new-password" required />
           {mismatch && <span className="error">Les deux mots de passe diffèrent.</span>}
         </label>
-        {first && info.profile === "admin" && (
+        {first && info.profile === "owner" && (
           <p className="notice">
             Instance non chiffrée pour l'instant : l'administrateur du serveur peut techniquement accéder aux fichiers.
           </p>

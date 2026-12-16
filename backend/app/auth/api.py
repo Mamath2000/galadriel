@@ -125,7 +125,7 @@ def guard(auth: SessionService, settings: Settings):
         method = request.method
         level = level_of(method, pattern)
         if level is None:
-            # route non classée : refusée à tous, administrateur compris (voir policy.py)
+            # route non classée : refusée à tous, propriétaire compris (voir policy.py)
             raise HTTPException(403, "forbidden")
         if level == "public":
             return
@@ -168,7 +168,7 @@ class NewUser(BaseModel):
     username: str = Field(max_length=200)
     name: str | None = Field(default=None, max_length=120)
     email: str | None = Field(default=None, max_length=254)
-    profile: str = "viewer"
+    profile: str = "reader"
 
 
 class UserPatch(BaseModel):
@@ -247,6 +247,7 @@ def create_session_router(
         return {
             "authenticated": user is not None,
             "user": dto(user) if user else None,
+            "instance": auth.place(user) if user else None,
             "no_accounts": user is None and auth.count_accounts() == 0,
             # attribut Secure du cookie qu'une connexion recevrait ici : refusé par le navigateur en http
             "cookie_secure": cookie_secure(request, settings),
@@ -360,7 +361,7 @@ def create_recovery_router(accounts: Accounts, settings: Settings) -> APIRouter:
 
 
 def create_router(auth: AuthService) -> APIRouter:
-    """Gestion des comptes de l'instance (admin)."""
+    """Gestion des comptes de l'instance (propriétaire)."""
     router = APIRouter()
 
     @router.get("/api/users")

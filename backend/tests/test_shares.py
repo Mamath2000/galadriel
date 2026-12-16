@@ -41,7 +41,7 @@ def env(paths, world):  # noqa: F811
         capture_output=True,
     )
     admin = authed(app)
-    claire, paul = authed(app, "viewer", "claire"), authed(app, "viewer", "paul")
+    claire, paul = authed(app, "reader", "claire"), authed(app, "reader", "paul")
     users = {u["username"]: u["id"] for u in admin.get("/api/users").json()}
     return {
         "app": app,
@@ -109,7 +109,7 @@ def test_validation(env):
     assert admin.post("/api/shares", json={**base, "folders": [99999]}).status_code == 422
     assert admin.post("/api/shares", json={**base, "tags": [99999]}).status_code == 422
     assert admin.post("/api/shares", json={**base, "users": [99999]}).status_code == 422
-    admin_id = env["users"]["test-admin"]
+    admin_id = env["users"]["test-owner"]
     assert admin.post("/api/shares", json={**base, "users": [admin_id]}).status_code == 422  # seuls les viewers
     assert admin.post("/api/shares", json={**base, "expires_on": "31/12/2026"}).status_code == 422
     assert admin.post("/api/shares", json={**base, "name": ""}).status_code == 422
@@ -117,9 +117,10 @@ def test_validation(env):
     assert admin.get("/api/shares").json() == []
 
 
-def test_only_admins_manage_shares(env):
+def test_only_owners_manage_shares(env):
     share = make(env)
-    for who in ("claire", "paul", "anon"):
+    env["operator"] = authed(env["app"], "operator")
+    for who in ("claire", "paul", "operator", "anon"):
         c = env[who]
         assert c.get("/api/shares").status_code in (401, 403)
         assert c.post("/api/shares", json={"name": "x", "folders": [1]}).status_code in (401, 403)
@@ -164,15 +165,15 @@ def test_a_named_viewer_sees_only_the_share_and_only_if_named(env):
     assert env["claire"].get(f"/api/shared/{share['id']}/info").json()["name"] == "Vacances"
     assert env["paul"].get(f"/api/shared/{share['id']}/photos").status_code == 404  # compte non nommé
     assert env["anon"].get(f"/api/shared/{share['id']}/photos").status_code == 401
-    assert names(env["admin"], share["id"]) == ["a1.jpg", "a2.jpg", "s1.jpg"]  # l'administrateur peut l'aperçevoir
-    assert env["admin"].get(f"/api/shared/{share['id']}/info").json()["admin_preview"] is True
+    assert names(env["admin"], share["id"]) == ["a1.jpg", "a2.jpg", "s1.jpg"]  # le propriétaire a un aperçu
+    assert env["admin"].get(f"/api/shared/{share['id']}/info").json()["owner_preview"] is True
     assert sid is not None
 
 
-def test_a_share_opens_its_photos_whatever_the_account_perimeter(env):
+def test_a_share_shows_only_its_photos_to_someone_who_sees_them_all(env):
     share = make(env)
-    assert env["claire"].get("/api/library/summary").json()["total"] == 0  # son périmètre de compte est vide
-    assert len(names(env["claire"], share["id"])) == 3  # le partage ouvre quand même ses photos
+    assert env["claire"].get("/api/library/summary").json()["total"] == 6  # un lecteur voit toute la bibliothèque
+    assert len(names(env["claire"], share["id"])) == 3  # sa galerie, elle, s'arrête au partage
     mine = env["claire"].get("/api/shares/mine").json()
     assert mine[0]["id"] == share["id"] and mine[0]["photos"] == 3
     assert mine[0]["cover"] in env["uids"].values()
@@ -487,7 +488,7 @@ def test_everything_is_audited_without_secrets(env):
         events = [(e.kind, e.username, e.summary) for e in s.scalars(select(AuditEvent).order_by(AuditEvent.id))]
     kinds = [k for k, _, _ in events]
     assert kinds.count("share") == 3 and "access" in kinds
-    assert any("créé" in t and u == "test-admin" for _, u, t in events)
+    assert any("créé" in t and u == "test-owner" for _, u, t in events)
     assert any("révoqué" in t for _, _, t in events)
     assert any(k == "access" and u == "(lien secret)" for k, u, _ in events)
 

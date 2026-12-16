@@ -7,7 +7,7 @@ sessions, l'ouverture d'un lien secret et l'interface sont dans l'application fr
 
 from __future__ import annotations
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException
 
 from .atelier.api import create_router as atelier_router
 from .auth.api import create_router as users_router
@@ -19,7 +19,6 @@ from .errors import install_validation_handler
 from .instance import Instance
 from .library.api import create_router as library_router
 from .library.ops_api import create_router as ops_router
-from .library.scope_api import create_router as scope_router
 from .metadata import exiftool_available
 from .shares import Shares
 from .shares import create_router as shares_router
@@ -49,12 +48,10 @@ def create_instance_app(
             paths.library_previews,
             scan_job,
             journal=instance.ops.journal,
-            scopes=instance.scopes,
         )
     )
-    app.include_router(scope_router(db, instance.scopes, auth))
 
-    # Partages (homelab#426, #427) : administration, et la consultation en lecture seule limitée au périmètre du partage
+    # Partages (homelab#426, #427) : gestion (propriétaire), et consultation limitée au périmètre du partage
     # (le même code que la bibliothèque, monté une seconde fois sans ses routes d'écriture).
     shares_admin, shares_info = shares_router(shares)
     app.include_router(shares_admin)
@@ -66,7 +63,6 @@ def create_instance_app(
             paths.thumbs,
             paths.library_previews,
             None,
-            scopes=instance.scopes,
             prefix="/api/shared/{share_id}",
             shared=True,
         ),
@@ -91,11 +87,7 @@ def create_instance_app(
         return scan_job.status()
 
     @app.get("/api/library/scan")
-    def scan_status(request: Request):
-        status = scan_job.status()
-        user = getattr(request.state, "user", None)
-        if user is None or user.profile.value != "admin":  # un viewer ne voit pas les chiffres de la bibliothèque
-            return {"running": status.get("running", False)}
-        return status
+    def scan_status():
+        return scan_job.status()
 
     return app

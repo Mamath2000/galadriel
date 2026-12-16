@@ -30,7 +30,7 @@ from ..images import load_image, orientation_for
 from . import search, thumbs, writer
 from .exiftool import ExifTool
 from .job import ScanJob
-from .scope import Scope, Scopes
+from .scope import Scope, request_scope
 
 COVERS_PER_YEAR = 4
 COVERS_PER_MONTH = 3
@@ -316,7 +316,6 @@ def create_router(
     previews: Path,
     scan_job: ScanJob | None = None,
     journal: Callable[[str | None, str], writer.Journal] | None = None,
-    scopes: Scopes | None = None,
     *,
     prefix: str = "/api/library",
     shared: bool = False,
@@ -328,10 +327,9 @@ def create_router(
     # écrivent, les albums, les originaux et les outils d'administration n'y existent pas (`w` ne les enregistre pas).
     w: Any = _Skip() if shared else r
     preview_lock = threading.Lock()
-    scopes = scopes or Scopes(db)
 
     def scope_of(request: Request) -> Scope:
-        return scopes.for_request(request)
+        return request_scope(request)
 
     def vis(request: Request, s: Session) -> list:
         """Conditions de visibilité du compte (ou du partage) pour `.where(*vis(request, s))`."""

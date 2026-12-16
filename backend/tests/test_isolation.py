@@ -55,8 +55,8 @@ def jpeg(path: Path, name: str, shade: int = 0) -> None:
 
 def fill(app, name: str) -> dict:
     """Peuple une instance, toujours dans le même ordre, et rend les valeurs des paramètres de ses routes."""
-    inst, admin = served(app, name).instance, authed(app, "admin", f"admin-{name}", instance=name)
-    viewer = authed(app, "viewer", f"viewer-{name}", instance=name)
+    inst, admin = served(app, name).instance, authed(app, "owner", f"admin-{name}", instance=name)
+    viewer = authed(app, "reader", f"viewer-{name}", instance=name)
     paths, mark = inst.paths, secret(name)
     with app.state.core.session() as s:  # une adresse : les écritures qui envoient un e-mail doivent aboutir
         s.query(User).filter(User.username == f"viewer-{name}").one().email = f"viewer@{name}.example"
@@ -78,7 +78,6 @@ def fill(app, name: str) -> dict:
         return r.json() if r.content else None
 
     album = ok(admin.post("/api/library/albums", json={"name": mark, "tags": [tag]}))
-    ok(admin.put(f"/api/users/{users[f'viewer-{name}']}/scope", json={"folders": [folders[""]], "tags": []}))
     share = ok(
         admin.post(
             "/api/shares",
@@ -107,7 +106,7 @@ def fill(app, name: str) -> dict:
         "name": name,
         "instance": inst,
         "admin": admin,
-        "viewer": viewer,
+        "reader": viewer,
         "share": share,
         "pids": pids,
         "users": users,
@@ -165,7 +164,7 @@ def test_nothing_of_an_instance_is_read_from_another(twins):
     for pattern in gets(app):
         url = url_of(pattern, a)
         own = a["admin"].get(url)
-        for who in ("admin", "viewer"):
+        for who in ("admin", "reader"):
             other = b[who].get(url)
             assert secret(A) not in other.text.replace(f"?q={secret(A)}", ""), (who, url)
             if own.status_code == 200 and own.headers["content-type"].startswith("image/"):
@@ -209,9 +208,8 @@ def bodies(w: dict) -> dict[tuple[str, str], dict]:
         ("POST", "/api/shares/preview"): scope,
         ("PATCH", "/api/shares/{share_id}"): {"name": "intrus"},
         ("POST", "/api/shares/{share_id}/secret"): {},
-        ("POST", "/api/users"): {"username": "intrus", "profile": "viewer"},
+        ("POST", "/api/users"): {"username": "intrus", "profile": "reader"},
         ("PATCH", "/api/users/{user_id}"): {"name": "intrus"},
-        ("PUT", "/api/users/{user_id}/scope"): scope,
         ("POST", "/api/atelier/execute"): {"groups": None},
         ("POST", "/api/atelier/groups"): {"date": "1990", "label": "intrus"},
         ("PATCH", "/api/atelier/groups/{gid}"): {"label": "intrus"},
@@ -285,7 +283,6 @@ def test_accounts_shares_and_sessions_of_another_instance_do_not_exist(twins):
         ("DELETE", f"/api/users/{user}"),
         ("POST", f"/api/users/{user}/reset-password"),
         ("POST", f"/api/users/{user}/send-link"),
-        ("GET", f"/api/users/{user}/scope"),
         ("DELETE", f"/api/account/sessions/{a['params']['session_id']}"),
     ):
         assert admin.request(method, url).status_code == 404, url

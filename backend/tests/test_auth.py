@@ -37,8 +37,8 @@ def anon(app):
 
 def make_admin(app, username="alice"):
     """Crée un compte admin utilisable (mot de passe choisi), renvoie (client anonyme, identifiant)."""
-    admin = authed(app, "admin")
-    r = admin.post("/api/users", json={"username": username, "profile": "admin"})
+    admin = authed(app, "owner")
+    r = admin.post("/api/users", json={"username": username, "profile": "owner"})
     assert r.status_code == 201, r.text
     return admin, r.json()
 
@@ -152,7 +152,7 @@ def test_an_instance_and_its_owner_come_from_the_console(settings, monkeypatch, 
     # le propriétaire se connecte avec le mot de passe temporaire, qu'il doit remplacer avant tout
     alice = TestClient(app)
     me = login(alice, "ALICE", password).json()
-    assert me["must_change_password"] is True and me["profile"] == "admin" and me["email"] == "alice@example.org"
+    assert me["must_change_password"] is True and me["profile"] == "owner" and me["email"] == "alice@example.org"
     blocked = alice.get("/api/library/summary")
     assert blocked.status_code == 403 and blocked.json()["detail"] == "password_change_required"
     assert alice.post("/api/account/password", json={"new_password": "court"}).status_code == 422
@@ -201,9 +201,9 @@ def test_accounts_stay_in_their_instance(settings):
     make_instance(settings, "voisins")
     app = create_app(settings)
     here, there = served(app).auth, served(app, "voisins").auth
-    admin_here = authed(app, "admin", "chez-moi")
-    admin_there = authed(app, "admin", "chez-eux", instance="voisins")
-    lucie, temp = there.create_user("lucie", None, "viewer")
+    admin_here = authed(app, "owner", "chez-moi")
+    admin_there = authed(app, "owner", "chez-eux", instance="voisins")
+    lucie, temp = there.create_user("lucie", None, "reader")
 
     # une seule page de connexion pour toutes les instances, mais une session ne vaut que dans la sienne
     assert login(TestClient(app), "lucie", temp).status_code == 200
@@ -216,28 +216,41 @@ def test_accounts_stay_in_their_instance(settings):
         ("PATCH", f"/api/users/{lucie.id}"),
         ("DELETE", f"/api/users/{lucie.id}"),
         ("POST", f"/api/users/{lucie.id}/reset-password"),
-        ("GET", f"/api/users/{lucie.id}/scope"),
     ):
         assert admin_here.request(method, url, json={"name": "x"}).status_code == 404, url
     # identifiant et adresse e-mail sont uniques sur tout le serveur
-    assert admin_here.post("/api/users", json={"username": "Lucie", "profile": "viewer"}).status_code == 409
+    assert admin_here.post("/api/users", json={"username": "Lucie", "profile": "reader"}).status_code == 409
     there.update_user(lucie.id, email="lucie@example.org", acting=lucie)
-    r = admin_here.post("/api/users", json={"username": "lu", "email": "LUCIE@example.org", "profile": "viewer"})
+    r = admin_here.post("/api/users", json={"username": "lu", "email": "LUCIE@example.org", "profile": "reader"})
+    assert r.status_code == 409 and r.json()["detail"] == "email_elsewhere"  # un partage, pas un second compte
+    bob = admin_here.post("/api/users", json={"username": "bob", "email": "bob@example.org"}).json()["user"]
+    assert bob["profile"] == "reader"  # le rôle qui a le moins de droits, sans précision
+    r = admin_here.patch(f"/api/users/{bob['id']}", json={"email": "lucie@example.org"})
+    assert r.status_code == 409 and r.json()["detail"] == "email_elsewhere"
+    r = admin_here.post("/api/users", json={"username": "bob2", "email": "bob@example.org"})
     assert r.status_code == 409 and r.json()["detail"] == "email_taken"
+    # l'identifiant et le rôle changés ensemble, l'identifiant étant pris ailleurs : un refus, pas une erreur
+    r = admin_here.patch(f"/api/users/{bob['id']}", json={"username": "lucie", "profile": "operator"})
+    assert r.status_code == 409 and r.json()["detail"] == "username_taken"
+
+
+def test_the_status_names_the_instance_of_the_account(app, anon):
+    assert anon.get("/api/auth/status").json()["instance"] is None
+    assert authed(app, "reader").get("/api/auth/status").json()["instance"] == "Instance test"
 
 
 def test_a_deleted_account_number_is_never_given_again(app):
-    admin = authed(app, "admin")
-    first = admin.post("/api/users", json={"username": "un", "profile": "viewer"}).json()["user"]["id"]
+    admin = authed(app, "owner")
+    first = admin.post("/api/users", json={"username": "un", "profile": "reader"}).json()["user"]["id"]
     assert admin.delete(f"/api/users/{first}").status_code == 200
-    again = admin.post("/api/users", json={"username": "deux", "profile": "viewer"}).json()["user"]["id"]
+    again = admin.post("/api/users", json={"username": "deux", "profile": "reader"}).json()["user"]["id"]
     assert again > first
 
 
 def test_login_sets_a_strict_http_only_cookie(app, anon):
     make_admin(app)
     admin = authed(app)
-    temp = admin.post("/api/users", json={"username": "bob", "profile": "viewer"}).json()["temporary_password"]
+    temp = admin.post("/api/users", json={"username": "bob", "profile": "reader"}).json()["temporary_password"]
     r = login(anon, "bob", temp)
     cookie = r.headers["set-cookie"].lower()
     assert f"{COOKIE}=" in cookie and "httponly" in cookie and "samesite=strict" in cookie
@@ -248,7 +261,7 @@ def test_login_sets_a_strict_http_only_cookie(app, anon):
 def test_cookie_is_secure_when_forced_or_behind_https(settings):
     forced = create_app(dataclasses.replace(settings, cookie_secure=True))
     admin = authed(forced)
-    temp = admin.post("/api/users", json={"username": "bob", "profile": "viewer"}).json()["temporary_password"]
+    temp = admin.post("/api/users", json={"username": "bob", "profile": "reader"}).json()["temporary_password"]
     r = login(TestClient(forced), "bob", temp)
     assert "secure" in r.headers["set-cookie"].lower().replace("samesite", "")
 
@@ -272,7 +285,7 @@ def test_too_many_failures_block_even_the_right_password(app, anon):
 
 
 def test_logout_closes_the_session(app):
-    c = authed(app, "viewer")
+    c = authed(app, "reader")
     assert c.get("/api/auth/me").status_code == 200
     assert c.post("/api/auth/logout").status_code == 200
     c.cookies.clear()
@@ -285,7 +298,7 @@ def test_a_forged_or_unknown_cookie_is_refused(app, anon):
 
 
 def test_cross_site_writes_are_refused(app):
-    c = authed(app, "admin")
+    c = authed(app, "owner")
     r = c.put("/api/library/photos/abc/favorite", headers={"sec-fetch-site": "cross-site"})
     assert r.status_code == 403 and r.json()["detail"] == "cross_site"
     same = c.put("/api/library/photos/abc/favorite", headers={"sec-fetch-site": "same-origin"})
@@ -312,9 +325,9 @@ def test_the_client_address_is_only_trusted_from_the_declared_proxy(settings):
 
 def regular_user(app):
     """Un compte ordinaire (viewer) déjà en base, pour ouvrir des sessions à date choisie."""
-    authed(app, "viewer")
+    authed(app, "reader")
     with app.state.core.session() as s:
-        return s.query(User).filter(User.username == "test-viewer").one()
+        return s.query(User).filter(User.username == "test-reader").one()
 
 
 def test_session_idle_timeout_and_background_refresh(app):
@@ -364,8 +377,8 @@ def test_list_and_close_own_sessions(app):
 
 
 def test_one_cannot_close_the_session_of_someone_else(app):
-    a = authed(app, "viewer", "viewer-a")
-    b = authed(app, "viewer", "viewer-b")
+    a = authed(app, "reader", "viewer-a")
+    b = authed(app, "reader", "viewer-b")
     victim = b.get("/api/account/sessions").json()[0]["id"]
     assert a.delete(f"/api/account/sessions/{victim}").status_code == 404
     assert b.get("/api/auth/me").status_code == 200
@@ -375,62 +388,62 @@ def test_one_cannot_close_the_session_of_someone_else(app):
 
 
 def test_only_admins_manage_accounts(app):
-    viewer = authed(app, "viewer")
+    viewer = authed(app, "reader")
     assert viewer.get("/api/users").status_code == 403
-    assert viewer.post("/api/users", json={"username": "x1", "profile": "viewer"}).status_code == 403
-    admin = authed(app, "admin")
-    assert admin.post("/api/users", json={"username": "x1", "profile": "viewer"}).status_code == 201
+    assert viewer.post("/api/users", json={"username": "x1", "profile": "reader"}).status_code == 403
+    admin = authed(app, "owner")
+    assert admin.post("/api/users", json={"username": "x1", "profile": "reader"}).status_code == 201
 
 
 @pytest.mark.parametrize("bad", ["a", "avec espace", "", "x" * 70, "é-accent"])
 def test_invalid_usernames(app, bad):
-    r = authed(app, "admin").post("/api/users", json={"username": bad, "profile": "viewer"})
+    r = authed(app, "owner").post("/api/users", json={"username": bad, "profile": "reader"})
     assert r.status_code == 422, bad
 
 
 def test_unknown_profiles_and_bad_emails_are_refused(app):
-    admin = authed(app, "admin")
+    admin = authed(app, "owner")
     assert admin.post("/api/users", json={"username": "bob", "profile": "superadmin"}).status_code == 422
     assert admin.post("/api/users", json={"username": "bob", "profile": "nimporte"}).status_code == 422
     assert admin.post("/api/users", json={"username": "bob", "email": "pas-une-adresse"}).status_code == 422
-    uid = admin.post("/api/users", json={"username": "bob", "profile": "viewer"}).json()["user"]["id"]
+    uid = admin.post("/api/users", json={"username": "bob", "profile": "reader"}).json()["user"]["id"]
     assert admin.patch(f"/api/users/{uid}", json={"profile": "superadmin"}).status_code == 422
     assert admin.patch(f"/api/users/{uid}", json={"email": "bob@example.org"}).json()["email"] == "bob@example.org"
     assert admin.patch(f"/api/users/{uid}", json={"email": ""}).json()["email"] is None
 
 
 def test_usernames_are_unique_ignoring_case(app):
-    admin = authed(app, "admin")
-    assert admin.post("/api/users", json={"username": "Bob", "profile": "viewer"}).status_code == 201
-    assert admin.post("/api/users", json={"username": "bOb", "profile": "viewer"}).status_code == 409
+    admin = authed(app, "owner")
+    assert admin.post("/api/users", json={"username": "Bob", "profile": "reader"}).status_code == 201
+    assert admin.post("/api/users", json={"username": "bOb", "profile": "reader"}).status_code == 409
 
 
-def test_cannot_delete_oneself_nor_the_last_admin(app):
-    admin = authed(app, "admin")
+def test_cannot_delete_oneself_nor_the_last_owner(app):
+    admin = authed(app, "owner")
     me = admin.get("/api/auth/me").json()
     assert admin.delete(f"/api/users/{me['id']}").json()["detail"] == "cannot_delete_self"
     # le seul admin ne peut pas être rétrogradé
-    assert admin.patch(f"/api/users/{me['id']}", json={"profile": "viewer"}).json()["detail"] == "last_admin"
+    assert admin.patch(f"/api/users/{me['id']}", json={"profile": "reader"}).json()["detail"] == "last_owner"
     # avec un deuxième admin, on peut supprimer l'autre
-    second = admin.post("/api/users", json={"username": "second", "profile": "admin"}).json()["user"]
+    second = admin.post("/api/users", json={"username": "second", "profile": "owner"}).json()["user"]
     assert admin.delete(f"/api/users/{second['id']}").status_code == 200
     # un viewer se supprime sans condition ; le dernier admin reste protégé même par un autre admin
-    viewer = admin.post("/api/users", json={"username": "lecteur", "profile": "viewer"}).json()["user"]
+    viewer = admin.post("/api/users", json={"username": "lecteur", "profile": "reader"}).json()["user"]
     assert admin.delete(f"/api/users/{viewer['id']}").status_code == 200
     assert admin.delete("/api/users/99999").status_code == 404
 
 
 def test_changing_a_profile_logs_the_user_out(app):
-    admin = authed(app, "admin")
-    target = authed(app, "viewer", "cible")
+    admin = authed(app, "owner")
+    target = authed(app, "reader", "cible")
     uid = target.get("/api/auth/me").json()["id"]
-    assert admin.patch(f"/api/users/{uid}", json={"profile": "admin"}).status_code == 200
+    assert admin.patch(f"/api/users/{uid}", json={"profile": "owner"}).status_code == 200
     assert target.get("/api/auth/me").status_code == 401
 
 
 def test_reset_password_closes_sessions_and_forces_a_change(app):
-    admin = authed(app, "admin")
-    target = authed(app, "viewer", "cible")
+    admin = authed(app, "owner")
+    target = authed(app, "reader", "cible")
     uid = target.get("/api/auth/me").json()["id"]
     temp = admin.post(f"/api/users/{uid}/reset-password").json()["temporary_password"]
     assert target.get("/api/auth/me").status_code == 401
@@ -441,7 +454,7 @@ def test_reset_password_closes_sessions_and_forces_a_change(app):
 
 
 def test_users_list_never_exposes_secrets(app):
-    admin = authed(app, "admin")
+    admin = authed(app, "owner")
     text = admin.get("/api/users").text
     assert "password_hash" not in text and "scrypt" not in text
 
