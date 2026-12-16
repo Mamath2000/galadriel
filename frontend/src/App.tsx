@@ -3,6 +3,7 @@ import { Account } from "./auth/Account";
 import { Accounts } from "./auth/Accounts";
 import { ROLE_LABEL } from "./auth/api";
 import { useAuth } from "./auth/AuthProvider";
+import { BACKUP_IN_PROGRESS } from "./auth/http";
 import { Export } from "./atelier/Export";
 import { GroupReview } from "./atelier/GroupReview";
 import { Lots } from "./atelier/Lots";
@@ -62,6 +63,21 @@ export default function App() {
   const [scan, setScan] = useState<ScanStatus | null>(null);
   const [version, setVersion] = useState(0); // incrémenté après un scan : les vues rechargent leurs données
   const [error, setError] = useState<string | null>(null);
+  // Sauvegarde en cours (homelab#462) : les modifications sont refusées quelques minutes, la consultation continue.
+  const [backup, setBackup] = useState(false);
+  useEffect(() => {
+    let t: number | undefined;
+    const on = () => {
+      setBackup(true);
+      window.clearTimeout(t);
+      t = window.setTimeout(() => setBackup(false), 120_000);
+    };
+    addEventListener(BACKUP_IN_PROGRESS, on);
+    return () => {
+      removeEventListener(BACKUP_IN_PROGRESS, on);
+      window.clearTimeout(t);
+    };
+  }, []);
   const poll = useRef<number>();
 
   const refresh = useCallback(() => {
@@ -158,6 +174,12 @@ export default function App() {
         </div>
       </header>
 
+      {backup && (
+        <div className="notice" role="status">
+          Sauvegarde de la photothèque en cours : la consultation continue, les modifications reprennent dans quelques minutes.
+          <button className="btn small" onClick={() => setBackup(false)}>Fermer</button>
+        </div>
+      )}
       {reserved ? (
         <main className="page">
           <div className="notice">Cette page est réservée {reserved}.</div>

@@ -6,19 +6,31 @@
 - `list` : les instances du registre et leurs comptes ;
 - `reset-password <compte>` : nouveau mot de passe temporaire d'un compte d'instance (récupération), sessions fermées.
 
+Sauvegarde PBS, pilotée par Homelab Manager (homelab#462, `app/backup.py`) :
+
+- `instances --json` : les instances et ce qu'il faut envoyer de chacune (chemins relatifs à `GALADRIEL_DATA`) ;
+- `backup-prepare --instance <id>` : gèle les écritures de l'instance et écrit l'instantané de sa base ;
+  `backup-prepare --core` : instantané de la base commune ;
+- `backup-release --instance <id>` : dégèle, à appeler même si l'envoi a échoué ;
+- `restore-check <dossier>` : vérifie une instance restaurée (sortie JSON, code 1 si un problème est trouvé).
+
 Les mots de passe temporaires ne s'affichent qu'une fois, ici ; ils sont à remplacer à la première connexion.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
+from pathlib import Path
 
 from sqlalchemy import func, select
 
+from .. import backup
 from ..auth.sessions import AuthError
 from ..config import Settings
 from ..db.core import User
+from ..instance import InstancePaths
 from ..registry import RegistryError, open_core
 from .hosting import Hosting
 from .managers import ManagerAuth
@@ -46,7 +58,24 @@ def main(argv: list[str] | None = None) -> int:
     m.add_argument("--name", help="nom du gestionnaire")
     rm = sub.add_parser("reset-manager", help="nouveau mot de passe temporaire pour un gestionnaire")
     rm.add_argument("username")
+    li = sub.add_parser("instances", help="instances et ce qu'il faut sauvegarder de chacune")
+    li.add_argument("--json", action="store_true", help="sortie JSON (pour Homelab Manager)")
+    bp = sub.add_parser("backup-prepare", help="gèle une instance et écrit l'instantané de sa base")
+    which = bp.add_mutually_exclusive_group(required=True)
+    which.add_argument("--instance")
+    which.add_argument("--core", action="store_true", help="instantané de la base commune")
+    bp.add_argument("--wait", type=float, default=1800.0, help="attente maximale du gel, en secondes")
+    bp.add_argument("--hours", type=float, default=backup.FREEZE_HOURS, help="dégel automatique après ce délai")
+    br = sub.add_parser("backup-release", help="dégèle une instance après son envoi")
+    br.add_argument("--instance", required=True)
+    rc = sub.add_parser("restore-check", help="vérifie une instance restaurée dans un dossier")
+    rc.add_argument("folder", type=Path, help="dossier qui contient library/, state/…")
     args = p.parse_args(argv)
+
+    if args.cmd == "restore-check":  # aucune base du serveur n'est ouverte : le dossier restauré seul
+        report = backup.check_restore(args.folder)
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        return 0 if report["ok"] else 1
 
     settings = Settings.from_env()
     core = open_core(settings)
@@ -88,6 +117,25 @@ def main(argv: list[str] | None = None) -> int:
                         "À remplacer à la connexion ; les sessions ouvertes du compte sont fermées.",
                     ],
                 )
+            case "instances":
+                records = registry.list()
+                if args.json:
+                    print(json.dumps(backup.describe(settings.instances, settings.data, records), indent=2))
+                else:
+                    for inst in records:
+                        print(f"{inst.id}\t{inst.name}")
+            case "backup-prepare" | "backup-release":
+                if args.cmd == "backup-prepare" and args.core:
+                    print(json.dumps({"snapshot": str(backup.snapshot_core(settings.core_db))}))
+                    return 0
+                if registry.get(args.instance) is None:
+                    raise RegistryError(f"instance inconnue : {args.instance}")
+                paths = InstancePaths.under(settings.instances, args.instance)
+                if args.cmd == "backup-prepare":
+                    print(json.dumps(backup.prepare(paths, wait=args.wait, hours=args.hours)))
+                else:
+                    backup.release(paths)
+                    print(json.dumps({"released": True}))
             case "create-manager" | "reset-manager":
                 if args.cmd == "create-manager":
                     manager, password = managers.create(args.username, args.name)
@@ -106,7 +154,7 @@ def main(argv: list[str] | None = None) -> int:
                         "Temporaire, affiché une seule fois : à remplacer à la première connexion.",
                     ],
                 )
-    except (RegistryError, AuthError) as e:
+    except (RegistryError, AuthError, backup.BackupError) as e:
         print(f"refusé : {e}", file=sys.stderr)
         return 2
     finally:

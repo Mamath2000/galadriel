@@ -38,6 +38,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     accounts = Accounts(core, idle_hours=settings.session_idle_hours, max_days=settings.session_max_days)
     accounts.purge_expired()
     hub.open_all()
+    hub.freezer.start()  # gel d'une instance demandé par la sauvegarde (homelab#462)
     if not hub.registry.list():
         logging.getLogger("galadriel").warning(
             "aucune instance, en créer une avec la console (python -m app.console create-instance ID --owner COMPTE)"

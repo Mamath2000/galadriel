@@ -36,6 +36,7 @@ from .audit import record
 from .auth.api import read_session
 from .auth.passwords import random_token
 from .auth.service import Accounts, AuthService
+from .backup import FreezeWatcher
 from .config import Settings
 from .db import Database
 from .instance import Instance
@@ -70,6 +71,8 @@ class Hub:
         self._failed: dict[str, float] = {}  # instance en panne -> date du dernier essai
         self._opening = threading.Lock()
         self._share_owner: dict[str, str] = {}  # partage -> instance ; ne change jamais (identifiants aléatoires)
+        # Gel pour la sauvegarde (homelab#462) : seulement les instances déjà ouvertes, jamais une réouverture.
+        self.freezer = FreezeWatcher(lambda: [served.instance for served in list(self._served.values())])
 
     def open_all(self) -> None:
         """Au démarrage : bases migrées et opérations interrompues défaites. Une instance en panne n'empêche pas les
@@ -151,6 +154,7 @@ class Hub:
             served.instance.forget_user(user_id)
 
     def dispose(self) -> None:
+        self.freezer.stop()
         for served in self._served.values():
             served.instance.db.dispose()
         self._served.clear()
@@ -190,6 +194,8 @@ class Bridge:
         target = self.hub.get(user.instance_id)
         if target is None:
             raise HTTPException(503, "instance_unavailable")
+        if target.instance.frozen:
+            raise HTTPException(503, "backup_in_progress", headers={"Retry-After": "120"})
         inbox = target.instance.paths.inbox
         inbox.mkdir(parents=True, exist_ok=True)
         work = inbox / f".import-{random_token(8)}"

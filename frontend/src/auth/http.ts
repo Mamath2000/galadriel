@@ -7,6 +7,9 @@ export const PASSWORD_CHANGE = "galadriel:password-change";
  * `password_change_required` est signalée à l'interface, qui affiche alors la connexion ou le changement de mot de passe,
  * sans que chaque écran ait à gérer le cas.
  */
+/** Une écriture est refusée pendant la sauvegarde de la photothèque (homelab#462, quelques minutes). */
+export const BACKUP_IN_PROGRESS = "galadriel:backup-in-progress";
+
 /** Un partage répond 401 : ni session, ni cookie d'ouverture encore valable. */
 export const SHARE_UNAUTHORIZED = "galadriel:share-unauthorized";
 
@@ -20,7 +23,10 @@ export function watchSession(): void {
       if (r.status === 401 && url !== "/api/shared/open") window.dispatchEvent(new Event(SHARE_UNAUTHORIZED));
     } else if (url.startsWith("/api/") && !url.startsWith("/api/auth/")) {
       if (r.status === 401) window.dispatchEvent(new Event(UNAUTHORIZED));
-      else if (r.status === 403) {
+      else if (r.status === 503) {
+        const body = await r.clone().json().catch(() => null);
+        if (body?.detail === "backup_in_progress") window.dispatchEvent(new Event(BACKUP_IN_PROGRESS));
+      } else if (r.status === 403) {
         const body = await r.clone().json().catch(() => null);
         if (body?.detail === "password_change_required") window.dispatchEvent(new Event(PASSWORD_CHANGE));
       }
