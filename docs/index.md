@@ -21,6 +21,7 @@ PhotoPrism ou Nextcloud indexent.
 - Atelier d'import (JSON par photo, plan des groupes) : [Atelier d'import](atelier.md).
 - Écrans de consultation (Explorer, chronologie, recherche) : [Interface](interface.md).
 - Plusieurs instances étanches (console, rôles, partage, sauvegarde, chiffrement) : [Architecture multi-instance](architecture.md).
+- Sauvegarde PBS par Homelab Manager (ce qui part, gel, restauration) : [Sauvegarde](sauvegarde.md).
 - Commandes et conventions de code : [Développement](developpement.md).
 
 ## Fonctionnement

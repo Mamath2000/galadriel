@@ -95,6 +95,8 @@ class Instance:
         self.id = id
         self.paths = paths
         self.db = db
+        # Gelée pour sa sauvegarde (homelab#462, `backup.FreezeWatcher`) : les écritures sont refusées.
+        self.frozen = False
         # Une écriture à la fois dans CETTE bibliothèque : scan, métadonnées, opérations, exécution du plan.
         self.write_lock: threading.Lock = write_lock(paths.library)
         self.scan_job = ScanJob(self.scanner, self.write_lock, scan_slots, name=id)

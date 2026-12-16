@@ -170,6 +170,7 @@ export interface ScanStatus {
 async function failure(r: Response): Promise<Error> {
   const body = await r.json().catch(() => ({}));
   const d = body.detail;
+  if (d === "backup_in_progress") return new Error("Sauvegarde en cours : rien n'est perdu, réessayez dans quelques minutes.");
   if (d === "instance_unavailable") return new Error("Votre photothèque est momentanément indisponible : prévenez le gestionnaire du serveur.");
   if (Array.isArray(d)) return new Error(d.map((e: { msg?: string }) => e.msg ?? String(e)).join(" ; "));
   return new Error(typeof d === "string" ? d : r.statusText);

@@ -171,9 +171,13 @@ de sauvegarde ; au lot 2, notifications de l'accès d'urgence. Code : `app/mail/
 
 ## Sauvegarde
 
-- **Une sauvegarde par instance** : un espace de noms PBS par instance (`galadriel/<instance>`), un pour la base commune.
-- Chiffrement côté client PBS, jeton sans droit de suppression, élagage par PBS, copie hors site tirée par
-  pbs-canicoif, instantanés mensuels protégés, test de restauration mensuel. Détails : homelab#462.
+- **Pilotée par Homelab Manager**, par un plugin « Galadriel » : on hérite de sa planification, de son suivi, de ses
+  alertes et de la copie hors site tirée par pbs-canicoif.
+- **Une sauvegarde par instance** : un groupe PBS par instance (`galadriel-<instance>`), un pour la base commune.
+- Galadriel prépare seulement : liste de ce qu'il faut envoyer, gel des écritures pendant l'envoi, instantané cohérent
+  des bases, vérification d'une restauration. Voir [Sauvegarde](sauvegarde.md).
+- Chiffrement côté client PBS, jeton sans droit de suppression, élagage par PBS, instantanés mensuels protégés : réglages
+  de PBS et du plugin (homelab#462).
 
 ## Lot 2 : chiffrement
 
@@ -193,6 +197,6 @@ branche sur la couche d'accès aux fichiers de l'instance. homelab#465 à #468.
 | Plusieurs instances étanches | homelab#459 | fait : un processus, une application par instance, test d'étanchéité |
 | Rôles propriétaire, opérateur, lecteur | homelab#460 | fait : droits par rôle, Réglages › Utilisateurs, périmètres des comptes retirés |
 | Partage entre instances | homelab#461 | fait : destinataire par adresse e-mail, « Partagés avec moi » de toutes les instances, copie dans sa boîte d'arrivée |
-| Sauvegarde PBS | homelab#462 | à faire |
+| Sauvegarde PBS | homelab#462 | côté Galadriel fait : commandes du plugin, gel des écritures, instantanés, vérification d'une restauration. Reste le plugin Homelab Manager et les réglages de PBS |
 | Exposition et sécurité | homelab#463 | à faire |
 | Import par instance et mise à l'épreuve | homelab#464 | à faire |

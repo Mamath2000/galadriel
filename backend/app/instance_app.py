@@ -7,7 +7,8 @@ sessions, l'ouverture d'un lien secret et l'interface sont dans l'application fr
 
 from __future__ import annotations
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.responses import JSONResponse
 
 from .atelier.api import create_router as atelier_router
 from .auth.api import create_router as users_router
@@ -37,6 +38,20 @@ def create_instance_app(
     )
     install_validation_handler(app)
     db, paths = instance.db, instance.paths
+
+    @app.middleware("http")
+    async def frozen_for_backup(request: Request, call_next):
+        """Pendant une sauvegarde (homelab#462, quelques minutes) : la consultation continue, les écritures attendent.
+        Les aperçus (`…/preview`) et la recherche d'un destinataire ne font que lire."""
+        if (
+            instance.frozen
+            and request.method not in ("GET", "HEAD", "OPTIONS")
+            and not request.url.path.endswith("/preview")
+            and request.url.path != "/api/shares/recipient"
+        ):
+            return JSONResponse({"detail": "backup_in_progress"}, status_code=503, headers={"Retry-After": "120"})
+        return await call_next(request)
+
     scan_job, runner = instance.scan_job, instance.plan_run
 
     app.include_router(users_router(auth))
