@@ -18,7 +18,7 @@ Téléphone (Envoi seul) ──Syncthing──► serveur (Réception seule) ─
 
 - le **gestionnaire** relie la console au serveur Syncthing (adresse et clé de l'API, [Configuration](configuration.md#syncthing)) ;
   il n'active rien pour personne ;
-- le **propriétaire** d'une instance active ou coupe la synchro de son instance, écran **Atelier › Téléphone** ;
+- le **propriétaire** d'une instance active ou coupe la synchro de son instance, écran **Réglages › Téléphones** ;
 - le propriétaire et les **opérateurs** y déclarent **leur** téléphone (son identifiant Syncthing) et ses dossiers ;
 - la **console** applique ces demandes à Syncthing, toute seule, en quelques secondes.
 
@@ -56,7 +56,7 @@ cela, l'ouverture d'un lot ne pourrait pas les déplacer.
 
 ## 2. Dans Galadriel
 
-1. Propriétaire : **Atelier › Téléphone**, cocher « Recevoir les scans ». L'écran affiche l'**identifiant du serveur**.
+1. Propriétaire : **Réglages › Téléphones**, cocher « Recevoir les scans ». L'écran affiche l'**identifiant du serveur**.
 2. Chacun, pour son téléphone : **Déclarer mon téléphone** avec son identifiant (Syncthing-Fork : menu → Afficher l'ID),
    puis **Ajouter un dossier** (« Scans », par exemple). L'écran montre l'ID du dossier Syncthing et le nom du lot.
 

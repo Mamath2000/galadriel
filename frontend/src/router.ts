@@ -56,7 +56,7 @@ export function parse(hash: string): Route {
       return { name: "account" };
     case "reglages":
     case "administration": // ancienne adresse
-      return { name: "accounts" };
+      return a === "telephones" ? { name: "phone" } : { name: "accounts" };
     case "a-dater":
       return { name: "undated" };
     case "recherche":
@@ -92,7 +92,6 @@ export function parse(hash: string): Route {
       if (a === "retoucher" && b && /^[0-9a-f]{16}$/.test(b)) return { name: "atelier-edit", id: b, n: num(new URLSearchParams(query).get("n") ?? undefined) };
       if (a === "regrouper") return { name: "atelier-group" };
       if (a === "groupe" && b && /^[0-9a-z]{6,32}$/.test(b)) return { name: "atelier-review", id: b };
-      if (a === "telephone") return { name: "phone" };
       if (a === "exporter") return { name: "atelier-export", group: b && /^[0-9a-z]{6,32}$/.test(b) ? b : undefined };
       return { name: "atelier" };
     }
@@ -148,7 +147,7 @@ export function href(r: Route): string {
     case "atelier":
       return "#/atelier";
     case "phone":
-      return "#/atelier/telephone";
+      return "#/reglages/telephones";
     case "atelier-lot":
       return `#/atelier/lot/${r.id}`;
     case "atelier-edit":

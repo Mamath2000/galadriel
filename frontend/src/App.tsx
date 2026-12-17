@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Account } from "./auth/Account";
-import { Accounts } from "./auth/Accounts";
 import { ROLE_LABEL } from "./auth/api";
 import { useAuth } from "./auth/AuthProvider";
 import { BACKUP_IN_PROGRESS } from "./auth/http";
@@ -24,14 +23,14 @@ import { ShareForm } from "./shares/ShareForm";
 import { Shares } from "./shares/Shares";
 import { href, useRoute, type Route } from "./router";
 import { MyShares } from "./gallery/MyShares";
-import { Phone } from "./atelier/Phone";
+import { Settings } from "./settings/Settings";
 import { SlideshowProvider } from "./library/Slideshow";
 
 type View = { label: string; route: Route; match: Route["name"][] };
 const ATELIER_VIEW: View = {
   label: "Atelier",
   route: { name: "atelier" },
-  match: ["atelier", "atelier-lot", "atelier-edit", "atelier-group", "atelier-review", "atelier-export", "phone"],
+  match: ["atelier", "atelier-lot", "atelier-edit", "atelier-group", "atelier-review", "atelier-export"],
 };
 const VIEWS: View[] = [
   { label: "Explorer", route: { name: "years" }, match: ["years", "year"] },
@@ -41,7 +40,9 @@ const VIEWS: View[] = [
   ATELIER_VIEW,
 ];
 const SHARES_VIEW: View = { label: "Partages", route: { name: "shares" }, match: ["shares", "share-form"] };
-const SETTINGS_VIEW: View = { label: "Réglages", route: { name: "accounts" }, match: ["accounts"] };
+const SETTINGS_VIEW: View = { label: "Réglages", route: { name: "accounts" }, match: ["accounts", "phone"] };
+/** Un opérateur n'a des réglages que ses téléphones. */
+const PHONES_VIEW: View = { ...SETTINGS_VIEW, route: { name: "phone" } };
 
 const MY_SHARES_VIEW: View = { label: "Partagés avec moi", route: { name: "my-shares" }, match: ["my-shares"] };
 /** Écrans du seul propriétaire. */
@@ -57,8 +58,8 @@ function reservedTo(route: Route, canEdit: boolean, isOwner: boolean): string | 
 export default function App() {
   const route = useRoute();
   const { user, canEdit, isOwner, instance, logout } = useAuth();
-  // selon le rôle : l'Atelier demande de pouvoir éditer, Partages et Réglages sont au propriétaire (le serveur vérifie aussi)
-  const views = [...VIEWS.filter((v) => canEdit || v !== ATELIER_VIEW), ...(isOwner ? [SHARES_VIEW, MY_SHARES_VIEW, SETTINGS_VIEW] : [MY_SHARES_VIEW])];
+  // selon le rôle : l'Atelier et Réglages demandent de pouvoir éditer, Partages et Utilisateurs sont au propriétaire (le serveur vérifie aussi)
+  const views = [...VIEWS.filter((v) => canEdit || v !== ATELIER_VIEW), ...(isOwner ? [SHARES_VIEW, MY_SHARES_VIEW, SETTINGS_VIEW] : canEdit ? [MY_SHARES_VIEW, PHONES_VIEW] : [MY_SHARES_VIEW])];
   const reserved = reservedTo(route, canEdit, isOwner);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [scan, setScan] = useState<ScanStatus | null>(null);
@@ -199,20 +200,10 @@ export default function App() {
         <main className="page auth-page">
           <Account />
         </main>
-      ) : route.name === "accounts" ? (
-        <main className="page">
-          <div className="page-head">
-            <div>
-              <div className="crumb">Réglages{instance ? ` de ${instance}` : ""}</div>
-              <h1>Utilisateurs</h1>
-            </div>
-          </div>
-          <Accounts />
-        </main>
+      ) : route.name === "accounts" || route.name === "phone" ? (
+        <Settings section={route.name} />
       ) : route.name === "atelier" ? (
         <Lots />
-      ) : route.name === "phone" ? (
-        <Phone />
       ) : route.name === "atelier-lot" ? (
         <Sort key={route.id} id={route.id} />
       ) : route.name === "atelier-edit" ? (

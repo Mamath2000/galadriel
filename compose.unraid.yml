@@ -87,6 +87,7 @@ services:
       TZ: Europe/Paris
       PUID: ${PUID:-99}
       PGID: ${PGID:-100}
+      STNOBROWSER: "true"   # no browser in the container (xdg-open error)
     ports:
       - "${SYNCTHING_GUI_PORT:-8384}:8384"
       - "22000:22000/tcp"
