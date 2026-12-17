@@ -24,7 +24,7 @@ from ..config import Settings
 from ..db import Database, sqlite_url
 from ..db.core import ConsoleEvent, InstanceRecord, User, UserProfile
 from ..db.models import Photo
-from ..instance import InstancePaths
+from ..instance import InstancePaths, inbox_root
 from ..mail.sender import Mailer
 from ..registry import Registry
 
@@ -76,7 +76,7 @@ class Usage:
     """Occupation des instances, mesurée en tâche de fond : parcourir des dizaines de milliers de fichiers prend des
     secondes, une page de la console ne les attend pas. Une mesure sert `ttl` avant d'être refaite."""
 
-    def __init__(self, path_of: Callable[[str], Path], ttl: timedelta = timedelta(minutes=10)):
+    def __init__(self, path_of: Callable[[str], list[Path]], ttl: timedelta = timedelta(minutes=10)):
         self.path_of, self.ttl = path_of, ttl
         self._measures: dict[str, Measure] = {}
         self._lock = threading.Lock()
@@ -100,7 +100,7 @@ class Usage:
 
     def _measure(self, ids: list[str]) -> None:
         for i in ids:
-            measure = Measure(tree_size(self.path_of(i)), utcnow())
+            measure = Measure(sum(tree_size(p) for p in self.path_of(i)), utcnow())
             with self._lock:
                 self._measures[i] = measure
 
@@ -116,7 +116,7 @@ class Hosting:
         self.mailer = mailer  # réveillé après un dépôt ; None en ligne de commande, la console web enverra
         self.data = settings.data
         self.registry = Registry(core, settings.instances)
-        self.usage = Usage(lambda i: settings.instances / i)
+        self.usage = Usage(lambda i: [settings.instances / i, inbox_root(settings.instances) / i])
 
     def record(self, by: str | None, kind: str, instance_id: str | None, summary: str) -> None:
         """Inscrit une action au journal ; `by` vide = ligne de commande."""

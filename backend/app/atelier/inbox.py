@@ -38,7 +38,9 @@ from .groups import check_photo_key
 
 STABLE_SECONDS = 30
 _SYNCTHING_TMP = re.compile(r"^(\.syncthing\..+|~syncthing~.+)\.tmp$")
-ROOT_LOT = ""  # fichiers posés à la racine de la boîte d'arrivée
+ROOT_LOT = ""
+# Marqueur d'un dossier Syncthing : un dossier de téléphone (homelab#471) reste en place une fois vidé.
+SYNC_MARKER = ".stfolder"  # fichiers posés à la racine de la boîte d'arrivée
 
 
 def lot_id(name: str) -> str:
@@ -164,7 +166,10 @@ class Inbox:
             out.append(root)
         for d in sorted(self.root.iterdir()):
             if d.is_dir() and not d.name.startswith("."):
-                out.append(self._lot(d.name, d, check))
+                lot = self._lot(d.name, d, check)
+                if (d / SYNC_MARKER).exists() and not (lot.ready or lot.pending or lot.unsupported or lot.subfolders):
+                    continue  # dossier d'un téléphone (Syncthing), vide en attendant les prochains scans
+                out.append(lot)
         return out
 
     def lot(self, lid: str, check: bool = False) -> InboxLot:

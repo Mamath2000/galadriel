@@ -105,7 +105,7 @@ class Hub:
             return served
 
     def _open(self, instance_id: str) -> Served:
-        base = self.registry.paths(instance_id).state.parent
+        base = self.registry.paths(instance_id).root
         if not base.is_dir():  # disque absent ? ne surtout pas repartir d'une instance vide
             raise FileNotFoundError(f"dossier de l'instance absent : {base}")
         instance = Instance.open(
