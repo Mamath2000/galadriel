@@ -1,6 +1,5 @@
 # Premier démarrage : pas d'instance par défaut, la console crée la première.
-#   docker compose run --rm console python -m app.console create-manager <identifiant>
-#   docker compose up -d                # http://<serveur>:8010 : créer l'instance et son propriétaire
+#   docker compose up -d     puis, sur http://<serveur>:8010 : créer le gestionnaire, l'instance et son propriétaire
 # Galadriel sert toutes les instances du registre, les nouvelles aussitôt créées (homelab#459).
 services:
   galadriel: &galadriel

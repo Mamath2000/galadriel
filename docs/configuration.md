@@ -42,7 +42,7 @@ s'affichent comme avant ; l'écran **E-mails** de la console dit laquelle.
 | `GALADRIEL_SMTP_SECURITY` | `ssl` | `ssl` (TLS dès la connexion), `starttls`, ou `none` (relais local sans compte) ; le certificat du serveur est toujours vérifié |
 | `GALADRIEL_SMTP_PORT` | `465`, `587` ou `25` | Selon `GALADRIEL_SMTP_SECURITY` |
 
-Le compte SMTP est dans un fichier à part, hors du dépôt, en mode 600. Depuis le hub homelab, la saisie est masquée :
+Le compte SMTP est dans un fichier à part, hors du dépôt, en mode 600 (modèle : `smtp.env.example`). Depuis le hub homelab, la saisie est masquée :
 
 ```bash
 make env-set FILE=galadriel-smtp VARS="GALADRIEL_SMTP_HOST GALADRIEL_SMTP_USER GALADRIEL_SMTP_PASSWORD GALADRIEL_SMTP_FROM"
@@ -66,7 +66,8 @@ n'est jamais dans `GALADRIEL_DATA`, que Galadriel, exposé, lit aussi.
 | `GALADRIEL_SYNCTHING_API_KEY` | vide | Clé de l'API ; le service `syncthing` reçoit la même (`STGUIAPIKEY`) |
 | `GALADRIEL_SYNCTHING_INBOX` | `/var/syncthing/inbox` | Où Syncthing voit `GALADRIEL_DATA/inbox` |
 
-Sur le serveur, un fichier `syncthing.env` (mode 600) à côté du compose, lu par la console et par Syncthing :
+Sur le serveur, un fichier `syncthing.env` (mode 600) à côté du compose, lu par la console et par Syncthing (modèle :
+`syncthing.env.example`) :
 
 ```bash
 # depuis le hub homelab, saisie masquée ; la clé : une chaîne aléatoire d'au moins 32 caractères

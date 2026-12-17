@@ -30,7 +30,7 @@ L'API écoute sur le port 8000 et l'interface sur le 5173 (voir [Configuration](
 | Commande | Effet |
 |---|---|
 | `make dev` / `make start` / `make stop` | Développement (API + Vite) / API seule comme en production / arrêt |
-| `make console` | Console web de gestion des instances (API 8010 + Vite 5174) ; premier gestionnaire : `make manager-create MANAGER=…`, voir [Comptes](comptes.md#console) |
+| `make console` | Console web de gestion des instances (API 8010 + Vite 5174) ; premier gestionnaire : à la première ouverture, ou `make manager-create MANAGER=…`, voir [Comptes](comptes.md#console) |
 | `make logs [N=100]` | Suit le journal de `make start` |
 | `make fmt` / `make lint` / `make test` | ruff format ; ruff + `tsc` ; pytest |
 | `make check` | lint + tests + build : ce que lance la CI |

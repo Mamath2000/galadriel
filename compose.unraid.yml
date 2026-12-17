@@ -21,9 +21,8 @@
 # lui, pas d'e-mail : un mot de passe temporaire s'affiche à la création d'un compte.
 #
 # Premier démarrage (docs/architecture.md, homelab#457) : il n'y a pas d'instance par défaut, la console crée la première.
-#   docker compose run --rm console python -m app.console create-manager <identifiant>
-#   docker compose up -d            puis, sur http://<serveur>:8010, créer l'instance et son propriétaire (mots de passe
-#                                   temporaires affichés une seule fois)
+#   docker compose up -d     puis, sur http://<serveur>:8010 : créer le gestionnaire, puis l'instance et son propriétaire
+#                            (mot de passe temporaire du propriétaire affiché une seule fois)
 # Galadriel sert toutes les instances du registre, les nouvelles aussitôt créées (homelab#459).
 # Mot de passe perdu : docker compose exec console python -m app.console reset-manager <identifiant> (gestionnaire), ou
 # « Réinitialiser » dans la console (propriétaire d'une instance).

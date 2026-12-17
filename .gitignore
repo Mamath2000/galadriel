@@ -10,6 +10,7 @@ data/
 *.egg-info/
 .env.local
 smtp.env
+syncthing.env
 .ruff_cache/
 data-images/
 build/

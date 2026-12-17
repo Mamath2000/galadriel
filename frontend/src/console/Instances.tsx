@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { authMessage } from "../auth/api";
 import { useAuth } from "../auth/AuthProvider";
 import { ResetChoice } from "../auth/ResetChoice";
@@ -24,6 +24,13 @@ export function Instances() {
     [],
   );
   useEffect(() => void load(), [load]);
+  // serveur neuf : le formulaire de la première instance s'ouvre de lui-même, une fois
+  const offered = useRef(false);
+  useEffect(() => {
+    if (!data || offered.current) return;
+    offered.current = true;
+    if (data.instances.length === 0) setCreating(true);
+  }, [data]);
   // l'occupation se mesure en tâche de fond sur le serveur : on revient la chercher
   useEffect(() => {
     if (!data?.measuring) return;

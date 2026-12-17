@@ -1,15 +1,18 @@
 """Gestionnaires de la console : leurs comptes et leurs sessions, à part de ceux des instances.
 
-Le premier se crée en ligne de commande (`python -m app.console create-manager`) : la console n'a pas d'écran de premier
-démarrage, qui donnerait le serveur au premier venu.
+Le premier se crée au premier démarrage, à l'écran (`create_first`) ou en ligne de commande
+(`python -m app.console create-manager`). L'écran est ouvert à qui atteint la console tant qu'il n'y a aucun
+gestionnaire : elle reste sur le réseau local.
 """
 
 from __future__ import annotations
 
+import threading
+
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
-from ..auth.passwords import hash_password, temporary_password
+from ..auth.passwords import hash_password, password_problem, temporary_password
 from ..auth.service import clean_email
 from ..auth.sessions import AuthError, SessionService
 from ..db.core import Manager, ManagerSession
@@ -22,6 +25,26 @@ COOKIE = "galadriel_console"
 class ManagerAuth(SessionService):
     Account = Manager
     Session = ManagerSession
+    _first = threading.Lock()  # la console est un seul processus
+
+    def create_first(self, username: str, password: str, name: str | None = None) -> Manager:
+        """Premier gestionnaire, avec le mot de passe qu'il a choisi ; refusé dès qu'il en existe un."""
+        username = self._clean_username(username)
+        problem = password_problem(password, username)
+        if problem:
+            raise AuthError(problem, 422)
+        with self._first:
+            if self.count_accounts():
+                raise AuthError("setup_done", 409)
+            manager = Manager(
+                username=username,
+                name=(name or "").strip() or None,
+                password_hash=hash_password(password),
+                must_change_password=False,
+            )
+            with self.db.session() as s:
+                s.add(manager)
+        return manager
 
     def create(self, username: str, name: str | None = None) -> tuple[Manager, str]:
         """Crée un gestionnaire avec un mot de passe temporaire, à remplacer à la première connexion."""

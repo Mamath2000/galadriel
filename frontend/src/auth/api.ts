@@ -121,6 +121,7 @@ const MESSAGES: Record<string, string> = {
   cannot_delete_self: "Vous ne pouvez pas supprimer votre propre compte.",
   user_not_found: "Compte introuvable.",
   session_not_found: "Session introuvable.",
+  setup_done: "Un gestionnaire existe déjà : connectez-vous.",
   forbidden: "Action non autorisée pour votre rôle.",
   unauthorized: "Session expirée : reconnectez-vous.",
   cross_site: "Requête refusée (autre site).",

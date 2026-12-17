@@ -42,11 +42,13 @@ interface GateProps {
   children: React.ReactNode;
   badge?: string;
   noAccounts?: React.ReactNode;
+  /** Écran de premier démarrage, à la place de la connexion tant qu'aucun compte n'existe (console). */
+  setup?: (done: () => void) => React.ReactNode;
 }
 
 /** Porte de l'application (et de la console, avec son badge) : connexion, mot de passe temporaire à remplacer, puis
  * l'application selon le rôle. */
-export function AuthGate({ children, badge, noAccounts = NO_ACCOUNTS }: GateProps) {
+export function AuthGate({ children, badge, noAccounts = NO_ACCOUNTS, setup }: GateProps) {
   const [phase, setPhase] = useState<Phase>({ name: "loading" });
 
   const refresh = useCallback(async () => {
@@ -87,6 +89,7 @@ export function AuthGate({ children, badge, noAccounts = NO_ACCOUNTS }: GateProp
   );
 
   if (phase.name === "loading") return <div className="auth-screen" role="status">Chargement…</div>;
+  if (phase.name === "out" && setup && phase.status?.no_accounts) return <>{setup(refresh)}</>;
   if (phase.name === "out") return <Login status={phase.status} onLogin={refresh} badge={badge} noAccounts={noAccounts} />;
   const user = phase.user;
   return (

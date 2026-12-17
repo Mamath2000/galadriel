@@ -3,7 +3,8 @@
 Même image que Galadriel, autre processus, autre port, jamais publié derrière le proxy (docs/architecture.md). Elle
 démarre sans aucune instance : c'est elle qui crée la première. Elle seule envoie les e-mails de la file (`app/mail/`).
 
-Garde : toute route demande une session de gestionnaire, sauf celles de `PUBLIC`.
+Garde : toute route demande une session de gestionnaire, sauf celles de `PUBLIC`. Parmi elles, `/api/auth/setup` crée
+le premier gestionnaire et se ferme dès qu'il y en a un.
 """
 
 from __future__ import annotations
@@ -14,12 +15,19 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from ..auth.api import create_session_router, http_error, require_session, route_pattern
+from ..auth.api import (
+    client_ip,
+    create_session_router,
+    http_error,
+    require_session,
+    route_pattern,
+    set_session_cookie,
+)
 from ..auth.sessions import AuthError
 from ..config import Settings
 from ..db.core import Manager
@@ -34,12 +42,21 @@ from .mails import create_mail_router
 from .managers import COOKIE, ManagerAuth, manager_dto
 from .syncthing import create_syncthing_router
 
+log = logging.getLogger("galadriel.console")
+
 PUBLIC = {
     ("GET", "/"),  # la page, sans aucune donnée
     ("GET", "/api/health"),
     ("GET", "/api/auth/status"),
     ("POST", "/api/auth/login"),
+    ("POST", "/api/auth/setup"),  # seulement tant qu'il n'y a aucun gestionnaire
 }
+
+
+class Setup(BaseModel):
+    username: str = Field(max_length=200)
+    name: str | None = Field(default=None, max_length=120)
+    password: str = Field(max_length=1000)
 
 
 class NewInstance(BaseModel):
@@ -127,6 +144,29 @@ def create_router(hosting: Hosting) -> APIRouter:
     return router
 
 
+def create_setup_router(auth: ManagerAuth, hosting: Hosting, settings: Settings) -> APIRouter:
+    router = APIRouter()
+
+    @router.post("/api/auth/setup", status_code=201)
+    def setup(body: Setup, request: Request, response: Response):
+        # sans session, SameSite ne protège pas : un autre site ne doit pas pouvoir poster ce formulaire. En http, le
+        # navigateur n'envoie pas Sec-Fetch-Site, mais il ne laisse pas un autre site envoyer du JSON.
+        json_body = request.headers.get("content-type", "").startswith("application/json")
+        if not json_body or request.headers.get("sec-fetch-site") == "cross-site":
+            raise HTTPException(403, "cross_site")
+        try:
+            manager = auth.create_first(body.username, body.password, body.name)
+        except AuthError as e:
+            raise http_error(e) from None
+        hosting.record(None, "manager_created", None, f"Gestionnaire {manager.username} créé au premier démarrage")
+        log.warning("premier gestionnaire %r créé depuis %s", manager.username, client_ip(request, settings))
+        token = auth.open_session(manager, client_ip(request, settings), request.headers.get("user-agent"))
+        set_session_cookie(auth, settings, request, response, token, COOKIE)
+        return manager_dto(manager)
+
+    return router
+
+
 def create_app(
     settings: Settings | None = None,
     mail: MailSettings | None = None,
@@ -168,11 +208,10 @@ def create_app(
     install_validation_handler(app)
     auth.purge_expired()
     if auth.count_accounts() == 0:
-        logging.getLogger("galadriel.console").warning(
-            "aucun gestionnaire : en créer un avec python -m app.console create-manager <identifiant>"
-        )
+        log.warning("aucun gestionnaire : ouvrir la console pour créer le premier (réseau local seulement)")
 
     app.include_router(create_session_router(auth, settings, cookie=COOKIE, dto=manager_dto))
+    app.include_router(create_setup_router(auth, hosting, settings))
     app.include_router(create_router(hosting))
     app.include_router(create_mail_router(mailer, auth))
     app.include_router(create_syncthing_router(sync))

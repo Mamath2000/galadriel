@@ -23,7 +23,8 @@ L'étape réalisée est indiquée en fin de page.
 
 Le compte du gestionnaire dans la console est distinct de son compte dans sa propre instance : autres tables
 (`manager`, `manager_session`), autre cookie (`galadriel_console`, car un cookie ne dépend pas du port). Le premier
-gestionnaire se crée en ligne de commande, il n'y a pas d'écran de premier démarrage. Voir [Comptes](comptes.md#console).
+gestionnaire se crée à la première ouverture de la console (ou en ligne de commande) ; l'écran se ferme dès qu'il en existe
+un. Voir [Comptes](comptes.md#console).
 
 **Code et processus séparés** (décision du 2026-12-15) : la console est une application FastAPI à part (`app/console/`),
 livrée dans la même image Docker mais lancée comme un autre processus, sur un autre port. Ce port n'est jamais publié

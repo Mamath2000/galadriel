@@ -15,10 +15,8 @@ téléphone, administration sur le port 8384).
 ```bash
 cp .env.example .env
 docker compose build
-# le gestionnaire du serveur (mot de passe temporaire affiché une fois)
-docker compose run --rm console python -m app.console create-manager mathieu
 docker compose up -d
-# pas d'instance par défaut : créer la première et son propriétaire sur http://<serveur>:8010
+# http://<serveur>:8010 : créer le gestionnaire, puis la première instance et son propriétaire
 ```
 
 Galadriel sert **toutes les instances** du registre ; une instance créée par la console l'est aussitôt, sans
@@ -32,14 +30,14 @@ Un seul volume, `./data:/data`, la racine des données (`GALADRIEL_DATA`) :
 |---|---|
 | `console/` | Base commune `core.db` : registre des instances, comptes, sessions, gestionnaires et journal de la console |
 | `shared/geonames/` | Lieux GeoNames, communs à toutes les instances |
-| `instances/<id>/inbox/` | Boîte d'arrivée : scans reçus par Syncthing. Les fichiers en sont déplacés vers l'atelier à l'ouverture d'un lot, jamais modifiés |
+| `inbox/<id>/` | Boîte d'arrivée : scans reçus par Syncthing. Les fichiers en sont déplacés vers l'atelier à l'ouverture d'un lot, jamais modifiés |
 | `instances/<id>/library/` | Bibliothèque de photos ; destination des JPEG exportés et référence de la consultation |
 | `instances/<id>/atelier/` | [Atelier d'import](atelier.md) : lots ouverts, JSON par photo, `plan.json` |
 | `instances/<id>/archive/` | Originaux, RAW et JSON après export |
 | `instances/<id>/state/` | Base de l'instance (`galadriel.db`), miniatures (`thumbs/`, ~4 Go pour 48 000 photos), aperçus, sauvegardes JSON (`backups/`) |
 
-Syncthing ne doit voir que les boîtes d'arrivée, jamais une bibliothèque : pour chaque instance, ajouter au service
-`syncthing` la ligne `./data/instances/<id>/inbox:/var/syncthing/inbox/<id>`, puis créer le dossier dans son interface.
+Syncthing ne voit que les boîtes d'arrivée (un seul volume, `./data/inbox`), jamais une bibliothèque. La synchro du
+téléphone se règle avec `syncthing.env` ([Syncthing et téléphone](syncthing.md)).
 
 Pour que les proches reçoivent une invitation et puissent remplacer un mot de passe oublié, régler l'envoi des
 [e-mails](configuration.md#e-mails) : fichier `smtp.env` à côté du compose et `GALADRIEL_PUBLIC_URL` dans le `.env`.
@@ -58,17 +56,25 @@ demande : `docker compose exec galadriel python -m app.library scan --instance <
 Pour tester avec la base complète de photos, le dépôt fournit `compose.unraid.yml`, qui utilise l'image publiée sur Docker
 Hub (`mathmath350/galadriel`) au lieu de la construire.
 
-1. Sur Unraid, créer le dossier du compose (par défaut `/mnt/user/appdata/galadriel`), y copier `compose.unraid.yml`
-   sous le nom `docker-compose.yml`, et un `.env` à côté (`GALADRIEL_DATA_DIR`, `PUID`, `PGID`,
-   port, `GALADRIEL_PUBLIC_URL` : voir les commentaires du fichier), et un `smtp.env` pour les
-   [e-mails](configuration.md#e-mails).
-2. Créer le gestionnaire (`docker compose run --rm console python -m app.console create-manager <identifiant>`), lancer la
-   stack (`docker compose up -d`) et créer l'instance dans la console (port `GALADRIEL_CONSOLE_PORT`, 8010 par défaut).
-3. **Ne déposer dans `instances/<id>/library/` qu'une copie de la base de photos.** L'application écrit dans la
+1. Sur Unraid, créer le dossier du compose (par défaut `/mnt/user/appdata/galadriel`) et y copier `compose.unraid.yml`
+   sous le nom `docker-compose.yml` (**pas** le `docker-compose.yml` du dépôt, qui construit l'image sur place).
+2. À côté, créer en partant des modèles `*.example` du dépôt :
+   - `.env` : `GALADRIEL_DATA_DIR`, `SYNCTHING_CONFIG_DIR`, `PUID`, `PGID`, ports, `GALADRIEL_PUBLIC_URL` (voir les
+     commentaires du compose) ;
+   - `smtp.env` pour les [e-mails](configuration.md#e-mails) et `syncthing.env` pour la
+     [synchro du téléphone](configuration.md#syncthing), tous deux en `chmod 600`.
+3. Créer les dossiers de données **avant le premier démarrage** et les donner à `PUID:PGID`, sinon Docker les crée pour
+   `root` : Galadriel ne peut pas écrire et Syncthing redémarre en boucle. Avec les valeurs par défaut :
+   ```bash
+   mkdir -p /mnt/user/galadriel/inbox /mnt/user/appdata/galadriel/syncthing
+   chown -R 99:100 /mnt/user/galadriel /mnt/user/appdata/galadriel/syncthing
+   ```
+4. Lancer la stack : depuis le poste de dev, après une [release dev](developpement.md#release), `make publish` (épingle
+   l'image par son empreinte dans le compose du serveur, la récupère et relance) ; sinon `docker compose up -d`.
+5. Ouvrir la console (port `GALADRIEL_CONSOLE_PORT`, 8010 par défaut) : créer le gestionnaire, puis l'instance.
+6. **Ne déposer dans `instances/<id>/library/` qu'une copie de la base de photos.** L'application écrit dans la
    bibliothèque (tags, dates, renommages, exports) : on ne teste pas sur l'original.
-4. Depuis le poste de dev, après une [release dev](developpement.md#release) : `make publish`. Il épingle l'image par son
-   empreinte dans le compose du serveur, la récupère et relance la stack.
-5. Premier scan : `docker compose exec galadriel python -m app.library scan --instance <id>`.
+7. Premier scan : `docker compose exec galadriel python -m app.library scan --instance <id>`.
 
 Le conteneur tourne avec l'utilisateur d'Unraid (`99:100`, `nobody:users`), sans capacité Linux et avec un système de
 fichiers en lecture seule : les fichiers créés dans les partages restent à l'utilisateur d'Unraid. La racine des données
@@ -77,7 +83,7 @@ fichiers en lecture seule : les fichiers créés dans les partages restent à l'
 ## Téléphone
 
 Sur Android, **Syncthing-Fork** envoie le dossier de scans vers la boîte d'arrivée de l'instance
-(`data/instances/<id>/inbox`), en **Envoi seul** sur le téléphone et en **Réception seule** sur le serveur. Appairage pas
+(`data/inbox/<id>`), en **Envoi seul** sur le téléphone et en **Réception seule** sur le serveur. Appairage pas
 à pas, réseau hors Wi-Fi et dépannage : [Syncthing et téléphone](syncthing.md).
 
 ## Prérequis hors Docker

@@ -1,5 +1,6 @@
 """Console web « Gestion des instances » (homelab#457) : garde, gestionnaires, instances, occupation, journal."""
 
+import json
 import re
 import threading
 
@@ -111,6 +112,31 @@ def test_a_manager_comes_from_the_command_line_and_replaces_the_temporary_passwo
     assert client.get("/api/instances").status_code == 401
     assert login(client, "mathieu", PASSWORD).status_code == 401
     assert login(client, "mathieu", re.search(r"Mot de passe :\s+(\S+)", out).group(1)).status_code == 200
+
+
+def test_the_first_manager_is_created_on_screen_and_only_once(app):
+    client = TestClient(app)
+    body = {"username": "Mathieu", "name": "Mathieu", "password": PASSWORD}
+    r = client.post("/api/auth/setup", json=body)
+    assert r.status_code == 201 and r.json()["username"] == "mathieu"
+    assert r.json()["must_change_password"] is False
+    assert client.get("/api/instances").status_code == 200  # connecté d'emblée
+
+    other = TestClient(app)
+    again = other.post("/api/auth/setup", json={**body, "username": "intrus"})
+    assert again.status_code == 409 and again.json()["detail"] == "setup_done"
+    assert other.get("/api/instances").status_code == 401
+
+
+def test_the_setup_refuses_a_weak_password_and_another_site(app):
+    client = TestClient(app)
+    weak = client.post("/api/auth/setup", json={"username": "mathieu", "password": "court"})
+    assert weak.status_code == 422 and weak.json()["detail"] == "password_too_short"
+    body = {"username": "mathieu", "password": PASSWORD}
+    cross = client.post("/api/auth/setup", json=body, headers={"sec-fetch-site": "cross-site"})
+    form = client.post("/api/auth/setup", content=json.dumps(body), headers={"content-type": "text/plain"})
+    assert cross.status_code == 403 and form.status_code in (403, 422)
+    assert app.state.auth.count_accounts() == 0
 
 
 def test_two_managers_cannot_share_a_username(app, blank, monkeypatch, capsys):

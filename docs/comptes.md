@@ -96,11 +96,14 @@ pas de compte intégré.
 
 Un **gestionnaire** se connecte à la console, jamais à une instance ; un compte d'instance ne se connecte jamais à la
 console, même avec le même identifiant. Mots de passe, sessions et limitation des tentatives suivent les mêmes règles que
-pour les comptes (ci-dessous), avec un cookie distinct, `galadriel_console`. Le premier gestionnaire se crée en ligne de
-commande ; son mot de passe temporaire n'est affiché qu'une fois.
+pour les comptes (ci-dessous), avec un cookie distinct, `galadriel_console`. 
+**Premier gestionnaire** : tant qu'il n'en existe aucun, la console affiche **Créer le gestionnaire** (identifiant, mot de
+passe choisi directement), connecte le compte créé et ouvre le formulaire de la première instance. N'importe qui atteignant
+le port 8010 peut remplir cet écran : le faire dès le premier démarrage, sur le réseau local. En ligne de commande, avec un
+mot de passe temporaire affiché une seule fois (jamais écrit dans les journaux) :
 
 ```bash
-docker compose run --rm console python -m app.console create-manager mathieu   # ou make manager-create MANAGER=mathieu
+docker compose exec console python -m app.console create-manager mathieu   # ou make manager-create MANAGER=mathieu
 ```
 
 ### Écran des instances
@@ -120,6 +123,7 @@ Une instance créée ici est servie aussitôt par Galadriel : son propriétaire 
 
 | Route (session de gestionnaire) | Rôle |
 |---|---|
+| `POST /api/auth/setup` (sans session) | `{"username", "name"?, "password"}` ; premier gestionnaire seulement, `409 setup_done` ensuite |
 | `GET /api/instances` | Instances, propriétaires, nombres, occupation, espace du disque |
 | `POST /api/instances` | `{"id", "name", "owner", "owner_name"?, "email"?}` ; renvoie le mot de passe temporaire du propriétaire, ou `null` s'il est invité par e-mail |
 | `PATCH /api/instances/{id}` | `{"name"}` |

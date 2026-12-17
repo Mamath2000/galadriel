@@ -30,8 +30,7 @@ Téléphone ──Syncthing──► boîte d'arrivée ──► atelier (trier,
 ```bash
 cp .env.example .env
 docker compose build
-docker compose run --rm console python -m app.console create-manager mathieu   # gestionnaire du serveur
-docker compose up -d           # http://<serveur>:8010 (réseau local seulement) : créer l'instance et son propriétaire
+docker compose up -d           # http://<serveur>:8010 (réseau local seulement) : créer le gestionnaire puis l'instance
 ```
 
 Il n'y a pas d'instance par défaut : la console crée l'instance et son propriétaire, dont le mot de passe temporaire
@@ -39,7 +38,7 @@ n'est affiché qu'une fois. Galadriel sert toutes les instances, étanches entre
 adresse et arrive dans la sienne.
 
 L'interface est sur le port 8000 ; l'administration de Syncthing sur le port 8384.
-Sur Android, utilisez **Syncthing-Fork** et partagez le dossier de scans vers `data/instances/<id>/inbox`.
+Sur Android, utilisez **Syncthing-Fork** et voir [Syncthing et téléphone](docs/syncthing.md).
 
 ## Développement
 
