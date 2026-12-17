@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { href } from "../router";
 import { auth, AuthError, authMessage, ROLE_LABEL, type InstanceAccount, type Profile } from "./api";
 import { useAuth } from "./AuthProvider";
@@ -26,7 +26,7 @@ function tally(users: InstanceAccount[]): string {
 const usernameOf = (email: string) => email.split("@")[0].trim().toLowerCase().replace(/[^a-z0-9._-]/g, "");
 const when = (iso: string | null) => (iso ? new Date(iso + "Z").toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : "Jamais");
 
-/** Réglages › Utilisateurs : les comptes de cette instance et leur rôle (propriétaire ; maquette 20, homelab#460). */
+/** Paramètres › Utilisateurs : les comptes de cette instance et leur rôle (propriétaire ; maquette 20, homelab#460). */
 export function Accounts() {
   const { user: me, mail } = useAuth();
   const [users, setUsers] = useState<InstanceAccount[] | null>(null);
@@ -36,6 +36,7 @@ export function Accounts() {
   const [told, setTold] = useState<string | null>(null); // e-mail qui vient d'être demandé
   const [editing, setEditing] = useState<number | null>(null);
   const [confirm, setConfirm] = useState<number | null>(null); // suppression à confirmer
+  const [adding, setAdding] = useState(false); // fenêtre d'ajout ouverte
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(() => {
@@ -62,18 +63,21 @@ export function Accounts() {
     }
   };
 
+  const problem = error && (
+    <p className="error" role="alert">
+      {error} {elsewhere && <a className="auth-link" href={href({ name: "share-form" })}>Créer un partage</a>}
+    </p>
+  );
   return (
     <div className="accounts">
-      {error && (
-        <p className="error" role="alert">
-          {error} {elsewhere && <a className="auth-link" href={href({ name: "share-form" })}>Créer un partage</a>}
-        </p>
-      )}
+      {!adding && problem}
       {temp && <TempPassword {...temp} onClose={() => setTemp(null)} />}
       {told && <p className="notice acc-told" role="status">{told}</p>}
-      <div className="acc-layout">
       <section className="acc-list" aria-label="Utilisateurs de l'instance">
-        <p className="acc-count">{users ? `${users.length} utilisateur${users.length > 1 ? "s" : ""} · ${tally(users)}` : "Chargement…"}</p>
+        <div className="acc-count acc-bar">
+          <span>{users ? `${users.length} utilisateur${users.length > 1 ? "s" : ""} · ${tally(users)}` : "Chargement…"}</span>
+          <button type="button" className="btn primary" onClick={() => { setError(null); setAdding(true); }}>Ajouter un utilisateur</button>
+        </div>
       <table className="acc-table">
         <thead>
           <tr>
@@ -132,39 +136,51 @@ export function Accounts() {
         </tbody>
       </table>
       </section>
-      <NewUser busy={busy} mail={mail} onCreate={(body) => run(async () => {
-        const r = await auth.users.create(body);
-        if (r.temporary_password === null) {
-          setTemp(null);
-          setTold(`Invitation envoyée à ${r.user.email} : le compte ${r.user.username} s'ouvrira quand la personne aura choisi son mot de passe.`);
-        } else setTemp({ username: r.user.username, password: r.temporary_password });
-      })} />
-      </div>
+      {adding && (
+        <NewUser busy={busy} mail={mail} problem={problem} onClose={() => { setAdding(false); setError(null); }} onCreate={(body) => run(async () => {
+          const r = await auth.users.create(body);
+          setAdding(false);
+          if (r.temporary_password === null) {
+            setTemp(null);
+            setTold(`Invitation envoyée à ${r.user.email} : le compte ${r.user.username} s'ouvrira quand la personne aura choisi son mot de passe.`);
+          } else setTemp({ username: r.user.username, password: r.temporary_password });
+        })} />
+      )}
     </div>
   );
 }
 
-function NewUser({ busy, mail, onCreate }: { busy: boolean; mail: boolean; onCreate: (b: { username: string; name?: string; email?: string; profile: Profile }) => Promise<boolean> }) {
+/** Fenêtre d'ajout : invitation par e-mail si c'est possible, sinon mot de passe temporaire. */
+function NewUser({ busy, mail, problem, onClose, onCreate }: { busy: boolean; mail: boolean; problem: React.ReactNode; onClose: () => void; onCreate: (b: { username: string; name?: string; email?: string; profile: Profile }) => Promise<boolean> }) {
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [typed, setTyped] = useState<string | null>(null); // identifiant choisi à la main ; sinon, d'après l'adresse
   const [profile, setProfile] = useState<Profile>("reader");
   const username = typed ?? usernameOf(email);
   const invite = mail && !!email.trim();
+  const first = useRef<HTMLInputElement>(null);
+  const close = useRef(onClose);
+  close.current = () => !busy && onClose();
+  useEffect(() => {
+    first.current?.focus();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close.current();
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, []);
   return (
+    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && close.current()}>
     <form
-      className="acc-invite"
-      onSubmit={async (e) => {
+      className="dialog acc-invite"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="new-user"
+      onSubmit={(e) => {
         e.preventDefault();
-        if (!(await onCreate({ username, name: name || undefined, email: email || undefined, profile }))) return;
-        setEmail("");
-        setName("");
-        setTyped(null);
-        setProfile("reader");
+        void onCreate({ username, name: name || undefined, email: email || undefined, profile });
       }}
     >
-      <h2>{mail ? "Inviter quelqu'un" : "Ajouter quelqu'un"}</h2>
-      <label className="f">E-mail<input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={mail ? "" : "Facultatif"} autoCapitalize="none" /></label>
+      <h2 id="new-user">Ajouter un utilisateur</h2>
+      <label className="f">E-mail<input ref={first} type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder={mail ? "" : "Facultatif"} autoCapitalize="none" /></label>
       <label className="f">Nom affiché<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Facultatif" /></label>
       <label className="f">
         Identifiant de connexion
@@ -183,8 +199,13 @@ function NewUser({ busy, mail, onCreate }: { busy: boolean; mail: boolean; onCre
         Un compte n'appartient qu'à une photothèque. Quelqu'un qui en a déjà un ailleurs sur ce serveur verra vos photos par un
         partage plutôt que comme utilisateur.
       </p>
-      <button className="btn primary" type="submit" disabled={busy || !username}>{invite ? "Envoyer l'invitation" : "Créer le compte"}</button>
+      {problem}
+      <div className="dialog-actions">
+        <button className="btn" type="button" disabled={busy} onClick={onClose}>Annuler</button>
+        <button className="btn primary" type="submit" disabled={busy || !username}>{invite ? "Envoyer l'invitation" : "Créer le compte"}</button>
+      </div>
     </form>
+    </div>
   );
 }
 

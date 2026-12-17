@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 
 /** Routage par le fragment d'URL : pas de configuration serveur, liens partageables, retour arrière du navigateur. */
+export type SettingsSection = "users" | "sync" | "status" | "log";
+const SETTINGS: Record<string, SettingsSection> = { utilisateurs: "users", synchro: "sync", etat: "status", journal: "log" };
+
 export type Route =
   | { name: "years" }
   | { name: "year"; year: number }
@@ -18,9 +21,8 @@ export type Route =
   | { name: "my-shares" }
   | { name: "shared"; id: string } // galerie d'un partage : la suite de l'adresse est lue par la galerie
   | { name: "account" } // mon compte : mot de passe, sessions
-  | { name: "accounts" } // réglages : utilisateurs de l'instance
+  | { name: "settings"; section: SettingsSection } // paramètres de l'instance (propriétaire)
   | { name: "atelier" }
-  | { name: "phone" } // synchro du téléphone (homelab#471)
   | { name: "atelier-lot"; id: string } // trier : mosaïque du lot (sens, ordre, mise de côté)
   | { name: "atelier-edit"; id: string; n?: number } // retoucher, n : rang de la photo dans le lot (0, 1…)
   | { name: "atelier-group" } // regrouper
@@ -54,9 +56,11 @@ export function parse(hash: string): Route {
     }
     case "compte":
       return { name: "account" };
-    case "reglages":
+    case "parametres":
+    case "reglages": // ancienne adresse
     case "administration": // ancienne adresse
-      return a === "telephones" ? { name: "phone" } : { name: "accounts" };
+      if (a === "telephones") return { name: "account" }; // ancienne adresse : le téléphone est propre à chaque compte
+      return { name: "settings", section: SETTINGS[a ?? ""] ?? "users" };
     case "a-dater":
       return { name: "undated" };
     case "recherche":
@@ -142,12 +146,10 @@ export function href(r: Route): string {
       return `#/galerie/${r.id}`;
     case "account":
       return "#/compte";
-    case "accounts":
-      return "#/reglages/utilisateurs";
+    case "settings":
+      return `#/parametres/${Object.keys(SETTINGS).find((k) => SETTINGS[k] === r.section)}`;
     case "atelier":
       return "#/atelier";
-    case "phone":
-      return "#/reglages/telephones";
     case "atelier-lot":
       return `#/atelier/lot/${r.id}`;
     case "atelier-edit":

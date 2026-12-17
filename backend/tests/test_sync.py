@@ -12,11 +12,21 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 
 from app.console.managers import COOKIE as MANAGER_COOKIE
-from app.db.core import Mail, Manager, SyncFolder, SyncRequest, SyncRequestStatus, User, UserProfile
+from app.db.core import (
+    Mail,
+    Manager,
+    SyncDevice,
+    SyncFolder,
+    SyncPairing,
+    SyncRequest,
+    SyncRequestStatus,
+    User,
+    UserProfile,
+)
 from app.mail.queue import set_enabled
 from app.mail.templates import SYNC_DEVICE
 from app.main import create_app
-from app.sync.device_id import canonical
+from app.sync.device_id import canonical, from_bytes
 from app.sync.syncthing import KeyRefused, SyncthingSettings, Unavailable
 from app.sync.worker import Reconciler
 
@@ -39,6 +49,8 @@ class FakeSyncthing:
         self.folders: dict[str, dict] = {}
         self.devices: dict[str, dict] = {SERVER: {"deviceID": SERVER, "name": "serveur"}}
         self.options = {"natEnabled": True}
+        self.seen: dict[str, dict] = {}  # appareils inconnus qui se sont présentés
+        self.offers: dict[str, dict[str, dict]] = {}  # téléphone -> partages qu'il propose
         self.calls: list[tuple[str, str]] = []
         self.down = self.bad_key = False
 
@@ -57,6 +69,18 @@ class FakeSyncthing:
             current = params["current"]
             host = self.data / "inbox" / Path(current).relative_to("/var/syncthing/inbox")
             return [current + "/"] if self.mounted and host.is_dir() else []
+        if path == "/rest/cluster/pending/devices":
+            return {d: i for d, i in self.seen.items() if d not in self.devices}
+        if path == "/rest/cluster/pending/folders":
+            out: dict[str, dict] = {}
+            for phone, offers in self.offers.items():
+                if phone not in self.devices:
+                    continue  # Syncthing n'écoute que les appareils déclarés
+                for fid, offer in offers.items():
+                    shared = {d["deviceID"] for d in self.folders.get(fid, {}).get("devices", [])}
+                    if phone not in shared:
+                        out.setdefault(fid, {"offeredBy": {}})["offeredBy"][phone] = offer
+            return out
         if path == "/rest/config/options":
             self.options.update(body)
             return None
@@ -93,6 +117,7 @@ class FakeSyncthing:
     post = lambda self, path, body: self.request("POST", path, body)  # noqa: E731
     patch = lambda self, path, body: self.request("PATCH", path, body)  # noqa: E731
     delete = lambda self, path: self.request("DELETE", path)  # noqa: E731
+    delete_folder = lambda self, fid: self.request("DELETE", f"/rest/config/folders/{fid}")  # noqa: E731
 
 
 @pytest.fixture
@@ -113,74 +138,221 @@ def requests(app) -> list[SyncRequest]:
         return list(s.scalars(select(SyncRequest).order_by(SyncRequest.id)))
 
 
+def offer(label: str, **more) -> dict:
+    return {"time": "2026-12-17T20:00:00Z", "label": label, "receiveEncrypted": False, "remoteEncrypted": False, **more}
+
+
+def enable(sync, owner) -> None:
+    sync.check()
+    assert owner.put("/api/settings/sync", json={"enabled": True}).status_code == 200
+
+
+def pair(st, sync, client, phone=PHONE, name="Pixel") -> None:
+    """Le parcours : le téléphone a ajouté le serveur et se présente, l'utilisateur donne 4 caractères."""
+    st.seen[phone] = {"time": "2026-12-17T20:00:00Z", "name": name, "address": "192.168.1.2:22000"}
+    r = client.post("/api/sync/pairing", json={"code": phone[:4]})
+    assert r.status_code == 201, r.text
+    sync.run_once()
+
+
+def ours(st) -> list[str]:
+    return [f for f, x in st.folders.items() if (x.get("label") or "").startswith("Galadriel · ")]
+
+
 def test_nothing_can_be_enabled_until_the_console_reached_syncthing(world):
-    app, st, sync, owner, *_ = world
+    app, st, sync, owner, operator, _ = world
     assert owner.get("/api/sync").json()["available"] is False
-    assert owner.put("/api/sync", json={"enabled": True}).status_code == 409
+    assert owner.put("/api/settings/sync", json={"enabled": True}).status_code == 409
     sync.check()
     body = owner.get("/api/sync").json()
     assert body["available"] is True and body["server_device_id"] == SERVER
     assert st.options["natEnabled"] is False
+    r = operator.post("/api/sync/pairing", json={"code": PHONE[:4]})  # le propriétaire n'a pas encore activé
+    assert r.status_code == 409 and r.json()["detail"] == "sync_disabled"
 
 
-def test_owner_enables_operator_adds_phone_and_console_applies(world):
+def test_pairing_then_shares_made_on_the_phone(world):
     app, st, sync, owner, operator, reader = world
     sync.check()
-    assert operator.put("/api/sync", json={"enabled": True}).status_code == 403
-    assert owner.put("/api/sync", json={"enabled": True}).status_code == 200
-    phone = PHONE.lower().replace("-", " ")  # saisie approximative : remise en forme
-    r = operator.post("/api/sync/devices", json={"device_id": phone, "name": "Pixel"})
-    assert r.status_code == 201, r.text
-    (device,) = r.json()["devices"]
-    assert device["device_id"] == PHONE and device["mine"]
-    r = operator.post(f"/api/sync/devices/{PHONE}/folders", json={"label": "Scans"})
-    assert r.status_code == 201, r.text
-    (folder,) = r.json()["devices"][0]["folders"]
-    assert folder["lot"] == "test-operator - Scans"
-    assert reader.get("/api/sync").status_code == 403
-    assert len([q for q in requests(app) if q.status is SyncRequestStatus.PENDING]) == 3
-
-    assert sync.run_once() == 3
-    fid = folder["folder_id"]
-    got = st.folders[fid]
-    assert got["type"] == "receiveonly" and got["path"] == "/var/syncthing/inbox/test/test-operator - Scans"
-    assert {d["deviceID"] for d in got["devices"]} == {PHONE, SERVER}
-    assert st.devices[PHONE]["name"] == "galadriel.test: Pixel" and st.devices[PHONE]["introducer"] is False
-    assert (inst(app).paths.inbox / "test-operator - Scans").is_dir()
-    assert all(q.status is SyncRequestStatus.DONE for q in requests(app))
-    # le propriétaire est prévenu du nouveau téléphone
+    assert operator.put("/api/settings/sync", json={"enabled": True}).status_code == 403
+    assert (
+        reader.get("/api/sync").status_code
+        == reader.post("/api/sync/pairing", json={"code": "ABCD"}).status_code
+        == 403
+    )
+    enable(sync, owner)
+    # le code peut être donné avant que le téléphone se présente
+    assert operator.post("/api/sync/pairing", json={"code": PHONE[:4].lower()}).json()["pairing"]["error"] is None
+    sync.run_once()
+    body = operator.get("/api/sync").json()
+    assert body["devices"] == [] and body["pairing"]["code"] == PHONE[:4]
+    st.seen = {OTHER: {"name": "Un autre"}, PHONE: {"name": "Pixel"}}
+    sync.run_once()
+    body = operator.get("/api/sync").json()
+    (device,) = body["devices"]
+    assert device["device_id"] == PHONE and device["name"] == "Pixel" and body["pairing"] is None
+    # déclaré dans Syncthing avant tout partage : sans cela, il ne pourrait pas en proposer
+    assert st.devices[PHONE]["name"] == "galadriel.test: Pixel" and st.devices[PHONE]["autoAcceptFolders"] is False
+    assert OTHER not in st.devices and ours(st) == []
     with app.state.core.session() as s:
         (mail,) = s.scalars(select(Mail).where(Mail.kind == SYNC_DEVICE))
         assert mail.recipient == "test-owner@example.org" and mail.params["short"] == PHONE[:7]
-    # idempotent : un passage complet ne change rien
+
+    # deux partages créés sur le téléphone
+    st.offers[PHONE] = {"sm-s928b_ab12-photos": offer("Appareil photo"), "raw-1": offer("Photo/RAW : été")}
+    sync.run_once()
+    got = st.folders["sm-s928b_ab12-photos"]
+    assert got["type"] == "receiveonly" and got["path"] == "/var/syncthing/inbox/test/test-operator - Appareil photo"
+    assert {d["deviceID"] for d in got["devices"]} == {PHONE, SERVER}
+    assert st.folders["raw-1"]["path"].endswith("/test-operator - Photo RAW été")
+    assert (inst(app).paths.inbox / "test-operator - Photo RAW été").is_dir()
+    (device,) = operator.get("/api/sync").json()["devices"]
+    assert [(f["label"], f["removed"]) for f in device["folders"]] == [
+        ("Photo RAW été", False),
+        ("Appareil photo", False),
+    ]
+    assert all(q.status is SyncRequestStatus.DONE for q in requests(app))
+    # idempotent : ni un tour simple ni un passage complet ne change quoi que ce soit
     st.calls.clear()
+    count = len(requests(app))
+    sync.run_once()
     sync.run_once(full=True)
-    assert st.calls == []
+    assert st.calls == [] and len(requests(app)) == count
+    # chacun voit son téléphone, le propriétaire les voit tous dans les paramètres de l'instance
+    assert owner.get("/api/sync").json()["devices"] == []
+    assert [d["user"] for d in owner.get("/api/settings/sync").json()["devices"]] == ["test-operator"]
+    assert operator.get("/api/settings/sync").status_code == 403
 
 
-def test_disabling_removes_folders_and_phone_but_keeps_the_inbox(world):
+def test_a_removed_share_is_not_taken_back_unless_asked(world):
     app, st, sync, owner, operator, _ = world
-    sync.check()
-    owner.put("/api/sync", json={"enabled": True})
-    operator.post("/api/sync/devices", json={"device_id": PHONE, "name": "Pixel"})
-    operator.post(f"/api/sync/devices/{PHONE}/folders", json={"label": "Scans"})
+    enable(sync, owner)
+    pair(st, sync, operator)
+    st.offers[PHONE] = {"scans": offer("Scans")}
     sync.run_once()
     lot = inst(app).paths.inbox / "test-operator - Scans"
     (lot / "a.jpg").write_bytes(b"scan")
-    owner.put("/api/sync", json={"enabled": False})
+    fid = operator.get("/api/sync").json()["devices"][0]["folders"][0]["id"]
+    assert operator.delete(f"/api/sync/folders/{fid}").status_code == 200
     sync.run_once()
-    assert not [f for f in st.folders if f.startswith("galadriel.")] and PHONE not in st.devices
+    sync.run_once(full=True)  # le téléphone le propose toujours
+    assert ours(st) == [] and (lot / "a.jpg").read_bytes() == b"scan" and PHONE in st.devices
+    assert operator.get("/api/sync").json()["devices"][0]["folders"][0]["removed"] is True
+    assert operator.post(f"/api/sync/folders/{fid}/accept").status_code == 200
+    sync.run_once()
+    assert ours(st) == ["scans"]
+
+
+def test_one_phone_per_account_and_a_phone_serves_one_account(world):
+    app, st, sync, owner, operator, _ = world
+    enable(sync, owner)
+    for bad in ("ABC", "ABCDEFGH", "AB!D", ""):
+        assert operator.post("/api/sync/pairing", json={"code": bad}).status_code == 422
+    pair(st, sync, operator)
+    r = operator.post("/api/sync/pairing", json={"code": OTHER[:4]})
+    assert r.status_code == 409 and r.json()["detail"] == "phone_already_linked"
+    # son téléphone, coupé de Syncthing, se représente : un autre compte ne peut pas le prendre
+    st.devices.pop(PHONE)
+    assert owner.post("/api/sync/pairing", json={"code": PHONE[:4]}).status_code == 201
+    sync.run_once()
+    assert owner.get("/api/sync").json()["pairing"]["error"] == "device_taken"
+    assert owner.delete("/api/sync/pairing").json()["pairing"] is None
+    # retiré, il peut être associé de nouveau
+    assert operator.delete(f"/api/sync/devices/{PHONE}").status_code == 200
+    sync.run_once()
+    assert PHONE not in st.devices
+    pair(st, sync, operator)
+    assert PHONE in st.devices
+
+
+def test_two_phones_with_the_same_beginning_need_more_characters(world):
+    app, st, sync, owner, operator, _ = world
+    enable(sync, owner)
+    twin, other = from_bytes(bytes(31) + b"\x01"), from_bytes(bytes(31) + b"\x02")
+    assert other[:4] == twin[:4] == "AAAA"
+    st.seen = {twin: {"name": "un"}, other: {"name": "deux"}}
+    operator.post("/api/sync/pairing", json={"code": "AAAA"})
+    sync.run_once()
+    body = operator.get("/api/sync").json()
+    assert body["pairing"]["error"] == "pairing_ambiguous" and body["devices"] == []
+
+
+def test_a_pairing_expires(world):
+    app, st, sync, owner, operator, _ = world
+    enable(sync, owner)
+    operator.post("/api/sync/pairing", json={"code": PHONE[:4]})
+    with app.state.core.session() as s:
+        p = s.scalars(select(SyncPairing)).one()
+        p.expires_at = p.created_at
+    st.seen[PHONE] = {"name": "Pixel"}
+    assert operator.get("/api/sync").json()["pairing"] is None
+    sync.run_once()
+    assert PHONE not in st.devices
+    with app.state.core.session() as s:
+        assert s.scalar(select(SyncPairing.user_id)) is None
+
+
+def test_shares_that_cannot_be_accepted_are_explained(world):
+    """Un identifiant déjà pris donnerait à ce téléphone le dossier d'un autre : refusé, et dit à son utilisateur."""
+    app, st, sync, owner, operator, _ = world
+    enable(sync, owner)
+    st.folders["perso"] = {"id": "perso", "label": "À moi", "path": "/ailleurs", "devices": []}
+    pair(st, sync, operator)
+    pair(st, sync, owner, OTHER, "Galaxy")
+    st.offers[PHONE] = {"dcim": offer("Photos")}
+    sync.run_once()
+    st.offers[OTHER] = {
+        "dcim": offer("Les miennes"),
+        "perso": offer("Vol"),
+        "enc": offer("Secret", receiveEncrypted=True),
+    }
+    sync.run_once()
+    assert {d["deviceID"] for d in st.folders["dcim"]["devices"]} == {PHONE, SERVER}
+    assert st.folders["perso"]["path"] == "/ailleurs" and "enc" not in st.folders
+    error = owner.get("/api/sync").json()["devices"][0]["error"]
+    assert "Les miennes" in error and "Vol" in error and "chiffré" in error
+    st.offers[OTHER] = {"mien": offer("Photos")}  # corrigé sur le téléphone : l'erreur disparaît
+    sync.run_once()
+    assert owner.get("/api/sync").json()["devices"][0]["error"] is None and "mien" in st.folders
+
+
+def test_two_shares_of_the_same_name_get_two_lots(world):
+    app, st, sync, owner, operator, _ = world
+    enable(sync, owner)
+    pair(st, sync, operator)
+    st.offers[PHONE] = {"a": offer("Scans"), "b": offer("Scans"), "c": offer("../..")}
+    sync.run_once()
+    names = {Path(st.folders[f]["path"]).name for f in ("a", "b", "c")}
+    assert names == {"test-operator - Scans", "test-operator - Scans (2)", "test-operator - Photos"}
+
+
+def test_disabling_removes_shares_and_phone_but_keeps_the_inbox(world):
+    app, st, sync, owner, operator, _ = world
+    enable(sync, owner)
+    pair(st, sync, operator)
+    st.offers[PHONE] = {"scans": offer("Scans")}
+    sync.run_once()
+    lot = inst(app).paths.inbox / "test-operator - Scans"
+    (lot / "a.jpg").write_bytes(b"scan")
+    owner.put("/api/settings/sync", json={"enabled": False})
+    sync.run_once()
+    assert ours(st) == [] and PHONE not in st.devices
     assert (lot / "a.jpg").read_bytes() == b"scan"
     assert SERVER in st.devices
+    owner.put("/api/settings/sync", json={"enabled": True})  # réactivée : rien à refaire sur le téléphone
+    sync.run_once()
+    assert ours(st) == ["scans"] and PHONE in st.devices
 
 
 def test_the_device_is_declared_before_the_folder(world):
     """Sinon Syncthing retire le téléphone du dossier sans erreur : la console vérifie ce qu'il a gardé."""
     app, st, sync, owner, operator, _ = world
-    sync.check()
-    owner.put("/api/sync", json={"enabled": True})
-    operator.post("/api/sync/devices", json={"device_id": PHONE, "name": "Pixel"})
-    operator.post(f"/api/sync/devices/{PHONE}/folders", json={"label": "Scans"})
+    enable(sync, owner)
+    pair(st, sync, operator)
+    st.offers[PHONE] = {"scans": offer("Scans")}
+    sync.run_once()
+    st.devices.pop(PHONE)
+    st.folders.clear()
     real = st.request
 
     def lose_devices(method, path, body=None, **params):
@@ -189,61 +361,84 @@ def test_the_device_is_declared_before_the_folder(world):
         return real(method, path, body, **params)
 
     st.request = lose_devices
-    sync.run_once()
-    (q, *_) = requests(app)
-    assert q.status is SyncRequestStatus.FAILED and "pas gardé le téléphone" in q.error
+    sync.run_once(full=True)
+    assert "pas gardé le téléphone" in owner.get("/api/settings/sync").json()["error"]
 
 
-def test_a_phone_serves_one_instance_only(world, settings):
+def test_a_folder_made_before_pairing_still_works(world):
+    """Un dossier `galadriel.<instance>.<n>`, créé depuis Galadriel (0.1.11) : il continue, sans rien refaire."""
     app, st, sync, owner, operator, _ = world
+    enable(sync, owner)
+    pair(st, sync, operator)
+    with app.state.core.session() as s:
+        d = s.scalars(select(SyncDevice)).one()
+        s.add(
+            SyncFolder(
+                instance_id="test",
+                user_id=d.user_id,
+                device_id=PHONE,
+                label="Photo RAW",
+                dirname="test-operator - Photo RAW",
+                created_at=d.added_at,
+                remote_id="galadriel.test.1",
+            )
+        )
+    sync.run_once(full=True)
+    assert st.folders["galadriel.test.1"]["path"].endswith("/test-operator - Photo RAW")
+    st.calls.clear()
+    sync.run_once(full=True)
+    assert st.calls == []
+
+
+def test_a_phone_of_another_instance_is_out_of_reach(world, settings):
+    app, st, sync, owner, operator, _ = world
+    enable(sync, owner)
+    pair(st, sync, operator)
+    st.offers[PHONE] = {"scans": offer("Scans")}
+    sync.run_once()
+    fid = operator.get("/api/sync").json()["devices"][0]["folders"][0]["id"]
     app.state.hub.registry.create("autre", "Autre")
     other = authed(app, "owner", username="autre-owner", instance="autre")
-    assert operator.post("/api/sync/devices", json={"device_id": PHONE}).status_code == 201
-    r = other.post("/api/sync/devices", json={"device_id": PHONE})
-    assert r.status_code == 409 and r.json()["detail"] == "device_taken"
+    assert other.get("/api/settings/sync").json()["devices"] == []
     assert other.delete(f"/api/sync/devices/{PHONE}").status_code == 404
-    bad = PHONE[:-1] + ("A" if PHONE[-1] != "A" else "B")
-    assert operator.post("/api/sync/devices", json={"device_id": bad}).status_code == 422
-    sync.check()  # l'ID du serveur lui-même est refusé une fois connu
-    assert operator.post("/api/sync/devices", json={"device_id": SERVER}).status_code == 422
+    assert other.delete(f"/api/sync/folders/{fid}").status_code == 404
 
 
 def test_the_console_does_not_trust_the_table(world):
     """Une ligne forgée (Galadriel compromis) : chemin hors de la boîte, compte lecteur : rien dans Syncthing."""
     app, st, sync, owner, operator, _ = world
-    sync.check()
-    owner.put("/api/sync", json={"enabled": True})
-    operator.post("/api/sync/devices", json={"device_id": PHONE, "name": "Pixel"})
-    operator.post(f"/api/sync/devices/{PHONE}/folders", json={"label": "Scans"})
+    enable(sync, owner)
+    pair(st, sync, operator)
+    st.offers[PHONE] = {"scans": offer("Scans")}
+    sync.run_once()
     with app.state.core.session() as s:
         s.scalars(select(SyncFolder)).one().dirname = "../../instances/test/library"
-    sync.run_once()
-    assert not [f for f in st.folders if f.startswith("galadriel.")]
-    assert any(q.status is SyncRequestStatus.FAILED and "nom de dossier refusé" in q.error for q in requests(app))
+    sync.run_once(full=True)
+    assert ours(st) == []
+    assert "nom de dossier refusé" in owner.get("/api/settings/sync").json()["error"]
     with app.state.core.session() as s:
         s.scalars(select(SyncFolder)).one().dirname = "test-operator - Scans"
         s.scalars(select(User).where(User.username == "test-operator")).one().profile = UserProfile.READER
     sync.run_once(full=True)
-    assert not [f for f in st.folders if f.startswith("galadriel.")]
+    assert ours(st) == [] and PHONE not in st.devices
 
 
 def test_syncthing_down_leaves_requests_pending_and_drift_is_repaired(world):
     app, st, sync, owner, operator, _ = world
-    sync.check()
-    owner.put("/api/sync", json={"enabled": True})
-    operator.post("/api/sync/devices", json={"device_id": PHONE, "name": "Pixel"})
-    operator.post(f"/api/sync/devices/{PHONE}/folders", json={"label": "Scans"})
+    enable(sync, owner)
     st.down = True
+    operator.post("/api/sync/pairing", json={"code": PHONE[:4]})
     with pytest.raises(Unavailable):
         sync.run_once()
     assert all(q.status is SyncRequestStatus.PENDING for q in requests(app))
     st.down = False
+    pair(st, sync, operator)
+    st.offers[PHONE] = {"scans": offer("Scans")}
     sync.run_once()
-    (fid,) = [f for f in st.folders if f.startswith("galadriel.")]
-    st.folders[fid]["type"] = "sendreceive"  # modifié à la main dans l'interface de Syncthing
+    st.folders["scans"]["type"] = "sendreceive"  # modifié à la main dans l'interface de Syncthing
     st.folders["perso"] = {"id": "perso", "path": "/ailleurs", "type": "sendreceive", "devices": []}
     sync.run_once(full=True)
-    assert st.folders[fid]["type"] == "receiveonly" and "perso" in st.folders  # le reste n'est pas touché
+    assert st.folders["scans"]["type"] == "receiveonly" and "perso" in st.folders  # le reste n'est pas touché
 
 
 def test_a_missing_mount_is_reported(world):
@@ -255,16 +450,15 @@ def test_a_missing_mount_is_reported(world):
 
 def test_a_deleted_account_takes_its_phone_away(world):
     app, st, sync, owner, operator, _ = world
-    sync.check()
-    owner.put("/api/sync", json={"enabled": True})
-    operator.post("/api/sync/devices", json={"device_id": PHONE, "name": "Pixel"})
-    operator.post(f"/api/sync/devices/{PHONE}/folders", json={"label": "Scans"})
+    enable(sync, owner)
+    pair(st, sync, operator)
+    st.offers[PHONE] = {"scans": offer("Scans")}
     sync.run_once()
     with app.state.core.session() as s:
         uid = s.scalars(select(User.id).where(User.username == "test-operator")).one()
     assert owner.delete(f"/api/users/{uid}").status_code == 200
     assert sync.run_once() == 1
-    assert not [f for f in st.folders if f.startswith("galadriel.")] and PHONE not in st.devices
+    assert ours(st) == [] and PHONE not in st.devices
 
 
 def test_console_screen_shows_numbers_only(world, settings):

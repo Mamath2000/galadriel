@@ -22,8 +22,9 @@ from PIL import Image
 
 from app.atelier.inbox import lot_id
 from app.auth.policy import ROUTES
+from app.auth.sessions import utcnow
 from app.config import Settings
-from app.db.core import SyncState, User
+from app.db.core import SyncDevice, SyncFolder, SyncState, User
 from app.mail.queue import set_enabled
 from app.main import create_app
 from app.sync.device_id import from_bytes
@@ -103,11 +104,20 @@ def fill(app, name: str) -> dict:
     ok(admin.post(f"/api/atelier/groups/{group['id']}/photos", json={"ids": pids}))
     jpeg(paths.inbox / "attente" / "z.jpg", name)
     waiting = admin.get("/api/atelier/inbox").json()[0]["id"]
-    # synchro du téléphone (homelab#471) : activée, un téléphone et un de ses dossiers
-    ok(admin.put("/api/sync", json={"enabled": True}))
+    # synchro du téléphone (homelab#471) : activée, et le téléphone d'un opérateur avec un partage, tels que la console
+    # les inscrit ; le propriétaire, sans téléphone, peut encore en associer un
+    ok(admin.put("/api/settings/sync", json={"enabled": True}))
     phone = from_bytes(hashlib.sha256(f"tel-{name}".encode()).digest())
-    ok(admin.post("/api/sync/devices", json={"device_id": phone, "name": mark}))
-    sync = ok(admin.post(f"/api/sync/devices/{phone}/folders", json={"label": "Scans"}))
+    authed(app, "operator", f"op-{name}", instance=name)
+    with app.state.core.session() as s:
+        op_id = s.query(User.id).filter(User.username == f"op-{name}").scalar()
+        s.add(SyncDevice(device_id=phone, instance_id=name, user_id=op_id, name=mark, added_at=utcnow()))
+        s.flush()
+        folder = SyncFolder(instance_id=name, user_id=op_id, device_id=phone, label="Scans", remote_id=f"{name}-scans",
+                            dirname=f"op-{name} - Scans", created_at=utcnow())  # fmt: skip
+        s.add(folder)
+        s.flush()
+        sync_folder = folder.id
     return {
         "name": name,
         "instance": inst,
@@ -132,9 +142,8 @@ def fill(app, name: str) -> dict:
             "gid": group["id"],
             "session_id": admin.get("/api/account/sessions").json()[0]["id"],
             "device_id": phone,
-            "sync_folder": sync["devices"][0]["folders"][0]["id"],
+            "sync_folder": sync_folder,
         },
-        "spare_phone": from_bytes(hashlib.sha256(f"autre-{name}".encode()).digest()),
     }
 
 
@@ -234,9 +243,8 @@ def bodies(w: dict) -> dict[tuple[str, str], dict]:
         ("PATCH", "/api/atelier/photos/{uid}"): {"place": "intrus", "geo": {"lat": 1.0, "lon": 1.0}},
         ("POST", "/api/atelier/inbox/{lot_id}/open"): {},
         ("PUT", "/api/account/notifications"): {"inbox": False},
-        ("PUT", "/api/sync"): {"enabled": True},
-        ("POST", "/api/sync/devices"): {"device_id": w["spare_phone"], "name": "intrus"},
-        ("POST", "/api/sync/devices/{device_id}/folders"): {"label": "Intrus"},
+        ("PUT", "/api/settings/sync"): {"enabled": True},
+        ("POST", "/api/sync/pairing"): {"code": "ABCD"},
     }
 
 
@@ -260,7 +268,7 @@ def snapshot(app, world: dict) -> dict:
         mails = c.execute("SELECT * FROM mail WHERE instance_id = ? ORDER BY id", (name,)).fetchall()
         sync = [
             c.execute(f"SELECT * FROM {table} WHERE instance_id = ? ORDER BY 1", (name,)).fetchall()
-            for table in ("sync_instance", "sync_device", "sync_folder")
+            for table in ("sync_instance", "sync_pairing", "sync_device", "sync_folder")
         ]
     return {"files": files, "rows": rows, "users": users, "sessions": sessions, "mails": mails, "sync": sync}
 

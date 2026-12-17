@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { authMessage } from "../auth/api";
 import { hosting, type InstanceInfo } from "./api";
-import { count } from "./format";
+import { count } from "../format";
 
 /** Suppression d'une instance désactivée : alerte s'il y a des photos, à confirmer en recopiant l'identifiant. */
 export function DeletePanel({ instance, onDeleted, onClose }: { instance: InstanceInfo; onDeleted: (told: string) => void; onClose: () => void }) {

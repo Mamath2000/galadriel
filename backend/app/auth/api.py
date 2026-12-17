@@ -19,7 +19,7 @@ from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request,
 from pydantic import BaseModel, Field
 
 from ..config import Settings
-from ..db.core import User
+from ..db.core import User, UserProfile
 from ..mail.queue import mail_enabled
 from .limits import FailureLimiter, ip_key
 from .policy import ALLOWED_BEFORE_PASSWORD_CHANGE, authorize, level_of
@@ -365,8 +365,11 @@ def create_recovery_router(accounts: Accounts, settings: Settings) -> APIRouter:
     return router
 
 
-def create_router(auth: AuthService) -> APIRouter:
-    """Gestion des comptes de l'instance (propriétaire)."""
+ROLE_NAMES = {UserProfile.OWNER: "propriétaire", UserProfile.OPERATOR: "opérateur", UserProfile.READER: "lecteur"}
+
+
+def create_router(auth: AuthService, audit: Callable[[str, str], None] = lambda by, summary: None) -> APIRouter:
+    """Gestion des comptes de l'instance (propriétaire) ; `audit(qui, quoi)` inscrit chaque changement au journal."""
     router = APIRouter()
 
     @router.get("/api/users")
@@ -374,38 +377,47 @@ def create_router(auth: AuthService) -> APIRouter:
         return [user_dto(u) for u in auth.list_users()]
 
     @router.post("/api/users", status_code=201)
-    def create_user(body: NewUser):
+    def create_user(body: NewUser, acting: CurrentUser):
         """Invitation par e-mail si c'est possible, sinon mot de passe temporaire à transmettre."""
         try:
             user, password = auth.create_user(body.username, body.name, body.profile, body.email, invite=True)
         except AuthError as e:
             raise http_error(e) from None
+        how = "invité" if password is None else "créé"
+        audit(acting.username, f"Compte {user.username} {how} ({ROLE_NAMES[user.profile]})")
         return {"user": user_dto(user), "temporary_password": password}
 
     @router.patch("/api/users/{user_id}")
     def update_user(user_id: int, body: UserPatch, acting: CurrentUser):
         try:
+            before = auth.get_user(user_id)
             user = auth.update_user(
                 user_id, name=body.name, username=body.username, profile=body.profile, email=body.email, acting=acting
             )
         except AuthError as e:
             raise http_error(e) from None
+        role = f", rôle : {ROLE_NAMES[user.profile]}" if user.profile is not before.profile else ""
+        audit(acting.username, f"Compte {user.username} modifié{role}")
         return user_dto(user)
 
     @router.delete("/api/users/{user_id}")
     def delete_user(user_id: int, acting: CurrentUser):
         try:
+            user = auth.get_user(user_id)
             auth.delete_user(user_id, acting=acting)
         except AuthError as e:
             raise http_error(e) from None
+        audit(acting.username, f"Compte {user.username} supprimé")
         return {"ok": True}
 
     @router.post("/api/users/{user_id}/send-link")
-    def send_link(user_id: int):
+    def send_link(user_id: int, acting: CurrentUser):
         """Lien pour choisir un mot de passe, ou nouvelle invitation ; le mot de passe actuel reste valable."""
         try:
-            return user_dto(auth.send_link(user_id))
+            user = auth.send_link(user_id)
         except AuthError as e:
             raise http_error(e) from None
+        audit(acting.username, f"Lien de connexion envoyé à {user.username}")
+        return user_dto(user)
 
     return router

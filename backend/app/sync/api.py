@@ -8,10 +8,8 @@ from __future__ import annotations
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
-from ..audit import record
 from ..auth.api import CurrentUser, http_error
 from ..auth.sessions import AuthError
-from ..db import Database
 from .requests import SyncSettings
 
 
@@ -19,56 +17,58 @@ class Enabled(BaseModel):
     enabled: bool
 
 
-class NewDevice(BaseModel):
-    device_id: str = Field(max_length=80)
-    name: str = Field(default="", max_length=60)
+class Pairing(BaseModel):
+    code: str = Field(max_length=16)  # début de l'identifiant du téléphone
 
 
-class NewFolder(BaseModel):
-    label: str = Field(max_length=40)
-
-
-def create_router(sync: SyncSettings, db: Database) -> APIRouter:
+def create_router(sync: SyncSettings) -> APIRouter:
+    """Chaque changement est une `SyncRequest`, que le journal de l'instance montre (`overview.py`)."""
     router = APIRouter()
 
-    def run(fn, user, summary: str | None = None):
+    def run(fn) -> None:
         try:
-            out = fn()
+            fn()
         except AuthError as e:
             raise http_error(e) from None
-        if summary:
-            record(db, user.username, "sync", summary)
-        return out
 
     @router.get("/api/sync")
     def view(user: CurrentUser):
+        """Le téléphone du compte connecté et ses partages."""
         return sync.view(user)
 
-    @router.put("/api/sync")
-    def set_enabled(body: Enabled, user: CurrentUser):
-        what = "synchro du téléphone activée" if body.enabled else "synchro du téléphone coupée"
-        run(lambda: sync.set_enabled(user, body.enabled), user, what)
+    @router.post("/api/sync/pairing", status_code=201)
+    def start_pairing(body: Pairing, user: CurrentUser):
+        run(lambda: sync.start_pairing(user, body.code))
         return sync.view(user)
 
-    @router.post("/api/sync/devices", status_code=201)
-    def add_device(body: NewDevice, user: CurrentUser):
-        device = run(lambda: sync.add_device(user, body.device_id, body.name), user)
-        record(db, user.username, "sync", f"téléphone « {body.name or 'Téléphone'} » déclaré ({device[:7]})")
+    @router.delete("/api/sync/pairing")
+    def cancel_pairing(user: CurrentUser):
+        sync.cancel_pairing(user)
         return sync.view(user)
 
     @router.delete("/api/sync/devices/{device_id}")
     def remove_device(device_id: str, user: CurrentUser):
-        run(lambda: sync.remove_device(user, device_id), user, f"téléphone retiré ({device_id[:7]})")
-        return sync.view(user)
-
-    @router.post("/api/sync/devices/{device_id}/folders", status_code=201)
-    def add_folder(device_id: str, body: NewFolder, user: CurrentUser):
-        run(lambda: sync.add_folder(user, device_id, body.label), user, f"dossier « {body.label} » ajouté")
+        run(lambda: sync.remove_device(user, device_id))
         return sync.view(user)
 
     @router.delete("/api/sync/folders/{sync_folder}")
     def remove_folder(sync_folder: int, user: CurrentUser):
-        run(lambda: sync.remove_folder(user, sync_folder), user, f"dossier n° {sync_folder} retiré")
+        run(lambda: sync.set_folder_removed(user, sync_folder, True))
         return sync.view(user)
+
+    @router.post("/api/sync/folders/{sync_folder}/accept")
+    def accept_folder(sync_folder: int, user: CurrentUser):
+        run(lambda: sync.set_folder_removed(user, sync_folder, False))
+        return sync.view(user)
+
+    @router.get("/api/settings/sync")
+    def overview():
+        """Tous les téléphones de l'instance (propriétaire)."""
+        return sync.overview()
+
+    @router.put("/api/settings/sync")
+    def set_enabled(body: Enabled, user: CurrentUser):
+        run(lambda: sync.set_enabled(user, body.enabled))
+        return sync.overview()
 
     return router

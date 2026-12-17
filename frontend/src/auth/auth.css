@@ -58,21 +58,20 @@
 .instance-name { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 10px 0 6px; border-radius: 8px; background: var(--field); font-size: 14px; font-weight: 600; white-space: nowrap; max-width: 220px; overflow: hidden; text-overflow: ellipsis; }
 .instance-name > span { width: 20px; height: 20px; flex: none; border-radius: 6px; background: var(--accent-bg); color: var(--accent); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 700; }
 
-/* Réglages › Utilisateurs (maquette 20) : la liste, et l'invitation à côté */
-.acc-layout { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
-.acc-list { flex: 999 1 720px; min-width: 0; border: 1px solid var(--line-2); border-radius: 14px; background: var(--card); overflow-x: auto; }
+/* Paramètres › Utilisateurs (maquette 20) : la liste, l'ajout dans une fenêtre */
+.acc-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.acc-list { min-width: 0; border: 1px solid var(--line-2); border-radius: 14px; background: var(--card); overflow-x: auto; }
 .acc-count { margin: 0; padding: 14px 18px; border-bottom: 1px solid var(--line); font-size: 14px; color: var(--muted); }
 .acc-list .acc-table th, .acc-list .acc-table td { padding-left: 18px; padding-right: 18px; }
 .acc-badge.is-operator { background: #1c2633; color: #9cc3f0; font-weight: 600; }
 .acc-state { font-size: 13px; }
 .acc-state.is-on { color: #7fd1a0; }
 .acc-state.is-wait { color: var(--accent); }
-.acc-invite { flex: 1 1 340px; max-width: 460px; box-sizing: border-box; padding: 22px; border: 1px solid var(--line-2); border-radius: 14px; background: var(--card); display: flex; flex-direction: column; gap: 14px; }
+.dialog.acc-invite { max-width: 480px; max-height: calc(100vh - 32px); box-sizing: border-box; overflow-y: auto; }
 .acc-invite h2 { margin: 0; font-size: 20px; }
 .acc-invite label.f { display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 500; color: var(--text-2); }
 .acc-invite label.f input { height: 40px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line-3); background: var(--field); color: var(--text); font: inherit; font-size: 14px; }
 .acc-invite .hint { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; font-weight: 400; }
-.acc-invite .btn.primary { justify-content: center; height: 42px; }
 .acc-roles { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .acc-roles legend { padding: 0; margin-bottom: 8px; font-size: 13px; font-weight: 500; color: var(--text-2); }
 .acc-roles label { display: flex; gap: 10px; align-items: flex-start; padding: 12px; border: 1px solid var(--line-3); border-radius: 10px; cursor: pointer; }

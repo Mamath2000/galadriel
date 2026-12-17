@@ -111,3 +111,7 @@ class Client:
 
     def delete(self, path: str):
         return self.request("DELETE", path)
+
+    def delete_folder(self, folder_id: str):
+        """L'identifiant d'un partage vient du téléphone : il est échappé."""
+        return self.delete("/rest/config/folders/" + urllib.parse.quote(folder_id, safe=""))

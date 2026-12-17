@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { coded } from "../auth/api";
 import { call } from "../library/api";
-import { when } from "./format";
+import { when } from "../format";
 
 /** Synchro des téléphones (homelab#471) : la console relie Galadriel à Syncthing et applique ce que les instances
  *  demandent ; elle n'active rien elle-même. Des nombres, jamais un nom de fichier. */

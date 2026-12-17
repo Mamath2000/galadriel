@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { authMessage } from "../auth/api";
 import { hosting, type Created } from "./api";
-import { slug } from "./format";
+import { slug } from "../format";
 
 /** Création d'une instance et de son propriétaire, invité par e-mail si l'envoi est réglé et qu'il a une adresse ; sinon
  * le gestionnaire lui transmet un mot de passe temporaire. */

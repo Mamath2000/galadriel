@@ -17,18 +17,17 @@ Téléphone (Envoi seul) ──Syncthing──► serveur (Réception seule) ─
 **Qui fait quoi** (homelab#471) :
 
 - le **gestionnaire** relie la console au serveur Syncthing (adresse et clé de l'API, [Configuration](configuration.md#syncthing)) ;
-  il n'active rien pour personne ;
-- le **propriétaire** d'une instance active ou coupe la synchro de son instance, écran **Réglages › Téléphones** ;
-- le propriétaire et les **opérateurs** y déclarent **leur** téléphone (son identifiant Syncthing) et ses dossiers ;
-- la **console** applique ces demandes à Syncthing, toute seule, en quelques secondes.
+- le **propriétaire** d'une instance active ou coupe la synchro de son instance, **Paramètres › Synchro mobile** ;
+- le propriétaire et les **opérateurs** associent **leur** téléphone, un seul par compte, dans **Mon compte** ;
+- ensuite **tout se fait sur le téléphone** : chaque répertoire partagé avec le serveur est accepté par la console, toute
+  seule, en une dizaine de secondes.
 
-Chaque dossier déclaré devient un dossier Syncthing `galadriel.<instance>.<n>` en **Réception seule**, partagé avec ce
-seul téléphone, rangé dans `inbox/<instance>/<compte> - <dossier>/` : un **lot** de l'atelier, auquel s'ajoutent les
-scans suivants. Un téléphone ne voit donc que ce qu'il a lui-même envoyé.
+Chaque partage est reçu en **Réception seule**, de ce seul téléphone, dans `inbox/<instance>/<compte> - <nom du partage>/` :
+un **lot** de l'atelier, auquel s'ajoutent les photos suivantes. Un téléphone ne voit donc que ce qu'il a lui-même envoyé.
 
-Règles : un téléphone ne sert qu'**une** instance ; plusieurs dossiers d'un même téléphone vers une instance sont
-possibles (5 au plus) ; 10 téléphones au plus par instance. Chaque nouveau téléphone est signalé par e-mail aux
-propriétaires de l'instance. Couper la synchro retire les dossiers de Syncthing ; la boîte d'arrivée ne change pas.
+Règles : un téléphone ne sert qu'**un** compte ; 20 partages au plus par téléphone, 10 téléphones au plus par instance. Chaque
+nouveau téléphone est signalé par e-mail aux propriétaires de l'instance. Retirer un partage, un téléphone ou couper la synchro
+arrête la réception ; la boîte d'arrivée ne change pas.
 
 ## 1. Côté serveur (gestionnaire, une fois)
 
@@ -49,26 +48,33 @@ plus de ligne de volume à ajouter par instance.
 3. Console, écran **Syncthing** : **Tester et appliquer**. La console lit l'ID du serveur, vérifie que Syncthing voit bien
    la boîte d'arrivée (dossier témoin `inbox/.galadriel-mount`), coupe l'ouverture de port par UPnP, puis applique l'état
    de toutes les instances. Elle recommence toute seule au démarrage et toutes les heures : une modification faite à la
-   main dans l'interface de Syncthing sur un dossier `galadriel.*` est défaite.
+   main dans l'interface de Syncthing sur un dossier « Galadriel · … » est défaite.
 
 Les fichiers reçus appartiennent à l'utilisateur d'Unraid (`PUID`/`PGID`, 99:100 par défaut), le même que Galadriel : sans
 cela, l'ouverture d'un lot ne pourrait pas les déplacer.
 
-## 2. Dans Galadriel
+## 2. Associer un téléphone
 
-1. Propriétaire : **Réglages › Téléphones**, cocher « Recevoir les scans ». L'écran affiche l'**identifiant du serveur**.
-2. Chacun, pour son téléphone : **Déclarer mon téléphone** avec son identifiant (Syncthing-Fork : menu → Afficher l'ID),
-   puis **Ajouter un dossier** (« Scans », par exemple). L'écran montre l'ID du dossier Syncthing et le nom du lot.
-
-## 3. Côté téléphone (Android)
+Le propriétaire coche d'abord **Paramètres › Synchro mobile** (une fois par instance). Puis chacun, dans **Mon compte** :
 
 1. Installer **Syncthing-Fork** (F-Droid, ou le Play Store).
-2. Ajouter l'appareil serveur (bouton + → Ajouter un appareil, identifiant affiché par Galadriel).
-3. Une fois la console passée, le serveur **propose** le dossier `galadriel.<instance>.<n>` au téléphone : l'accepter,
-   choisir le dossier des scans sur le téléphone, type **Envoi seul**. (Sans proposition : ajouter le dossier à la main
-   avec cet ID, partagé avec le serveur.)
-4. Réglages de Syncthing-Fork : démarrer au lancement de l'appareil, et choisir les conditions d'exécution (Wi-Fi seul,
-   ou aussi les données mobiles ; pendant la charge ou non).
+2. Onglet Appareils, ajouter un appareil et **scanner le QR code** affiché par Galadriel (ou coller l'identifiant).
+3. Menu de Syncthing-Fork → Afficher l'ID : donner à Galadriel ses **4 premiers caractères**, puis **Associer**.
+
+La console cherche, parmi les appareils inconnus qui se présentent au serveur, celui qui commence ainsi. Galadriel ne montre
+jamais cette liste : elle peut contenir le téléphone de quelqu'un d'une autre instance. Si deux téléphones en attente
+commencent pareil, il en demande 7. Une demande expire après 15 minutes.
+
+## 3. Ajouter un répertoire photo (sur le téléphone)
+
+1. Syncthing-Fork, onglet Partages, icône d'ajout : un nom (celui du lot), le répertoire, et activer l'appareil du serveur.
+2. Type de partage : **Envoi seul**.
+3. Le partage apparaît dans Mon compte. Réglages de Syncthing-Fork : démarrer au lancement de l'appareil, et choisir les
+   conditions d'exécution (Wi-Fi seul, ou aussi les données mobiles ; pendant la charge ou non).
+
+Un partage **retiré** dans Galadriel n'est pas repris tout seul, même si le téléphone le propose encore : bouton **Reprendre**.
+Un partage chiffré par mot de passe est refusé, comme un identifiant de dossier déjà pris sur le serveur ; la raison est
+affichée dans Mon compte. Les dossiers `galadriel.<instance>.<n>` créés avec la version 0.1.11 continuent sans rien refaire.
 
 **Envoi seul côté téléphone, Réception seule côté serveur, toujours** : l'ouverture d'un lot *déplace* les fichiers hors de
 la boîte d'arrivée ; avec un partage dans les deux sens, cette suppression remonterait au téléphone.
@@ -103,7 +109,9 @@ doit pas être publiée). La synchro ne dépend donc ni de l'adresse publique de
 | « La synchro n'est pas encore réglée sur ce serveur » | `syncthing.env` absent, ou la console n'a pas encore joint Syncthing (écran Syncthing de la console) |
 | Console : « Syncthing ne voit pas …/.galadriel-mount » | Le volume `GALADRIEL_DATA/inbox` manque au service `syncthing` : sans lui, les scans arriveraient dans le conteneur et seraient perdus |
 | Console : « clé de l'API refusée » | `GALADRIEL_SYNCTHING_API_KEY` et `STGUIAPIKEY` différents ; corriger `syncthing.env` puis `docker compose up -d` |
-| Le dossier reste « Non synchronisé » ou « Déconnecté » | Appareil serveur non ajouté sur le téléphone, ID de téléphone mal déclaré, dossier pas accepté sur le téléphone, ou relais désactivés (hors Wi-Fi) |
+| « Recherche du téléphone » ne finit pas | Syncthing-Fork arrêté (conditions d'exécution), serveur non ajouté sur le téléphone, relais désactivés (hors Wi-Fi), ou mauvais caractères |
+| Un partage n'apparaît pas dans Mon compte | Appareil du serveur non activé dans ce partage, ou partage refusé (la raison y est affichée) |
+| Le dossier reste « Non synchronisé » ou « Déconnecté » | Téléphone hors ligne, ou relais désactivés (hors Wi-Fi) |
 | Le serveur affiche des « éléments modifiés localement » | Normal en Réception seule : les fichiers déplacés vers l'atelier n'existent plus dans le dossier. Ne **pas** utiliser « Annuler les modifications locales », qui les recopierait dans la boîte d'arrivée |
 | Fichiers en double dans l'atelier | Un fichier déjà déplacé a été modifié sur le téléphone (il revient), ou « Annuler les modifications locales » a été utilisé |
 | Erreur d'écriture dans `inbox` | `PUID`/`PGID` du service `syncthing` différents de ceux du propriétaire de `GALADRIEL_DATA_DIR` |
@@ -120,6 +128,7 @@ Documentation officielle, `/rest/config/*` depuis Syncthing 1.12, vérifié dans
 |---|---|
 | ID du serveur, version | `GET /rest/system/status` (`myID`), `GET /rest/system/version` |
 | Montage de la boîte d'arrivée | `GET /rest/system/browse?current=/var/syncthing/inbox/.galadriel-mount` |
+| Téléphones et partages proposés | `GET /rest/cluster/pending/devices`, `GET /rest/cluster/pending/folders` (depuis 1.13) |
 | Pas d'UPnP | `PATCH /rest/config/options` `{"natEnabled": false}` |
 | Appareils | `GET` / `POST /rest/config/devices`, `DELETE /rest/config/devices/{id}` |
 | Dossiers | `GET` / `POST /rest/config/folders`, `DELETE /rest/config/folders/{id}` |

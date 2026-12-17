@@ -40,26 +40,23 @@ const VIEWS: View[] = [
   ATELIER_VIEW,
 ];
 const SHARES_VIEW: View = { label: "Partages", route: { name: "shares" }, match: ["shares", "share-form"] };
-const SETTINGS_VIEW: View = { label: "Réglages", route: { name: "accounts" }, match: ["accounts", "phone"] };
-/** Un opérateur n'a des réglages que ses téléphones. */
-const PHONES_VIEW: View = { ...SETTINGS_VIEW, route: { name: "phone" } };
 
 const MY_SHARES_VIEW: View = { label: "Partagés avec moi", route: { name: "my-shares" }, match: ["my-shares"] };
 /** Écrans du seul propriétaire. */
-const OWNER_ROUTES: Route["name"][] = ["shares", "share-form", "accounts"];
+const OWNER_ROUTES: Route["name"][] = ["shares", "share-form", "settings"];
 
 /** À qui un écran est réservé, si ce n'est pas à ce compte. */
 function reservedTo(route: Route, canEdit: boolean, isOwner: boolean): string | null {
   if (!isOwner && OWNER_ROUTES.includes(route.name)) return "au propriétaire de la photothèque";
-  if (!canEdit && (route.name.startsWith("atelier") || route.name === "history" || route.name === "phone")) return "au propriétaire et aux opérateurs";
+  if (!canEdit && (route.name.startsWith("atelier") || route.name === "history")) return "au propriétaire et aux opérateurs";
   return null;
 }
 
 export default function App() {
   const route = useRoute();
   const { user, canEdit, isOwner, instance, logout } = useAuth();
-  // selon le rôle : l'Atelier et Réglages demandent de pouvoir éditer, Partages et Utilisateurs sont au propriétaire (le serveur vérifie aussi)
-  const views = [...VIEWS.filter((v) => canEdit || v !== ATELIER_VIEW), ...(isOwner ? [SHARES_VIEW, MY_SHARES_VIEW, SETTINGS_VIEW] : canEdit ? [MY_SHARES_VIEW, PHONES_VIEW] : [MY_SHARES_VIEW])];
+  // selon le rôle : l'Atelier demande de pouvoir éditer, Partages et les paramètres sont au propriétaire (le serveur vérifie aussi)
+  const views = [...VIEWS.filter((v) => canEdit || v !== ATELIER_VIEW), ...(isOwner ? [SHARES_VIEW, MY_SHARES_VIEW] : [MY_SHARES_VIEW])];
   const reserved = reservedTo(route, canEdit, isOwner);
   const [summary, setSummary] = useState<Summary | null>(null);
   const [scan, setScan] = useState<ScanStatus | null>(null);
@@ -197,11 +194,11 @@ export default function App() {
       ) : route.name === "share-form" ? (
         <ShareForm key={`${route.id ?? "new"}-${route.folder ?? ""}`} id={route.id} folder={route.folder} />
       ) : route.name === "account" ? (
-        <main className="page auth-page">
+        <main className="page">
           <Account />
         </main>
-      ) : route.name === "accounts" || route.name === "phone" ? (
-        <Settings section={route.name} />
+      ) : route.name === "settings" ? (
+        <Settings key={route.section} section={route.section} />
       ) : route.name === "atelier" ? (
         <Lots />
       ) : route.name === "atelier-lot" ? (
@@ -222,7 +219,7 @@ export default function App() {
         <Folders id={route.name === "folder" ? route.id : undefined} version={version} onChanged={changed} />
       ) : (
         <div className="body">
-          {route.name === "album" ? <TagSidebar version={version} /> : <Sidebar route={route} summary={summary} scan={scan} onScan={startScan} canEdit={canEdit} />}
+          {route.name === "album" ? <TagSidebar version={version} /> : <Sidebar route={route} summary={summary} scan={scan} onScan={startScan} canEdit={canEdit} isOwner={isOwner} />}
           <main className="page">
             {error && <p className="error">{error}</p>}
             {!canEdit && summary?.total === 0 && (
@@ -259,7 +256,7 @@ function Page({ route, version, onScan, onChanged }: { route: Route; version: nu
   }
 }
 
-function Sidebar({ route, summary, scan, onScan, canEdit }: { route: Route; summary: Summary | null; scan: ScanStatus | null; onScan: () => void; canEdit: boolean }) {
+function Sidebar({ route, summary, scan, onScan, canEdit, isOwner }: { route: Route; summary: Summary | null; scan: ScanStatus | null; onScan: () => void; canEdit: boolean; isOwner: boolean }) {
   const running = scan?.running ?? false;
   const st = scan?.stats;
   return (
@@ -321,6 +318,14 @@ function Sidebar({ route, summary, scan, onScan, canEdit }: { route: Route; summ
           <button className="btn small" onClick={onScan} disabled={running}>
             Mettre à jour l'index
           </button>
+        )}
+        {isOwner && (
+          <a className="icon-btn side-gear" href={href({ name: "settings", section: "users" })} title="Paramètres de la photothèque" aria-label="Paramètres de la photothèque">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.9 2.9l-.1-.1a1.7 1.7 0 00-2.8 1.2V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-2.9-1.1l-.1.1a2 2 0 11-2.8-2.9l.1-.1a1.7 1.7 0 00-1.2-2.8H3a2 2 0 110-4h.1a1.7 1.7 0 001.1-2.9l-.1-.1a2 2 0 112.9-2.8l.1.1a1.7 1.7 0 001.8.3 1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 002.9 1.2l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 001.2 2.9h.2a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z" />
+            </svg>
+          </a>
         )}
       </div>
     </aside>

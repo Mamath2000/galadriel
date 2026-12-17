@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { authMessage } from "../auth/api";
 import { hosting, type ConsoleEvent } from "./api";
-import { when } from "./format";
+import { when } from "../format";
 
 /** Ce que les gestionnaires ont fait, du plus récent au plus ancien (200 derniers événements). */
 export function Journal() {

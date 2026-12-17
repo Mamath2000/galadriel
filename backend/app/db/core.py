@@ -228,8 +228,24 @@ class SyncInstance(CoreBase):
     error: Mapped[str | None] = mapped_column(String(300))  # dernière erreur de la console, sans secret
 
 
+class SyncPairing(CoreBase):
+    """Association en cours : l'utilisateur a ajouté le serveur dans Syncthing sur son téléphone et donne le début de
+    l'identifiant de celui-ci. La console cherche, parmi les appareils inconnus qui se présentent, celui qui commence
+    ainsi : Galadriel ne voit jamais la liste de ces appareils, qui peuvent être ceux d'une autre instance."""
+
+    __tablename__ = "sync_pairing"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"), primary_key=True)
+    instance_id: Mapped[str] = mapped_column(String(32), index=True)
+    code: Mapped[str] = mapped_column(String(7))
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+    expires_at: Mapped[datetime] = mapped_column(DateTime)
+    error: Mapped[str | None] = mapped_column(String(32))  # code d'erreur montré par l'interface
+
+
 class SyncDevice(CoreBase):
-    """Un téléphone, déclaré par son utilisateur. Un téléphone ne sert qu'une instance (clé primaire : son ID)."""
+    """Le téléphone d'un utilisateur (un seul par compte), associé par la console. Il ne sert qu'une instance (clé
+    primaire : son ID)."""
 
     __tablename__ = "sync_device"
 
@@ -238,11 +254,12 @@ class SyncDevice(CoreBase):
     user_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(60))
     added_at: Mapped[datetime] = mapped_column(DateTime)
+    error: Mapped[str | None] = mapped_column(String(300))  # partages du téléphone que la console n'a pas acceptés
 
 
 class SyncFolder(CoreBase):
-    """Un dossier du téléphone envoyé dans la boîte d'arrivée : `inbox/<instance>/<dirname>/`, un lot de l'atelier.
-    Dossier Syncthing `galadriel.<instance>.<id>`, en Réception seule, partagé avec ce seul téléphone."""
+    """Un partage créé sur le téléphone, reçu dans la boîte d'arrivée : `inbox/<instance>/<dirname>/`, un lot de
+    l'atelier. En Réception seule, avec ce seul téléphone."""
 
     __tablename__ = "sync_folder"
     __table_args__ = (UniqueConstraint("instance_id", "dirname"), {"sqlite_autoincrement": True})
@@ -254,6 +271,10 @@ class SyncFolder(CoreBase):
     label: Mapped[str] = mapped_column(String(40))
     dirname: Mapped[str] = mapped_column(String(120))  # « <identifiant> - <libellé> », figé à la création
     created_at: Mapped[datetime] = mapped_column(DateTime)
+    # Identifiant dans Syncthing : celui du téléphone, ou `galadriel.<instance>.<n>` (créé avant l'association).
+    remote_id: Mapped[str] = mapped_column(String(128), index=True, unique=True, server_default="")
+    # Retiré dans Galadriel : le téléphone le propose toujours, la console ne doit pas le reprendre d'elle-même.
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 class SyncRequestStatus(enum.StrEnum):

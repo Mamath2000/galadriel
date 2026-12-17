@@ -32,8 +32,8 @@ partie des photos, on fait un [partage](#partages).
 
 ### Utilisateurs de l'instance
 
-**Réglages › Utilisateurs** (propriétaire) : liste des comptes avec leur rôle, leur dernière connexion et leur état, et
-invitation par e-mail. L'identifiant de connexion est proposé d'après l'adresse. Sans e-mail, un mot de passe temporaire est
+**Paramètres › Utilisateurs** (propriétaire) : liste des comptes avec leur rôle, leur dernière connexion et leur état ; le
+bouton **Ajouter un utilisateur** invite par e-mail. L'identifiant de connexion est proposé d'après l'adresse. Sans e-mail, un mot de passe temporaire est
 affiché une seule fois.
 
 **Un compte = une adresse = une instance.** Une adresse déjà utilisée dans une autre instance du serveur ne peut pas être
@@ -44,6 +44,23 @@ invitée (`409 email_elsewhere`) : l'écran propose un partage à la place.
 | `GET` / `POST /api/users` | Lister / créer : `{"username", "name"?, "email"?, "profile"?}`, `profile` valant `reader` par défaut |
 | `PATCH` / `DELETE /api/users/{id}` | Modifier (dont le rôle, champ `profile`) / supprimer |
 | `POST /api/users/{id}/send-link` | Lien de connexion à usage unique par e-mail |
+
+### Mon compte et paramètres de l'instance
+
+Ce qui est propre à chacun est dans **Mon compte** (son nom, en haut à droite) : profil en lecture seule, téléphone
+([Syncthing](syncthing.md)), notifications, mot de passe et sessions.
+
+Ce qui concerne la photothèque est dans ses **Paramètres**, pour le propriétaire seulement : icône sous « Mettre à jour
+l'index », ou bouton de Mon compte sur un écran étroit.
+
+| Écran | Contenu | Route |
+|---|---|---|
+| **Utilisateurs** | Comptes et rôles (ci-dessus) | `/api/users` |
+| **Synchro mobile** | Activer la synchro, voir et retirer les téléphones de chacun | `GET` / `PUT /api/settings/sync` |
+| **État** | Photos, à dater, atelier, partages ; photos en attente par utilisateur ; espace occupé (mesuré en tâche de fond) | `GET /api/settings/status` |
+| **Journal** | Comptes, partages et accès, e-mails, synchro, actions de la console, opérations en échec ; filtre par type et « Erreurs seulement » | `GET /api/settings/log?source=…&errors=true` |
+
+Le journal ne montre jamais le contenu d'un e-mail.
 
 ## Partages
 
@@ -156,7 +173,7 @@ Les mêmes actions, dans le conteneur ou avec `make` :
 | `python -m app.console list` | `make instance-list` | Instances du registre et nombre de comptes |
 | `python -m app.console reset-password <compte>` | `make account-reset ACCOUNT=…` | Nouveau mot de passe temporaire d'un compte d'instance, quel que soit son rôle |
 
-Le propriétaire crée ensuite les autres comptes depuis **Réglages › Utilisateurs**. Les identifiants de compte et les
+Le propriétaire crée ensuite les autres comptes depuis **Paramètres › Utilisateurs**. Les identifiants de compte et les
 adresses e-mail sont uniques sur tout le serveur ; le numéro interne d'un compte supprimé n'est jamais réattribué (une
 trace oubliée dans une base d'instance ne passe pas à un nouveau compte).
 

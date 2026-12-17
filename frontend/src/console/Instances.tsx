@@ -6,7 +6,7 @@ import { TempPassword } from "../auth/TempPassword";
 import { hosting, type InstanceInfo, type Overview, type Owner } from "./api";
 import { DeletePanel } from "./DeletePanel";
 import { EditForm } from "./EditForm";
-import { bytes, count, when } from "./format";
+import { bytes, count, when } from "../format";
 import { InstanceForm } from "./InstanceForm";
 
 type Secret = { username: string; password: string };

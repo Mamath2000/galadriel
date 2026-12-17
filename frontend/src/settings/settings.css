@@ -1,4 +1,4 @@
-/* --- Réglages : menu des sections et contenu --- */
+/* --- Paramètres de l'instance : menu des sections et contenu --- */
 .st-layout { display: flex; gap: 28px; align-items: flex-start; }
 .st-nav { flex: 0 0 220px; display: flex; flex-direction: column; gap: 4px; }
 .st-nav a { display: flex; flex-direction: column; gap: 2px; padding: 10px 14px; border-radius: 10px; border: 1px solid transparent; }
@@ -9,30 +9,76 @@
 .st-nav span { font-size: 12px; color: var(--muted); }
 .st-body { flex: 1; min-width: 0; }
 
-/* --- Téléphones : les cartes à gauche, le mode d'emploi à droite --- */
-.ph-layout { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
-.ph-main { flex: 999 1 560px; min-width: 0; display: flex; flex-direction: column; gap: 18px; }
-.ph-card { box-sizing: border-box; padding: 20px 22px; border: 1px solid var(--line-2); border-radius: 14px; background: var(--card); display: flex; flex-direction: column; gap: 14px; overflow-x: auto; }
+.st-stack { display: flex; flex-direction: column; gap: 18px; }
+.st-stack > .hint { margin: 0; font-size: 12px; color: var(--muted); }
+
+/* --- cartes, communes à Mon compte et aux paramètres --- */
+.ph-card { box-sizing: border-box; min-width: 0; padding: 20px 22px; border: 1px solid var(--line-2); border-radius: 14px; background: var(--card); display: flex; flex-direction: column; gap: 14px; overflow-x: auto; }
 .ph-card h2 { margin: 0; font-size: 18px; }
 .ph-card h3 { margin: 4px 0 -6px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
-.ph-card .hint, .ph-code .hint { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; }
-.ph-card code { font-size: 13px; overflow-wrap: anywhere; }
-.ph-text { margin: 0; font-size: 14px; color: var(--text-2); }
+.ph-card .hint { margin: 0; font-size: 12px; color: var(--muted); line-height: 1.5; font-weight: 400; }
+.ph-card .error { margin: 0; }
+.ph-card code { font-size: 12px; overflow-wrap: anywhere; user-select: all; }
+.ph-text { margin: 0; font-size: 14px; line-height: 1.5; color: var(--text-2); }
 .ph-head { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-.ph-end { margin-left: auto; }
 .acc-badge.ph-on { background: #16281e; color: #7fd1a0; font-weight: 600; }
-.ph-id { color: var(--muted); }
-.ph-code { display: flex; flex-direction: column; gap: 6px; }
-.ph-code > div { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--field); }
-.ph-code code { flex: 1 1 260px; user-select: all; }
-.ph-add { display: flex; flex-wrap: wrap; gap: 10px; }
-.ph-add input { flex: 1 1 240px; max-width: 420px; height: 38px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line-3); background: var(--field); color: var(--text); font: inherit; font-size: 14px; }
-.ph-new { max-width: none; }
-.ph-new label { max-width: 620px; }
-.ph-new .btn { align-self: flex-start; }
-.ph-help { flex: 1 1 280px; max-width: 420px; }
-.ph-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 10px; font-size: 14px; line-height: 1.5; color: var(--text-2); }
+
+/* --- Mon compte --- */
+.account { display: flex; flex-direction: column; gap: 18px; }
+.ac-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ac-grid { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+.ac-col { flex: 1 1 320px; min-width: 0; display: flex; flex-direction: column; gap: 18px; }
+.ac-col.ac-wide { flex: 2 1 560px; }
+.ac-facts { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 8px 18px; font-size: 14px; }
+.ac-facts dt { color: var(--muted); }
+.ac-facts dd { margin: 0; overflow-wrap: anywhere; }
+.account .sessions, .account .auth-form { max-width: none; }
+.account .sessions li { background: var(--field); }
+.account .sessions .btn { flex: none; white-space: nowrap; }
+
+/* --- téléphone : QR code et étapes --- */
+.ph-pair { display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+.ph-pair figure { flex: none; width: 220px; max-width: 100%; margin: 0; display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.ph-qr { display: block; width: 100%; height: auto; border-radius: 10px; }
+.ph-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 12px; font-size: 14px; line-height: 1.5; color: var(--text-2); }
+.ph-pair .ph-steps { flex: 1 1 300px; min-width: 0; }
 .ph-steps li::marker { color: var(--accent); font-weight: 700; }
+.ph-steps strong { color: var(--text); }
+.ph-code-form, .ph-wait { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+.ph-code-form input { width: 130px; height: 42px; box-sizing: border-box; padding: 0 12px; border-radius: 9px; border: 1px solid var(--line-3); background: var(--field); color: var(--text); font: 600 18px ui-monospace, monospace; letter-spacing: .12em; text-align: center; }
+.ph-wait { justify-content: space-between; padding: 10px 14px; border-radius: 10px; background: var(--accent-bg); }
+.ph-steps .error { margin: 10px 0 0; }
+.ph-device { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; padding: 12px 14px; border-radius: 10px; background: var(--field); font-size: 14px; }
+.ph-confirm { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.ph-removed .who { color: var(--muted); font-weight: 400; text-decoration: line-through; }
+.ph-how summary { cursor: pointer; font-size: 14px; font-weight: 600; color: var(--accent); }
+.ph-how[open] { display: block; }
+.ph-how .ph-steps { margin: 12px 0; }
+
+/* --- État --- */
+.st-tiles { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; }
+.st-tiles > div { display: flex; flex-direction: column; gap: 4px; padding: 16px 18px; border: 1px solid var(--line-2); border-radius: 14px; background: var(--card); }
+.st-tiles dt { font-size: 13px; color: var(--muted); }
+.st-tiles dd { margin: 0; font-size: 28px; font-weight: 700; letter-spacing: -0.02em; }
+.st-tiles span { font-size: 12px; line-height: 1.4; color: var(--muted); }
+.st-tiles a { color: var(--accent); }
+.st-cols { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; }
+.st-cols > .acc-list { flex: 3 1 560px; }
+.st-cols > .ph-card { flex: 1 1 320px; }
+.acc-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.st-parts { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; font-size: 14px; }
+.st-parts li > div:first-child { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 6px; }
+.st-parts strong { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.st-bar { height: 6px; border-radius: 3px; background: var(--field); overflow: hidden; }
+.st-bar span { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+
+/* --- Journal --- */
+.st-filters { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; }
+.st-filters .seg { flex-wrap: wrap; }
+.st-filters .seg label { flex: none; padding: 0 14px; }
+.st-log .st-at { white-space: nowrap; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.st-log .error { margin-top: 4px; font-size: 13px; }
+.acc-badge.st-err { background: #3a1f1a; color: #f0a58a; font-weight: 600; }
 
 @media (max-width: 800px) {
   .st-layout { flex-direction: column; align-items: stretch; }

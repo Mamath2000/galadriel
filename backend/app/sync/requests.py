@@ -3,18 +3,21 @@
 Chaque changement écrit l'état voulu **et** une `SyncRequest` dans la même transaction : la console ne lit que la base
 commune, comme pour les e-mails. Rien ici ne parle à Syncthing ni ne connaît un chemin du serveur.
 
+Un compte a **un téléphone** au plus. Il l'associe en donnant le début de son identifiant (`SyncPairing`) ; ensuite tout
+se fait sur le téléphone, où chaque répertoire partagé avec le serveur est accepté par la console (`worker.discover`).
+
 Droits (vérifiés ici, en plus de `policy.py`) : le propriétaire active ou coupe la synchro de son instance ; le
-propriétaire et les opérateurs déclarent **leur** téléphone et ses dossiers ; le propriétaire peut retirer ceux des
-autres. Un lecteur n'importe pas, il n'a pas de téléphone ici.
+propriétaire et les opérateurs associent **leur** téléphone ; le propriétaire peut retirer ceux des autres. Un lecteur
+n'importe pas, il n'a pas de téléphone ici.
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import func, select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from ..auth.sessions import AuthError
@@ -23,6 +26,7 @@ from ..db.core import (
     SyncDevice,
     SyncFolder,
     SyncInstance,
+    SyncPairing,
     SyncRequest,
     SyncRequestStatus,
     SyncState,
@@ -36,20 +40,28 @@ ENABLE, DISABLE, DEVICE, FOLDER, RECONCILE = "enable", "disable", "device", "fol
 KINDS = {ENABLE, DISABLE, DEVICE, FOLDER, RECONCILE}
 
 MAX_DEVICES = 10  # téléphones par instance
-MAX_FOLDERS = 5  # dossiers par téléphone
+MAX_FOLDERS = 20  # partages par téléphone
 MAX_REQUESTS_PER_HOUR = 30  # par instance
+PAIRING_TTL = timedelta(minutes=15)
 
-# Libellé d'un dossier du téléphone : il entre dans le nom du lot (`<identifiant> - <libellé>`).
-_LABEL = re.compile(r"^[\w][\w .'()-]{0,39}$")
+# Début de l'identifiant d'un téléphone : 4 caractères suffisent, jusqu'à 7 si deux téléphones commencent pareil.
+_CODE = re.compile(r"^[A-Z2-7]{4,7}$")
 
 
 def utcnow() -> datetime:
     return datetime.now(UTC).replace(tzinfo=None)
 
 
-def folder_id(instance_id: str, folder: int) -> str:
-    """ID du dossier Syncthing (le point n'apparaît jamais dans un identifiant d'instance)."""
-    return f"galadriel.{instance_id}.{folder}"
+def clean_code(value: str) -> str | None:
+    """Début d'identifiant saisi à la main : mêmes confusions permises que dans Syncthing (0/O, 1/I, 8/B)."""
+    code = (value or "").strip().replace("-", "").upper().replace("0", "O").replace("1", "I").replace("8", "B")
+    return code if _CODE.match(code) else None
+
+
+def clean_label(value: str) -> str:
+    """Nom donné sur le téléphone, ramené à ce qui peut nommer un lot (`<identifiant> - <libellé>`)."""
+    kept = re.sub(r"[^\w .'()-]", " ", unicodedata.normalize("NFC", value or ""))
+    return " ".join(kept.split()).strip(" .-'")[:40].strip() or "Photos"
 
 
 def server_state(core: Database) -> SyncState | None:
@@ -84,14 +96,17 @@ def _request(s: Session, instance_id: str, kind: str, summary: str, user: User |
     )
 
 
-def request_reconcile(s: Session, instance_id: str, summary: str) -> None:
-    """Réveille la console pour une instance (compte supprimé…), sans plafond : ce n'est pas un utilisateur qui la
-    demande."""
+def request_reconcile(
+    s: Session, instance_id: str, summary: str, *, kind: str = RECONCILE, user_id: int | None = None
+) -> None:
+    """Réveille la console pour une instance (compte supprimé, partage proposé par un téléphone…), sans plafond : ce
+    n'est pas une requête de l'interface."""
     s.add(
         SyncRequest(
             instance_id=instance_id,
-            kind=RECONCILE,
+            kind=kind,
             summary=one_line(summary, 200),
+            user_id=user_id,
             status=SyncRequestStatus.PENDING,
             created_at=utcnow(),
         )
@@ -106,63 +121,66 @@ class SyncSettings:
 
     # --- lecture ---
     def view(self, user: User) -> dict:
+        """La synchro vue d'un compte : son téléphone, ses partages, l'association en cours."""
         state = server_state(self.core)
-        owner = user.profile is UserProfile.OWNER
         with self.core.session() as s:
             row = s.get(SyncInstance, self.instance)
-            devices = list(
-                s.scalars(
-                    select(SyncDevice).where(SyncDevice.instance_id == self.instance).order_by(SyncDevice.added_at)
-                )
-            )
-            folders = list(
-                s.scalars(select(SyncFolder).where(SyncFolder.instance_id == self.instance).order_by(SyncFolder.id))
-            )
-            names = {
-                u.id: u.name or u.username for u in s.scalars(select(User).where(User.instance_id == self.instance))
-            }
-            pending = s.scalar(
-                select(func.count()).where(
-                    SyncRequest.instance_id == self.instance, SyncRequest.status == SyncRequestStatus.PENDING
-                )
-            )
-            last_failed = s.scalar(
-                select(SyncRequest)
-                .where(SyncRequest.instance_id == self.instance, SyncRequest.status == SyncRequestStatus.FAILED)
-                .order_by(SyncRequest.id.desc())
-                .limit(1)
-            )
-            visible = [d for d in devices if owner or d.user_id == user.id]
+            pairing = s.get(SyncPairing, user.id)
             return {
-                "available": available(state),
-                "server_device_id": state.server_device_id if available(state) else None,
-                "enabled": bool(row and row.enabled),
+                **self._state(s, state, row),
+                "pairing": {"code": pairing.code, "expires_at": pairing.expires_at, "error": pairing.error}
+                if pairing is not None and pairing.expires_at > utcnow()
+                else None,
+                "devices": self._devices(s, SyncDevice.user_id == user.id),
+            }
+
+    def overview(self) -> dict:
+        """La synchro de l'instance (propriétaire) : réglage, dernière application, tous les téléphones."""
+        state = server_state(self.core)
+        with self.core.session() as s:
+            row = s.get(SyncInstance, self.instance)
+            return {
+                **self._state(s, state, row),
                 "applied_at": row.applied_at if row else None,
                 "error": row.error if row else None,
-                "pending": pending,
-                "last_refused": last_failed.error if last_failed else None,
-                "can_enable": owner,
-                "devices": [
-                    {
-                        "device_id": d.device_id,
-                        "name": d.name,
-                        "user": names.get(d.user_id),
-                        "mine": d.user_id == user.id,
-                        "added_at": d.added_at,
-                        "folders": [
-                            {
-                                "id": f.id,
-                                "label": f.label,
-                                "folder_id": folder_id(self.instance, f.id),
-                                "lot": f.dirname,
-                            }
-                            for f in folders
-                            if f.device_id == d.device_id
-                        ],
-                    }
-                    for d in visible
+                "devices": self._devices(s),
+            }
+
+    def _state(self, s: Session, state: SyncState | None, row: SyncInstance | None) -> dict:
+        pending = select(func.count()).where(
+            SyncRequest.instance_id == self.instance, SyncRequest.status == SyncRequestStatus.PENDING
+        )
+        return {
+            "available": available(state),
+            "server_device_id": state.server_device_id if available(state) else None,
+            "enabled": bool(row and row.enabled),
+            "pending": s.scalar(pending),
+        }
+
+    def _devices(self, s: Session, *where) -> list[dict]:
+        q = (
+            select(SyncDevice, User)
+            .join(User, User.id == SyncDevice.user_id)
+            .where(SyncDevice.instance_id == self.instance, *where)
+            .order_by(SyncDevice.added_at)
+        )
+        folders: dict[str, list[SyncFolder]] = {}
+        for f in s.scalars(select(SyncFolder).where(SyncFolder.instance_id == self.instance).order_by(SyncFolder.id)):
+            folders.setdefault(f.device_id, []).append(f)
+        return [
+            {
+                "device_id": d.device_id,
+                "name": d.name,
+                "user": u.name or u.username,
+                "added_at": d.added_at,
+                "error": d.error,
+                "folders": [
+                    {"id": f.id, "label": f.label, "lot": f.dirname, "removed": f.removed_at is not None}
+                    for f in folders.get(d.device_id, [])
                 ],
             }
+            for d, u in s.execute(q).all()
+        ]
 
     # --- écritures ---
     def set_enabled(self, user: User, enabled: bool) -> None:
@@ -186,77 +204,66 @@ class SyncSettings:
                 user,
             )
 
-    def add_device(self, user: User, device_id: str, name: str) -> str:
+    def start_pairing(self, user: User, code: str) -> None:
+        """Demande à la console d'associer le téléphone dont l'identifiant commence ainsi."""
         self._importer(user)
-        try:
-            device = canonical(device_id)
-        except ValueError as e:
-            raise AuthError("invalid_device_id", 422) from e
-        state = server_state(self.core)
-        if state is not None and state.server_device_id == device:
-            raise AuthError("invalid_device_id", 422)  # l'ID du serveur lui-même
-        name = one_line(name, 60) or "Téléphone"
+        prefix = clean_code(code)
+        if prefix is None:
+            raise AuthError("invalid_pairing_code", 422)
+        if not available(server_state(self.core)):
+            raise AuthError("sync_unavailable", 409)
         with self.core.session() as s:
-            if s.get(SyncDevice, device) is not None:
-                # ici ou dans une autre instance : un téléphone ne sert qu'une instance (on ne dit pas laquelle)
-                raise AuthError("device_taken", 409)
-            count = s.scalar(select(func.count()).where(SyncDevice.instance_id == self.instance))
-            if count >= MAX_DEVICES:
-                raise AuthError("too_many_devices", 409)
-            s.add(
-                SyncDevice(device_id=device, instance_id=self.instance, user_id=user.id, name=name, added_at=utcnow())
+            row = s.get(SyncInstance, self.instance)
+            if row is None or not row.enabled:
+                raise AuthError("sync_disabled", 409)
+            if s.scalar(select(SyncDevice.device_id).where(SyncDevice.user_id == user.id).limit(1)) is not None:
+                raise AuthError("phone_already_linked", 409)
+            now = utcnow()
+            # le plafond horaire vaut aussi ici : deviner le début de l'identifiant d'un téléphone en attente
+            _request(s, self.instance, DEVICE, f"association d'un téléphone demandée ({prefix}…)", user)
+            s.merge(
+                SyncPairing(
+                    user_id=user.id,
+                    instance_id=self.instance,
+                    code=prefix,
+                    created_at=now,
+                    expires_at=now + PAIRING_TTL,
+                    error=None,
+                )
             )
-            try:
-                s.flush()
-            except IntegrityError:
-                raise AuthError("device_taken", 409) from None
-            _request(s, self.instance, DEVICE, f"téléphone « {name} » ajouté ({device[:7]})", user)
-        return device
+
+    def cancel_pairing(self, user: User) -> None:
+        with self.core.session() as s:
+            row = s.get(SyncPairing, user.id)
+            if row is not None:
+                s.delete(row)
 
     def remove_device(self, user: User, device_id: str) -> None:
         with self.core.session() as s:
             device = self._device(s, user, device_id)
-            s.delete(device)  # ses dossiers suivent (clé étrangère)
+            s.delete(device)  # ses partages suivent (clé étrangère)
             _request(s, self.instance, DEVICE, f"téléphone « {device.name} » retiré ({device.device_id[:7]})", user)
 
-    def add_folder(self, user: User, device_id: str, label: str) -> int:
-        label = " ".join((label or "").split())
-        if not _LABEL.match(label):
-            raise AuthError("invalid_folder_label", 422)
-        with self.core.session() as s:
-            device = self._device(s, user, device_id, own=True)
-            count = s.scalar(select(func.count()).where(SyncFolder.device_id == device.device_id))
-            if count >= MAX_FOLDERS:
-                raise AuthError("too_many_folders", 409)
-            owner = s.get(User, device.user_id)
-            dirname = f"{owner.username} - {label}"
-            taken = s.scalar(
-                select(SyncFolder.id).where(SyncFolder.instance_id == self.instance, SyncFolder.dirname == dirname)
-            )
-            if taken is not None:
-                raise AuthError("folder_taken", 409)
-            folder = SyncFolder(
-                instance_id=self.instance,
-                user_id=device.user_id,
-                device_id=device.device_id,
-                label=label,
-                dirname=dirname,
-                created_at=utcnow(),
-            )
-            s.add(folder)
-            s.flush()
-            _request(s, self.instance, FOLDER, f"dossier « {label} » du téléphone « {device.name} » ajouté", user)
-            return folder.id
-
-    def remove_folder(self, user: User, folder: int) -> None:
+    def set_folder_removed(self, user: User, folder: int, removed: bool) -> None:
+        """Retire un partage (la boîte d'arrivée ne change pas) ou le reprend."""
+        self._importer(user)
         with self.core.session() as s:
             row = s.get(SyncFolder, folder)
             if row is None or row.instance_id != self.instance:
                 raise AuthError("folder_not_found", 404)
             if row.user_id != user.id and user.profile is not UserProfile.OWNER:
                 raise AuthError("folder_not_found", 404)
-            s.delete(row)
-            _request(s, self.instance, FOLDER, f"dossier « {row.label} » retiré", user)
+            if (row.removed_at is not None) == removed:
+                return
+            if not removed:
+                active = select(func.count()).where(
+                    SyncFolder.device_id == row.device_id, SyncFolder.removed_at.is_(None)
+                )
+                if s.scalar(active) >= MAX_FOLDERS:
+                    raise AuthError("too_many_folders", 409)
+            row.removed_at = utcnow() if removed else None
+            what = "retiré" if removed else "repris"
+            _request(s, self.instance, FOLDER, f"partage « {row.label} » {what}", user)
 
     # --- outils ---
     @staticmethod
@@ -264,8 +271,8 @@ class SyncSettings:
         if user.profile not in (UserProfile.OWNER, UserProfile.OPERATOR):
             raise AuthError("forbidden", 403)
 
-    def _device(self, s: Session, user: User, device_id: str, own: bool = False) -> SyncDevice:
-        """Un téléphone de CETTE instance : le sien, ou n'importe lequel pour le propriétaire (sauf `own`)."""
+    def _device(self, s: Session, user: User, device_id: str) -> SyncDevice:
+        """Un téléphone de CETTE instance : le sien, ou n'importe lequel pour le propriétaire."""
         self._importer(user)
         try:
             device = s.get(SyncDevice, canonical(device_id))
@@ -273,6 +280,6 @@ class SyncSettings:
             device = None
         if device is None or device.instance_id != self.instance:
             raise AuthError("device_not_found", 404)
-        if device.user_id != user.id and (own or user.profile is not UserProfile.OWNER):
+        if device.user_id != user.id and user.profile is not UserProfile.OWNER:
             raise AuthError("device_not_found", 404)
         return device

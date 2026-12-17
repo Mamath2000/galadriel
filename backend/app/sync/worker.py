@@ -9,8 +9,13 @@ a lieu au démarrage et toutes les heures.
 chemin est calculé ici (`<inbox>/<instance>/<dirname>`, `dirname` revalidé), l'ID d'appareil revalidé, le compte
 doit être propriétaire ou opérateur de cette instance, et les plafonds sont réappliqués.
 
-Périmètre dans Syncthing : les dossiers `galadriel.<instance>.<n>` et les appareils nommés `galadriel.<instance>: …`.
-La console ne touche à rien d'autre.
+Deux choses viennent du téléphone (`discover`, à chaque tour) : un appareil inconnu dont l'identifiant commence par le
+code donné par un utilisateur est associé à son compte ; un dossier qu'un téléphone associé partage avec le serveur est
+accepté, en Réception seule, dans la boîte d'arrivée de son instance. Nom et identifiant de ce dossier ne sont pas crus
+non plus : le nom est nettoyé, un identifiant déjà pris par un autre dossier du serveur est refusé.
+
+Périmètre dans Syncthing : les dossiers rangés dans `<inbox>/<instance>/` dont le nom commence par « Galadriel · », et
+les appareils nommés `galadriel.<instance>: …`. La console ne touche à rien d'autre.
 """
 
 from __future__ import annotations
@@ -23,7 +28,7 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path, PurePosixPath
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 
 from ..db import Database
 from ..db.core import (
@@ -32,6 +37,7 @@ from ..db.core import (
     SyncDevice,
     SyncFolder,
     SyncInstance,
+    SyncPairing,
     SyncRequest,
     SyncRequestStatus,
     SyncState,
@@ -39,9 +45,9 @@ from ..db.core import (
     UserProfile,
 )
 from ..mail.queue import enqueue
-from ..mail.templates import SYNC_DEVICE
+from ..mail.templates import SYNC_DEVICE, one_line
 from .device_id import canonical
-from .requests import MAX_DEVICES, MAX_FOLDERS, utcnow
+from .requests import DEVICE, FOLDER, MAX_DEVICES, MAX_FOLDERS, clean_label, request_reconcile, utcnow
 from .syncthing import Client, KeyRefused, Rejected, SyncthingSettings, Unavailable
 
 log = logging.getLogger("galadriel.sync")
@@ -50,7 +56,9 @@ POLL = 10.0  # secondes entre deux lectures des demandes
 FULL = timedelta(hours=1)  # passage complet
 RETRY = [timedelta(minutes=m) for m in (1, 5, 15, 30, 60)]
 MOUNT_MARK = ".galadriel-mount"  # dossier témoin : Syncthing voit-il bien GALADRIEL_DATA/inbox ?
-_FOLDER = re.compile(r"^galadriel\.([a-z0-9-]{2,32})\.(\d+)$")
+LABEL = "Galadriel · "  # début du nom, dans Syncthing, d'un dossier géré ici
+_FOLDER = re.compile(r"^galadriel\.([a-z0-9-]{2,32})\.(\d+)$")  # identifiant des dossiers créés avant l'association
+_REMOTE_ID = re.compile(r"^[^/\\\x00-\x1f\x7f]{1,128}$")
 _DIRNAME_BAD = re.compile(r"[\\/\x00-\x1f]")
 
 
@@ -91,7 +99,7 @@ class Reconciler:
         self.paused_until = None
         self._failures = 0
         self._last_full = None
-        self._lock = threading.Lock()  # un passage à la fois
+        self._lock = threading.RLock()  # un passage à la fois
         self._wake, self._stop = threading.Event(), threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -149,49 +157,56 @@ class Reconciler:
             known = record is not None and record.disabled_at is None
             if not (row and row.enabled and known):
                 return w
-            q = (
-                select(SyncFolder, SyncDevice, User)
-                .join(SyncDevice, SyncDevice.device_id == SyncFolder.device_id)
-                .join(User, User.id == SyncFolder.user_id)
-                .where(SyncFolder.instance_id == instance_id)
-                .order_by(SyncFolder.id)
+            # les téléphones d'abord, avec ou sans partage : c'est une fois déclaré qu'un téléphone peut en proposer
+            devices = (
+                select(SyncDevice, User)
+                .join(User, User.id == SyncDevice.user_id)
+                .where(SyncDevice.instance_id == instance_id)
+                .order_by(SyncDevice.added_at)
             )
-            per_device: dict[str, int] = {}
-            for folder, device, user in s.execute(q).all():
-                fid = f"galadriel.{instance_id}.{folder.id}"
-                if (
-                    device.instance_id != instance_id
-                    or user.instance_id != instance_id
-                    or device.user_id != user.id
-                    or user.profile not in (UserProfile.OWNER, UserProfile.OPERATOR)
-                ):
-                    w.refused.append(f"{fid} : compte ou téléphone d'une autre instance, ou sans droit d'import")
+            for device, user in s.execute(devices).all():
+                short = device.device_id[:7]
+                if not _may_import(user, instance_id):
+                    w.refused.append(f"{short} : compte d'une autre instance, ou sans droit d'import")
                     continue
                 try:
                     phone = canonical(device.device_id)
                 except ValueError:
-                    w.refused.append(f"{fid} : ID d'appareil invalide")
+                    w.refused.append(f"{short} : ID d'appareil invalide")
                     continue
                 if phone == self.server_id:
-                    w.refused.append(f"{fid} : ID du serveur lui-même")
+                    w.refused.append(f"{short} : ID du serveur lui-même")
+                    continue
+                if len(w.devices) >= MAX_DEVICES:
+                    w.refused.append(f"{short} : plus de {MAX_DEVICES} téléphones")
+                    continue
+                w.devices[phone] = device_name(instance_id, device.name)
+                w.added_by[phone] = user.id
+            folders = (
+                select(SyncFolder)
+                .where(SyncFolder.instance_id == instance_id, SyncFolder.removed_at.is_(None))
+                .order_by(SyncFolder.id)
+            )
+            per_device: dict[str, int] = {}
+            for folder in s.scalars(folders):
+                fid, phone = folder.remote_id, folder.device_id
+                if phone not in w.devices:
+                    continue  # téléphone refusé ci-dessus
+                if w.added_by[phone] != folder.user_id or not _REMOTE_ID.match(fid):
+                    w.refused.append(f"partage n° {folder.id} : compte ou identifiant refusé")
                     continue
                 path = PurePosixPath(self.settings.inbox) / instance_id / folder.dirname
                 if not safe_dirname(folder.dirname) or path.parent != PurePosixPath(self.settings.inbox) / instance_id:
                     w.refused.append(f"{fid} : nom de dossier refusé")
                     continue
-                if phone not in w.devices and len(w.devices) >= MAX_DEVICES:
-                    w.refused.append(f"{fid} : plus de {MAX_DEVICES} téléphones")
-                    continue
                 if per_device.get(phone, 0) >= MAX_FOLDERS:
-                    w.refused.append(f"{fid} : plus de {MAX_FOLDERS} dossiers pour ce téléphone")
+                    w.refused.append(f"{fid} : plus de {MAX_FOLDERS} partages pour ce téléphone")
                     continue
                 per_device[phone] = per_device.get(phone, 0) + 1
-                w.devices[phone] = device_name(instance_id, device.name)
-                w.added_by[phone] = user.id
                 w.dirs.append(folder.dirname)
                 w.folders[fid] = {
                     "id": fid,
-                    "label": f"Galadriel · {instance_id} · {folder.dirname}",
+                    "label": f"{LABEL}{instance_id} · {folder.dirname}",
                     "path": str(path),
                     "type": "receiveonly",
                     "devices": [{"deviceID": phone}],  # le serveur s'y ajoute de lui-même
@@ -202,6 +217,137 @@ class Reconciler:
                 }
         return w
 
+    def _owner_of(self, folder: dict) -> str | None:
+        """L'instance d'un dossier de Syncthing géré ici, ou None."""
+        if m := _FOLDER.match(folder["id"]):
+            return m.group(1)
+        path = PurePosixPath(folder.get("path") or "")
+        if path.parent.parent == PurePosixPath(self.settings.inbox) and str(folder.get("label") or "").startswith(
+            LABEL
+        ):
+            return path.parent.name
+        return None
+
+    # --- ce qui vient des téléphones ------------------------------------------------------------------------------
+    def discover(self) -> None:
+        """Associe les téléphones attendus et accepte les partages qu'ils proposent. N'écrit que s'il y a du nouveau ;
+        l'application suit dans le même tour (`run_once`)."""
+        with self.core.session() as s:
+            waiting = s.scalar(select(SyncPairing.user_id).limit(1)) is not None
+            known = s.scalar(select(SyncDevice.device_id).limit(1)) is not None
+        if not (waiting or known):
+            return
+        if self.server_id is None:
+            self.check()
+        if waiting:
+            self._pair(self.client.get("/rest/cluster/pending/devices") or {})
+        self._accept(self.client.get("/rest/cluster/pending/folders") or {})
+
+    def _enabled(self, s, instance_id: str) -> bool:
+        row, record = s.get(SyncInstance, instance_id), s.get(InstanceRecord, instance_id)
+        return bool(row and row.enabled and record and record.disabled_at is None)
+
+    def _pair(self, seen: dict) -> None:
+        phones = {}
+        for raw, info in seen.items():
+            try:
+                phones[canonical(raw)] = info or {}
+            except ValueError:
+                continue
+        with self.core.session() as s:
+            for p in list(s.scalars(select(SyncPairing))):
+                user = s.get(User, p.user_id)
+                if p.expires_at <= self.now() or user is None or not _may_import(user, p.instance_id):
+                    s.delete(p)
+                    continue
+                found = [d for d in phones if d.startswith(p.code)]
+                if not found:
+                    continue  # le téléphone ne s'est pas encore présenté
+                if not self._enabled(s, p.instance_id):
+                    error = "sync_disabled"
+                elif len(found) > 1:
+                    error = "pairing_ambiguous"
+                elif s.get(SyncDevice, found[0]) is not None:  # sert déjà, ici ou ailleurs : on ne dit pas où
+                    error = "device_taken"
+                elif s.scalar(select(SyncDevice.device_id).where(SyncDevice.user_id == user.id).limit(1)) is not None:
+                    error = "phone_already_linked"
+                elif (
+                    s.scalar(select(func.count()).where(SyncDevice.instance_id == p.instance_id)) or 0
+                ) >= MAX_DEVICES:
+                    error = "too_many_devices"
+                else:
+                    phone = found[0]
+                    name = one_line(str(phones[phone].get("name") or ""), 60) or "Téléphone"
+                    s.add(
+                        SyncDevice(
+                            device_id=phone,
+                            instance_id=p.instance_id,
+                            user_id=user.id,
+                            name=name,
+                            added_at=self.now(),
+                        )
+                    )
+                    s.delete(p)
+                    s.flush()
+                    summary = f"téléphone « {name} » associé ({phone[:7]})"
+                    request_reconcile(s, p.instance_id, summary, kind=DEVICE, user_id=user.id)
+                    continue
+                if p.error != error:
+                    p.error = error
+
+    def _accept(self, offered: dict) -> None:
+        by_phone: dict[str, list[tuple[str, dict]]] = {}
+        for fid, body in offered.items():
+            for phone, offer in ((body or {}).get("offeredBy") or {}).items():
+                by_phone.setdefault(phone, []).append((fid, offer or {}))
+        # identifiants déjà dans Syncthing : lus avant d'ouvrir la base, qui n'attend pas le réseau
+        taken = {f["id"] for f in self.client.get("/rest/config/folders") or []} if by_phone else set()
+        with self.core.session() as s:
+            q = select(SyncDevice, User).join(User, User.id == SyncDevice.user_id)
+            for device, user in s.execute(q).all():
+                problems = []
+                if self._enabled(s, device.instance_id) and _may_import(user, device.instance_id):
+                    for fid, offer in sorted(by_phone.get(device.device_id, []), key=lambda x: x[0]):
+                        label = clean_label(str(offer.get("label") or fid))
+                        row = s.scalar(select(SyncFolder).where(SyncFolder.remote_id == fid))
+                        if row is not None and row.device_id == device.device_id:
+                            continue  # déjà accepté, ou retiré par son utilisateur
+                        active = select(func.count()).where(
+                            SyncFolder.device_id == device.device_id, SyncFolder.removed_at.is_(None)
+                        )
+                        if not _REMOTE_ID.match(fid) or row is not None or fid in taken:
+                            problems.append(f"« {label} » : identifiant déjà pris ou invalide, recréez ce partage")
+                        elif offer.get("receiveEncrypted"):
+                            problems.append(f"« {label} » : partage chiffré, retirez son mot de passe")
+                        elif s.scalar(active) >= MAX_FOLDERS:
+                            problems.append(f"« {label} » : plus de {MAX_FOLDERS} partages")
+                        else:
+                            s.add(
+                                SyncFolder(
+                                    instance_id=device.instance_id,
+                                    user_id=user.id,
+                                    device_id=device.device_id,
+                                    label=label,
+                                    dirname=self._free_dirname(s, device.instance_id, f"{user.username} - {label}"),
+                                    created_at=self.now(),
+                                    remote_id=fid,
+                                )
+                            )
+                            s.flush()
+                            summary = f"partage « {label} » reçu du téléphone « {device.name} »"
+                            request_reconcile(s, device.instance_id, summary, kind=FOLDER, user_id=user.id)
+                error = " ; ".join(problems)[:300] or None
+                if device.error != error:
+                    device.error = error
+
+    @staticmethod
+    def _free_dirname(s, instance_id: str, wanted: str) -> str:
+        name, n = wanted, 1
+        while s.scalar(select(SyncFolder.id).where(SyncFolder.instance_id == instance_id, SyncFolder.dirname == name)):
+            n += 1
+            name = f"{wanted} ({n})"
+        return name
+
     # --- application --------------------------------------------------------------------------------------------
     def reconcile(self, instance_ids: list[str] | None = None) -> dict[str, list[str]]:
         """Fait converger Syncthing pour ces instances (toutes celles qu'il connaît ou que la base nomme, si None).
@@ -211,7 +357,7 @@ class Reconciler:
                 self.check()
             folders = {f["id"]: f for f in self.client.get("/rest/config/folders") or []}
             devices = {d["deviceID"]: d for d in self.client.get("/rest/config/devices") or []}
-            ours = {fid: _FOLDER.match(fid).group(1) for fid in folders if _FOLDER.match(fid)}
+            ours = {fid: owner for fid, f in folders.items() if (owner := self._owner_of(f))}
             if instance_ids is None:
                 with self.core.session() as s:
                     instance_ids = sorted(
@@ -252,13 +398,16 @@ class Reconciler:
             (self.inbox_host / instance_id / dirname).mkdir(parents=True, exist_ok=True)
         for fid, body in w.folders.items():
             current = folders.get(fid)
+            if current is not None and ours.get(fid) != instance_id:
+                w.refused.append(f"{fid} : identifiant déjà pris par un autre dossier du serveur")
+                continue
             if current is None or not _same_folder(current, body):
                 self.client.post("/rest/config/folders", body)
                 changed = True
         # 3. ce qui n'est plus voulu
         for fid, owner in list(ours.items()):
             if owner == instance_id and fid not in w.folders:
-                self.client.delete(f"/rest/config/folders/{fid}")
+                self.client.delete_folder(fid)
                 folders.pop(fid, None)
                 ours.pop(fid)
         if changed:  # relu tel que Syncthing l'a gardé
@@ -299,7 +448,13 @@ class Reconciler:
 
     # --- file ---------------------------------------------------------------------------------------------------
     def run_once(self, full: bool = False) -> int:
-        """Traite les demandes en attente (et tout, si `full`). Renvoie le nombre de demandes traitées."""
+        """Relève ce que proposent les téléphones, puis traite les demandes en attente (et tout, si `full`). Renvoie
+        le nombre de demandes traitées."""
+        with self._lock:
+            self.discover()
+            return self._run_requests(full)
+
+    def _run_requests(self, full: bool) -> int:
         with self.core.session() as s:
             pending = list(
                 s.execute(
@@ -383,6 +538,10 @@ class Reconciler:
         self._failures += 1
         self.paused_until, self.last_error = self.now() + wait, error
         log.warning("synchro du téléphone suspendue %s : %s", wait, error)
+
+
+def _may_import(user: User, instance_id: str) -> bool:
+    return user.instance_id == instance_id and user.profile in (UserProfile.OWNER, UserProfile.OPERATOR)
 
 
 def _same_folder(current: dict, wanted: dict) -> bool:

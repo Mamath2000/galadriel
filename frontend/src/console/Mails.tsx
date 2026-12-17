@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { authMessage } from "../auth/api";
 import { useAuth } from "../auth/AuthProvider";
 import { hosting, type MailInfo, type MailOverview } from "./api";
-import { when } from "./format";
+import { when } from "../format";
 
 const KIND: Record<string, string> = {
   invite: "Invitation",

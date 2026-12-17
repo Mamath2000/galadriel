@@ -1,7 +1,7 @@
 """Audit : qui a fait quoi (comptes, périmètres, partages), dans la table `audit_event` (homelab#417, #426, #427).
 
 Jamais de secret ici : ni mot de passe, ni jeton de lien de partage. Le journal des opérations sur les fichiers
-(`library_op`) reste à part : il sert à les annuler. L'écran d'administration affichera les deux (homelab#418).
+(`library_op`) reste à part : il sert à les annuler. `overview.py` montre l'ensemble au propriétaire.
 """
 
 from __future__ import annotations

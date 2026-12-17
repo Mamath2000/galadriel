@@ -10,7 +10,7 @@ Niveaux :
   shared    un partage : la garde du partage décide (compte nommé, propriétaire ou cookie d'un lien secret)
   reader    consultation de la bibliothèque : tous les rôles
   operator  écritures de la bibliothèque, albums, corbeille, originaux, atelier d'import : opérateur et propriétaire
-  owner     utilisateurs de l'instance et partages : propriétaire seulement
+  owner     utilisateurs, paramètres, état et journal de l'instance, partages : propriétaire seulement
 
 Chaque rôle a les droits du précédent : lecteur (`reader`), opérateur (`operator`), propriétaire (`owner`).
 
@@ -84,12 +84,15 @@ _add("owner", "POST,DELETE", "/api/shares/{share_id}/secret")
 # Préférences d'e-mail du propriétaire : photos en attente dans la boîte d'arrivée (homelab#472).
 _add("owner", "PUT", "/api/account/notifications")
 
-# Synchro du téléphone (homelab#471) : opérateur pour son téléphone et ses dossiers ; activer ou couper la synchro de
-# l'instance est réservé au propriétaire, ce que la route vérifie aussi.
+# Synchro du téléphone (homelab#471) : opérateur pour son téléphone et ses partages.
 _add("operator", "GET", "/api/sync")
-_add("owner", "PUT", "/api/sync")
-_add("operator", "POST", "/api/sync/devices", "/api/sync/devices/{device_id}/folders")
+_add("operator", "POST,DELETE", "/api/sync/pairing")
 _add("operator", "DELETE", "/api/sync/devices/{device_id}", "/api/sync/folders/{sync_folder}")
+_add("operator", "POST", "/api/sync/folders/{sync_folder}/accept")
+
+# Paramètres de l'instance : synchro de tous les téléphones, état et journal.
+_add("owner", "GET,PUT", "/api/settings/sync")
+_add("owner", "GET", "/api/settings/status", "/api/settings/log")
 
 _add("owner", "GET,POST", "/api/users")
 _add("owner", "POST", "/api/users/{user_id}/send-link")

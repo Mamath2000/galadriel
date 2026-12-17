@@ -13,11 +13,11 @@ from app.auth.passwords import hash_password
 from app.config import Settings
 from app.console.__main__ import main as console
 from app.console.app import PUBLIC, create_app
-from app.console.hosting import tree_size
 from app.console.managers import COOKIE
 from app.db.core import Manager, User
 from app.main import create_app as create_galadriel
 from app.registry import open_core
+from app.usage import tree_size
 
 
 @pytest.fixture

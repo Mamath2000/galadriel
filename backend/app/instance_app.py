@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from .atelier.api import create_router as atelier_router
+from .audit import record
 from .auth.api import CurrentUser, guard
 from .auth.api import create_router as users_router
 from .auth.service import AuthService
@@ -23,6 +24,8 @@ from .instance import Instance
 from .library.api import create_router as library_router
 from .library.ops_api import create_router as ops_router
 from .metadata import exiftool_available
+from .overview import Overview
+from .overview import create_router as overview_router
 from .shares import Shares
 from .shares import create_router as shares_router
 from .sync.api import create_router as sync_router
@@ -62,7 +65,7 @@ def create_instance_app(
 
     scan_job, runner = instance.scan_job, instance.plan_run
 
-    app.include_router(users_router(auth))
+    app.include_router(users_router(auth, lambda by, summary: record(db, by, "account", summary)))
     app.include_router(
         library_router(
             db,
@@ -98,7 +101,10 @@ def create_instance_app(
     )
 
     # Synchro du téléphone (homelab#471) : état voulu et demandes dans la base commune, appliqués par la console.
-    app.include_router(sync_router(SyncSettings(auth.db, instance.id), db))
+    app.include_router(sync_router(SyncSettings(auth.db, instance.id)))
+
+    # État et journal de l'instance, pour son propriétaire.
+    app.include_router(overview_router(Overview(instance, auth.db)))
 
     @app.put("/api/account/notifications")
     def notifications(body: Notifications, user: CurrentUser):
