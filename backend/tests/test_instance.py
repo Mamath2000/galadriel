@@ -14,7 +14,8 @@ from app.main import create_app
 
 def test_paths_live_under_instances_id(paths, settings):
     base = settings.data / "instances" / "test"
-    assert paths.library == base / "library" and paths.inbox == base / "inbox"
+    assert paths.library == base / "library" and paths.inbox == settings.data / "inbox" / "test"
+    assert paths.root == base
     assert paths.atelier == base / "atelier" and paths.archive == base / "archive" and paths.state == base / "state"
     assert paths.thumbs == base / "state" / "thumbs"
     assert paths.library_previews == paths.state / "library-previews"
@@ -75,3 +76,17 @@ def test_a_write_in_one_instance_does_not_block_another(paths, tmp_path):
         t.join()
     one.db.dispose()
     two.db.dispose()
+
+
+def test_the_old_inbox_is_taken_over_without_overwriting(paths, settings):
+    old = paths.root / "inbox"
+    (old / "lot").mkdir(parents=True)
+    (old / "lot" / "a.jpg").write_bytes(b"ancien")
+    (old / "b.jpg").write_bytes(b"ancien")
+    (paths.inbox / "b.jpg").write_bytes(b"nouveau")
+    assert paths.migrate_inbox() == 2
+    assert not old.exists()
+    assert (paths.inbox / "lot" / "a.jpg").read_bytes() == b"ancien"
+    assert (paths.inbox / "b.jpg").read_bytes() == b"nouveau"
+    assert (paths.inbox / "b (2).jpg").read_bytes() == b"ancien"
+    assert paths.migrate_inbox() == 0  # rejouable

@@ -71,6 +71,7 @@ def user_dto(user: User) -> dict:
         "activated": user.password_hash is not None,  # faux : invité, n'a pas encore choisi son mot de passe
         "created_at": user.created_at,
         "last_login_at": user.last_login_at,
+        "notify_inbox": bool(user.notify_inbox),
     }
 
 

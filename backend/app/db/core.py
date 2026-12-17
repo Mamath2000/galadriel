@@ -15,7 +15,7 @@ import enum
 import re
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, false, func
+from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, UniqueConstraint, false, func, true
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from .base import enum_type, metadata
@@ -67,6 +67,8 @@ class User(CoreBase):
     must_change_password: Mapped[bool] = mapped_column(default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # E-mail quotidien quand des photos attendent dans la boîte d'arrivée (propriétaire, homelab#472).
+    notify_inbox: Mapped[bool] = mapped_column(default=True, server_default=true())
 
     sessions: Mapped[list[AuthSession]] = relationship(back_populates="user", passive_deletes=True)
 
@@ -203,3 +205,87 @@ class MailState(CoreBase):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     enabled: Mapped[bool] = mapped_column(default=False, server_default=false())
     updated_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+# --- Réception des scans du téléphone par Syncthing (homelab#471) ------------------------------------------------
+# L'instance écrit l'état voulu et une demande ; la console, seule à détenir la clé de l'API de Syncthing, l'applique.
+# Ni secret ni chemin ici : la console calcule le dossier de chaque partage depuis l'instance et `dirname`, qu'elle
+# revalide. Pas de clé étrangère vers `instance` : un retrait doit pouvoir s'appliquer après la disparition de
+# l'instance.
+
+
+class SyncInstance(CoreBase):
+    """Synchro du téléphone d'une instance : activée ou non par son propriétaire, et ce que la console en a fait."""
+
+    __tablename__ = "sync_instance"
+
+    instance_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(default=False, server_default=false())
+    updated_at: Mapped[datetime] = mapped_column(DateTime)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime)  # dernière application réussie par la console
+    error: Mapped[str | None] = mapped_column(String(300))  # dernière erreur de la console, sans secret
+
+
+class SyncDevice(CoreBase):
+    """Un téléphone, déclaré par son utilisateur. Un téléphone ne sert qu'une instance (clé primaire : son ID)."""
+
+    __tablename__ = "sync_device"
+
+    device_id: Mapped[str] = mapped_column(String(63), primary_key=True)  # forme canonique
+    instance_id: Mapped[str] = mapped_column(String(32), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(60))
+    added_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class SyncFolder(CoreBase):
+    """Un dossier du téléphone envoyé dans la boîte d'arrivée : `inbox/<instance>/<dirname>/`, un lot de l'atelier.
+    Dossier Syncthing `galadriel.<instance>.<id>`, en Réception seule, partagé avec ce seul téléphone."""
+
+    __tablename__ = "sync_folder"
+    __table_args__ = (UniqueConstraint("instance_id", "dirname"), {"sqlite_autoincrement": True})
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    instance_id: Mapped[str] = mapped_column(String(32), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("user.id", ondelete="CASCADE"), index=True)
+    device_id: Mapped[str] = mapped_column(ForeignKey("sync_device.device_id", ondelete="CASCADE"), index=True)
+    label: Mapped[str] = mapped_column(String(40))
+    dirname: Mapped[str] = mapped_column(String(120))  # « <identifiant> - <libellé> », figé à la création
+    created_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+class SyncRequestStatus(enum.StrEnum):
+    PENDING = "pending"
+    DONE = "done"
+    FAILED = "failed"  # refusée par la console (instance inconnue, plafond…) ; le détail est dans `error`
+
+
+class SyncRequest(CoreBase):
+    """Demande déposée par une instance (dans la transaction de ce qu'elle change) : la console fait converger
+    Syncthing vers l'état voulu de l'instance, puis la marque traitée. Journal des demandes."""
+
+    __tablename__ = "sync_request"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    instance_id: Mapped[str] = mapped_column(String(32), index=True)
+    kind: Mapped[str] = mapped_column(String(16))  # `sync.requests.KINDS`
+    summary: Mapped[str] = mapped_column(String(200))
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("user.id", ondelete="SET NULL"))
+    status: Mapped[SyncRequestStatus] = mapped_column(enum_type(SyncRequestStatus, "sync_request_status"), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, index=True)
+    done_at: Mapped[datetime | None] = mapped_column(DateTime)
+    error: Mapped[str | None] = mapped_column(String(300))
+
+
+class SyncState(CoreBase):
+    """Ce que la console dit de Syncthing (une seule ligne) : Galadriel n'en connaît ni l'adresse ni la clé, il lit
+    ici si la synchro peut être proposée et l'ID de l'appareil serveur à montrer au téléphone."""
+
+    __tablename__ = "sync_state"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    configured: Mapped[bool] = mapped_column(default=False, server_default=false())  # adresse et clé données
+    server_device_id: Mapped[str | None] = mapped_column(String(63))
+    version: Mapped[str | None] = mapped_column(String(40))
+    error: Mapped[str | None] = mapped_column(String(300))  # Syncthing injoignable, clé refusée…
+    checked_at: Mapped[datetime | None] = mapped_column(DateTime)

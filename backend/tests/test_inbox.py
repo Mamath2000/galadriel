@@ -147,3 +147,18 @@ def test_api(paths, client, settings):
     assert lots[0]["name"] == LOT and lots[0]["pending"][0]["reason"] == "en cours d'écriture"
     assert client.post(f"/api/atelier/inbox/{lots[0]['id']}/open").status_code == 409
     assert client.post("/api/atelier/inbox/0123456789abcdef/open").status_code == 404
+
+
+def test_a_phone_folder_stays_and_hides_once_empty(dirs):
+    """Le dossier d'un téléphone (homelab#471) porte le marqueur de Syncthing : vidé par l'ouverture, il reste en place
+    (Syncthing en a besoin) et disparaît de la liste des lots jusqu'aux prochains scans."""
+    root, _ = dirs
+    phone = fill(root / "alice - Scans", "a.jpg")
+    (phone / ".stfolder").mkdir()
+    inbox = inbox_at(dirs)
+    (lot,) = inbox.lots()
+    assert lot.name == "alice - Scans" and lot.photos == 1
+    inbox.open(lot.id)
+    assert phone.is_dir() and inbox.lots() == []
+    fill(phone, "b.jpg")
+    assert [x.photos for x in inbox.lots()] == [1]

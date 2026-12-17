@@ -12,6 +12,10 @@
 #   GALADRIEL_PUBLIC_URL           adresse de Galadriel vue par les proches (https://…), mise dans les liens des e-mails
 #   SYNCTHING_GUI_PORT=8384        interface de Syncthing, sur le réseau local ; SYNCTHING_CONFIG_DIR : sa configuration
 #
+# Fichier syncthing.env (facultatif, mode 600) : GALADRIEL_SYNCTHING_URL=http://galadriel-syncthing:8384,
+# GALADRIEL_SYNCTHING_API_KEY et STGUIAPIKEY (la même clé), docs/configuration.md#syncthing. Lu par la console et par
+# Syncthing : Galadriel, exposé, ne connaît pas cette clé. Sans lui, la synchro du téléphone n'est pas proposée.
+#
 # Fichier smtp.env (facultatif, mode 600) : le compte qui envoie les e-mails (GALADRIEL_SMTP_HOST, _USER, _PASSWORD, _FROM,
 # docs/configuration.md#e-mails). Lu par la console seulement : Galadriel, exposé, ne connaît pas ce mot de passe. Sans
 # lui, pas d'e-mail : un mot de passe temporaire s'affiche à la création d'un compte.
@@ -60,21 +64,26 @@ services:
     env_file:
       - path: smtp.env
         required: false
+      - path: syncthing.env   # API de Syncthing (homelab#471) : console seulement
+        required: false
     environment:
       TZ: Europe/Paris
       GALADRIEL_PUBLIC_URL: ${GALADRIEL_PUBLIC_URL:-}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/api/health', timeout=4)"]
 
-  # Réception des scans du téléphone (docs/syncthing.md, homelab#401). Ne voit que les boîtes d'arrivée : une ligne de
-  # volume par instance, jamais une bibliothèque. Interface d'administration (8384) : réseau local / VPN seulement ; le
+  # Réception des scans du téléphone (docs/syncthing.md, homelab#401, #471). Ne voit que les boîtes d'arrivée (un seul
+  # volume, GALADRIEL_DATA/inbox), jamais une bibliothèque ; la console le pilote par son API. Interface d'administration (8384) : réseau local / VPN seulement ; le
   # protocole de synchronisation (22000) n'est pas du HTTP, il ne passe pas par NPM. Mettre un mot de passe à la
   # première connexion à l'interface.
   syncthing:
-    image: syncthing/syncthing:latest
+    image: syncthing/syncthing:2
     container_name: galadriel-syncthing
     restart: unless-stopped
     hostname: galadriel-syncthing
+    env_file:
+      - path: syncthing.env   # STGUIAPIKEY : la même clé que la console
+        required: false
     environment:
       TZ: Europe/Paris
       PUID: ${PUID:-99}
@@ -85,5 +94,5 @@ services:
       - "22000:22000/udp"
     volumes:
       - ${SYNCTHING_CONFIG_DIR:-/mnt/user/appdata/galadriel/syncthing}:/var/syncthing/config
-      # une ligne par instance (même dossier que `instances/<id>/inbox` du volume de données de Galadriel) :
-      # - ${GALADRIEL_DATA_DIR:-/mnt/user/galadriel}/instances/<id>/inbox:/var/syncthing/inbox/<id>
+      # les boîtes d'arrivée de toutes les instances (GALADRIEL_DATA/inbox/<id>), et rien d'autre (homelab#471)
+      - ${GALADRIEL_DATA_DIR:-/mnt/user/galadriel}/inbox:/var/syncthing/inbox

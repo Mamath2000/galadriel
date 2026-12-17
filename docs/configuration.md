@@ -20,6 +20,8 @@ la racine des données à `/data`.
 | `GALADRIEL_TRUST_PROXY` | vide | vide | Adresse exacte du proxy inverse de confiance (`X-Forwarded-For`, `X-Forwarded-Proto`) |
 | `GALADRIEL_TRASH_DAYS` | `30` | idem | Jours pendant lesquels une suppression reste restaurable, voir [Historique et corbeille](bibliotheque.md#historique-annulation-et-corbeille) |
 | `GALADRIEL_PUBLIC_URL`, `GALADRIEL_SMTP_*` | vide | vide | Console seulement : envoi des e-mails, voir [E-mails](#e-mails) |
+| `GALADRIEL_SYNCTHING_*` | vide | vide | Console seulement : API de Syncthing, voir [Syncthing](#syncthing) |
+| `GALADRIEL_INBOX_NOTICE_HOUR` | `9` | idem | Heure locale (`TZ`) à partir de laquelle part l'e-mail quotidien des photos en attente (homelab#472) |
 | `GALADRIEL_STATIC` | non défini | `/app/static` | Répertoire du build de l'interface, servi par l'API |
 | `GALADRIEL_CONSOLE_STATIC` | non défini | `/app/static-console` | Répertoire du build de la console, servi par son processus |
 | `GALADRIEL_API` | `http://127.0.0.1:8000` | — | Développement seulement : adresse de l'API pour le proxy de Vite |
@@ -53,6 +55,30 @@ make env-set FILE=galadriel-smtp VARS="GALADRIEL_SMTP_HOST GALADRIEL_SMTP_USER G
 
 Vérifier ensuite dans la console, écran **E-mails** : enregistrer son adresse, puis **Envoyer un e-mail de test**.
 
+## Syncthing
+
+La **console** seule parle à l'API de Syncthing ([Syncthing et téléphone](syncthing.md)) : comme le compte SMTP, sa clé
+n'est jamais dans `GALADRIEL_DATA`, que Galadriel, exposé, lit aussi.
+
+| Variable | Défaut | Rôle |
+|---|---|---|
+| `GALADRIEL_SYNCTHING_URL` | vide | Adresse de l'API vue de la console : `http://galadriel-syncthing:8384` (réseau du compose) |
+| `GALADRIEL_SYNCTHING_API_KEY` | vide | Clé de l'API ; le service `syncthing` reçoit la même (`STGUIAPIKEY`) |
+| `GALADRIEL_SYNCTHING_INBOX` | `/var/syncthing/inbox` | Où Syncthing voit `GALADRIEL_DATA/inbox` |
+
+Sur le serveur, un fichier `syncthing.env` (mode 600) à côté du compose, lu par la console et par Syncthing :
+
+```bash
+# depuis le hub homelab, saisie masquée ; la clé : une chaîne aléatoire d'au moins 32 caractères
+make env-set FILE=galadriel-syncthing VARS="GALADRIEL_SYNCTHING_API_KEY"
+# sur Unraid, syncthing.env contient :
+#   GALADRIEL_SYNCTHING_URL=http://galadriel-syncthing:8384
+#   GALADRIEL_SYNCTHING_API_KEY=<la clé>
+#   STGUIAPIKEY=<la même clé>
+```
+
+Puis `docker compose up -d`, et dans la console, écran **Syncthing** : **Tester et appliquer**.
+
 ## Répertoires
 
 Tout est sous `GALADRIEL_DATA` ([Architecture multi-instance](architecture.md#données)) ; aucun chemin d'instance ne
@@ -62,9 +88,9 @@ se règle à part.
 GALADRIEL_DATA/
   console/core.db              base commune : registre des instances, comptes, sessions, e-mails, gestionnaires et journal de la console
   shared/geonames/             lieux GeoNames : fichiers téléchargés et geonames.db, communs à toutes les instances
+  inbox/<id>/                  boîte d'arrivée de chaque instance (scans bruts : DNG, JPG…), le seul dossier que voit Syncthing
   instances/<id>/
     library/                   bibliothèque de photos, destination des JPEG exportés, indexée par la base
-    inbox/                     boîte d'arrivée (scans bruts : DNG, JPG, HEIC…), alimentée par Syncthing
     atelier/                   atelier d'import : lots en cours, JSON à côté de chaque photo, plan.json
     archive/                   originaux, RAW et JSON des photos exportées ou écartées, jamais modifiés
     state/                     galadriel.db (index de l'instance), miniatures (thumbs/), aperçus, places.json, backups/

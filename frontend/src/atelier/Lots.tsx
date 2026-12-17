@@ -72,7 +72,7 @@ export function Lots() {
       <section className="at-section" aria-labelledby="inbox-t">
         <div className="at-section-head">
           <h2 id="inbox-t">Arrivés dans la boîte d'arrivée</h2>
-          <span>Ouvrir un lot le déplace dans l'atelier.</span>
+          <span>Ouvrir un lot le déplace dans l'atelier. <a href="#/atelier/telephone">Recevoir les scans du téléphone</a></span>
         </div>
         {opened && <OpenReport result={opened.result} lotId={opened.id} onClose={() => setOpened(null)} />}
         {inbox === null ? null : toOpen.length === 0 ? (

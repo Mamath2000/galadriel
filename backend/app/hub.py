@@ -39,11 +39,13 @@ from .auth.service import Accounts, AuthService
 from .backup import FreezeWatcher
 from .config import Settings
 from .db import Database
+from .inbox_notice import InboxNotifier
 from .instance import Instance
 from .instance_app import create_instance_app
 from .library.job import ScanSlots
 from .registry import Registry
 from .shares import Shares
+from .sync.requests import request_reconcile
 
 log = logging.getLogger("galadriel.hub")
 
@@ -73,6 +75,8 @@ class Hub:
         self._share_owner: dict[str, str] = {}  # partage -> instance ; ne change jamais (identifiants aléatoires)
         # Gel pour la sauvegarde (homelab#462) : seulement les instances déjà ouvertes, jamais une réouverture.
         self.freezer = FreezeWatcher(lambda: [served.instance for served in list(self._served.values())])
+        # E-mail quotidien aux propriétaires quand des photos attendent (homelab#472).
+        self.notifier = InboxNotifier(core, lambda: [served.instance for served in list(self._served.values())])
 
     def open_all(self) -> None:
         """Au démarrage : bases migrées et opérations interrompues défaites. Une instance en panne n'empêche pas les
@@ -105,7 +109,7 @@ class Hub:
             return served
 
     def _open(self, instance_id: str) -> Served:
-        base = self.registry.paths(instance_id).state.parent
+        base = self.registry.paths(instance_id).root
         if not base.is_dir():  # disque absent ? ne surtout pas repartir d'une instance vide
             raise FileNotFoundError(f"dossier de l'instance absent : {base}")
         instance = Instance.open(
@@ -119,7 +123,8 @@ class Hub:
             auth = AuthService(
                 self.core,
                 instance_id,
-                forget=self.forget_user,  # un compte supprimé disparaît des partages de toutes les instances
+                # un compte supprimé disparaît des partages de toutes les instances, et de la synchro du téléphone
+                forget=lambda user_id, i=instance_id: self.forget_user(user_id, i),
                 idle_hours=self.settings.session_idle_hours,
                 max_days=self.settings.session_max_days,
             )
@@ -149,12 +154,17 @@ class Hub:
                 return served
         return None
 
-    def forget_user(self, user_id: int) -> None:
+    def forget_user(self, user_id: int, instance_id: str | None = None) -> None:
         for served in self.all():
             served.instance.forget_user(user_id)
+        if instance_id is not None:
+            # ses téléphones et dossiers ont disparu avec le compte (clés étrangères) : la console les retire
+            with self.core.session() as s:
+                request_reconcile(s, instance_id, f"compte n° {user_id} supprimé")
 
     def dispose(self) -> None:
         self.freezer.stop()
+        self.notifier.stop()
         for served in self._served.values():
             served.instance.db.dispose()
         self._served.clear()

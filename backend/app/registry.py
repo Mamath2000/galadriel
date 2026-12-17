@@ -58,6 +58,9 @@ class Registry:
         base = self.instances / instance_id
         if base.exists() and any(base.iterdir()):
             raise RegistryError(f"le dossier {base} existe déjà et n'est pas vide")
+        inbox = self.paths(instance_id).inbox
+        if inbox.exists() and any(inbox.iterdir()):
+            raise RegistryError(f"le dossier {inbox} existe déjà et n'est pas vide")
         record = InstanceRecord(id=instance_id, name=(name or "").strip() or instance_id)
         with self.core.session() as s:
             s.add(record)

@@ -17,7 +17,8 @@ Un groupe PBS par instance, `galadriel-<instance>`, plus `galadriel-core` pour l
 
 | Chemin (relatif à `GALADRIEL_DATA`) | Envoyé | Remarque |
 |---|---|---|
-| `instances/<id>/library/`, `archive/`, `atelier/`, `inbox/` | oui | photos, originaux et RAW, travail de l'atelier, boîte d'arrivée |
+| `instances/<id>/library/`, `archive/`, `atelier/` | oui | photos, originaux et RAW, travail de l'atelier |
+| `inbox/<id>/` | oui, sans gel | boîte d'arrivée, hors du dossier de l'instance (homelab#471) : Syncthing y écrit à tout moment, ses fichiers en cours de réception n'y partent pas |
 | `instances/<id>/state/` | oui, sauf exclusions | instantané `state/snapshot/galadriel.db`, export `state/snapshot/albums-favoris.json`, lieux récents |
 | `state/thumbs/`, `state/library-previews/`, `state/atelier-previews/` | non | se recalculent |
 | `state/galadriel.db` (et `-wal`, `-shm`), `state/backup/` | non | la base vivante : c'est son instantané qui part |
@@ -32,7 +33,7 @@ Dans le conteneur (`docker exec galadriel python -m app.console …`) :
 
 | Commande | Effet |
 |---|---|
-| `instances --json` | chaque instance : `id`, `name`, `group`, `root` (relatif à `GALADRIEL_DATA`), `include`, `exclude` |
+| `instances --json` | chaque instance : `id`, `name`, `group`, `root` (relatif à `GALADRIEL_DATA`), `include`, `exclude`, et `extra` : `[{"path": "inbox/<id>", "exclude": […]}]`, à envoyer en plus (relatif à `GALADRIEL_DATA`) |
 | `backup-prepare --instance <id>` | gèle les écritures de l'instance, puis écrit l'instantané de sa base et l'export JSON ; code 2 si le gel n'est pas accordé dans `--wait` secondes (1800 par défaut) |
 | `backup-release --instance <id>` | dégèle ; à appeler **même si l'envoi a échoué** |
 | `backup-prepare --core` | instantané de la base commune, sans gel |

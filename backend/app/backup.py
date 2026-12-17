@@ -33,7 +33,7 @@ from pathlib import Path
 
 from .db import Database, sqlite_url
 from .db import backup as db_backup
-from .instance import InstancePaths
+from .instance import InstancePaths, inbox_root
 
 log = logging.getLogger("galadriel.backup")
 
@@ -41,7 +41,10 @@ FREEZE_HOURS = 2.0  # échéance d'une demande de gel : au-delà, l'instance se 
 POLL_SECONDS = 1.0
 
 # Ce qui part vers PBS, relatif au dossier de l'instance ; et ce qui se reconstruit, donc n'y part pas.
-INCLUDE = ["library", "archive", "atelier", "inbox", "state"]
+INCLUDE = ["library", "archive", "atelier", "state"]
+# La boîte d'arrivée est hors du dossier de l'instance (`inbox/<id>`, homelab#471) : chemin à part, relatif à
+# `GALADRIEL_DATA`, sans gel (Syncthing y écrit à tout moment) ; ses fichiers en cours de réception n'y partent pas.
+INBOX_EXCLUDE = [".syncthing.*.tmp", "~syncthing~*.tmp", ".stversions"]
 EXCLUDE = [
     "state/thumbs",
     "state/library-previews",
@@ -230,6 +233,7 @@ def describe(instances_root: Path, data_root: Path, records) -> list[dict]:
     out = []
     for r in records:
         base = (instances_root / r.id).relative_to(data_root)
+        inbox = (inbox_root(instances_root) / r.id).relative_to(data_root)
         out.append(
             {
                 "id": r.id,
@@ -239,6 +243,8 @@ def describe(instances_root: Path, data_root: Path, records) -> list[dict]:
                 "root": str(base),
                 "include": INCLUDE,
                 "exclude": EXCLUDE,
+                # en plus de `root` : la boîte d'arrivée de l'instance, relative à GALADRIEL_DATA (homelab#471)
+                "extra": [{"path": str(inbox), "exclude": INBOX_EXCLUDE}],
             }
         )
     return out

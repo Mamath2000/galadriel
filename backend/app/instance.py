@@ -11,6 +11,8 @@ Règle : un chemin de fichier d'une instance se lit dans `InstancePaths`, jamais
 
 from __future__ import annotations
 
+import logging
+import os
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,7 +34,9 @@ class InstancePaths:
     """Arborescence d'une instance. Tous ses chemins de fichiers en dérivent."""
 
     library: Path  # bibliothèque : arborescence de référence, indexée par la base
-    inbox: Path  # boîte d'arrivée : scans et photos du téléphone reçus
+    # Boîte d'arrivée : scans et photos du téléphone reçus. Hors du dossier de l'instance, sous `GALADRIEL_DATA/inbox/`
+    # (homelab#471) : Syncthing monte ce seul parent et ne voit jamais une bibliothèque.
+    inbox: Path
     atelier: Path  # atelier d'import : lots ouverts, JSON par photo, plan des groupes
     archive: Path  # originaux, RAW et JSON après export
     state: Path  # miniatures, aperçus, lieux récents, sauvegardes JSON
@@ -62,13 +66,19 @@ class InstancePaths:
         """Base de l'instance : l'index de sa bibliothèque, ses albums, favoris, partages et journal."""
         return self.state / "galadriel.db"
 
+    @property
+    def root(self) -> Path:
+        """Le dossier de l'instance (`instances/<id>/`) ; la boîte d'arrivée n'y est pas."""
+        return self.state.parent
+
     @classmethod
     def under(cls, instances: Path, instance_id: str) -> InstancePaths:
-        """L'arborescence `instances/<id>/{library,inbox,atelier,archive,state}`."""
+        """L'arborescence `instances/<id>/{library,atelier,archive,state}`, et la boîte d'arrivée `inbox/<id>/` à côté
+        de `instances/` (même racine de données, même système de fichiers : l'ouverture d'un lot reste un lien dur)."""
         base = instances / instance_id
         return cls(
             library=base / "library",
-            inbox=base / "inbox",
+            inbox=inbox_root(instances) / instance_id,
             atelier=base / "atelier",
             archive=base / "archive",
             state=base / "state",
@@ -77,6 +87,30 @@ class InstancePaths:
     def create(self) -> None:
         for d in (self.library, self.inbox, self.atelier, self.archive, self.state):
             d.mkdir(parents=True, exist_ok=True)
+
+    def migrate_inbox(self) -> int:
+        """Reprend l'ancienne boîte d'arrivée `instances/<id>/inbox/` (avant homelab#471) dans la nouvelle, sans jamais
+        écraser : un nom déjà pris reçoit un suffixe ` (n)`. Renvoie le nombre d'éléments déplacés ; rejouable."""
+        old = self.root / "inbox"
+        if not old.is_dir():
+            return 0
+        self.inbox.mkdir(parents=True, exist_ok=True)
+        moved = 0
+        for item in sorted(old.iterdir()):
+            dest, n = self.inbox / item.name, 1
+            while dest.exists() or dest.is_symlink():
+                n += 1
+                stem, suffix = (item.stem, item.suffix) if item.is_file() else (item.name, "")
+                dest = self.inbox / f"{stem} ({n}){suffix}"
+            os.rename(item, dest)
+            moved += 1
+        old.rmdir()
+        return moved
+
+
+def inbox_root(instances: Path) -> Path:
+    """Parent commun des boîtes d'arrivée de toutes les instances : le seul dossier que voit Syncthing."""
+    return instances.parent / "inbox"
 
 
 class Instance:
@@ -132,6 +166,10 @@ class Instance:
         console, Galadriel et une commande peuvent l'ouvrir en même temps)."""
         paths = InstancePaths.under(instances, instance_id)
         paths.create()
+        if moved := paths.migrate_inbox():
+            logging.getLogger("galadriel.instance").info(
+                "instance %s : %d élément(s) repris de l'ancienne boîte d'arrivée", instance_id, moved
+            )
         db = Database(sqlite_url(paths.database), "instance")
         db.upgrade(lock=paths.state / "galadriel.lock")
         return cls(paths, db, id=instance_id, trash_days=trash_days, scan_slots=scan_slots)

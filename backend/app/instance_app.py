@@ -9,13 +9,15 @@ from __future__ import annotations
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 
 from .atelier.api import create_router as atelier_router
+from .auth.api import CurrentUser, guard
 from .auth.api import create_router as users_router
-from .auth.api import guard
 from .auth.service import AuthService
 from .config import Settings
 from .db import Database
+from .db.core import User
 from .errors import install_validation_handler
 from .instance import Instance
 from .library.api import create_router as library_router
@@ -23,6 +25,12 @@ from .library.ops_api import create_router as ops_router
 from .metadata import exiftool_available
 from .shares import Shares
 from .shares import create_router as shares_router
+from .sync.api import create_router as sync_router
+from .sync.requests import SyncSettings
+
+
+class Notifications(BaseModel):
+    inbox: bool
 
 
 def create_instance_app(
@@ -88,6 +96,17 @@ def create_instance_app(
     app.include_router(
         atelier_router(instance.inbox, instance.previews, paths.library, runner, instance.recent_places, geonames=geo)
     )
+
+    # Synchro du téléphone (homelab#471) : état voulu et demandes dans la base commune, appliqués par la console.
+    app.include_router(sync_router(SyncSettings(auth.db, instance.id), db))
+
+    @app.put("/api/account/notifications")
+    def notifications(body: Notifications, user: CurrentUser):
+        """Préférences d'e-mail du compte : photos en attente dans la boîte d'arrivée (propriétaire, homelab#472)."""
+        with auth.db.session() as s:
+            row = s.get(User, user.id)
+            row.notify_inbox = body.inbox
+        return {"inbox": body.inbox}
 
     @app.post("/api/library/scan", status_code=202)
     def start_scan():
