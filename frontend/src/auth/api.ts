@@ -20,6 +20,7 @@ export interface Me {
   activated?: boolean; // faux : invité, n'a pas encore choisi son mot de passe
   created_at: string;
   last_login_at: string | null;
+  notify_inbox?: boolean; // e-mail quotidien des photos en attente (propriétaire, homelab#472)
 }
 
 /** Un compte de l'instance, tel que le voit son propriétaire. */
@@ -87,6 +88,7 @@ export const auth = {
   useLink: (token: string, password: string) => coded<Me>("/api/auth/link/password", json("POST", { token, password })),
   sessions: () => call<SessionInfo[]>("/api/account/sessions"),
   closeSession: (id: string) => coded<{ ok: true }>(`/api/account/sessions/${id}`, { method: "DELETE" }),
+  notifications: (inbox: boolean) => coded<{ inbox: boolean }>("/api/account/notifications", json("PUT", { inbox })),
   users: {
     list: () => call<InstanceAccount[]>("/api/users"),
     create: (body: { username: string; name?: string; email?: string; profile: Profile }) =>

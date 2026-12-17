@@ -15,7 +15,7 @@ import enum
 import re
 from datetime import datetime
 
-from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, false, func
+from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, false, func, true
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 from .base import enum_type, metadata
@@ -67,6 +67,8 @@ class User(CoreBase):
     must_change_password: Mapped[bool] = mapped_column(default=False, server_default=false())
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime)
+    # E-mail quotidien quand des photos attendent dans la boîte d'arrivée (propriétaire, homelab#472).
+    notify_inbox: Mapped[bool] = mapped_column(default=True, server_default=true())
 
     sessions: Mapped[list[AuthSession]] = relationship(back_populates="user", passive_deletes=True)
 

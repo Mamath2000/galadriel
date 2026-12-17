@@ -15,6 +15,7 @@ from datetime import datetime
 INVITE, RESET, SHARE = "invite", "reset", "share"
 PASSWORD_CHANGED, NEW_LOGIN = "password_changed", "new_login"
 BACKUP_FAILED, TEST = "backup_failed", "test"
+INBOX_WAITING = "inbox_waiting"
 
 INVITE_DAYS = 7  # validité d'un lien d'activation
 RESET_HOURS = 1  # validité d'un lien de mot de passe oublié
@@ -124,6 +125,22 @@ def _backup_failed(c: Context) -> Draft:
     )
 
 
+def _inbox_waiting(c: Context) -> Draft:
+    photos, lots = int(c.params.get("photos") or 0), int(c.params.get("lots") or 0)
+    what = "une photo attend" if photos == 1 else f"{photos} photos attendent"
+    where = "" if lots <= 1 else f", réparties en {lots} lots"
+    return Draft(
+        subject="Des photos attendent dans la boîte d'arrivée"
+        if photos != 1
+        else "Une photo attend dans la boîte d'arrivée",
+        title="Des photos à ranger",
+        paragraphs=[f"{what} dans la boîte d'arrivée de la photothèque « {c.instance} »{where}."],
+        button=("Ouvrir l'atelier", f"{c.url}/#/atelier"),
+        footer="Un seul e-mail par jour, et seulement quand de nouvelles photos sont arrivées. Pour ne plus le "
+        "recevoir : Mon compte, dans Galadriel.",
+    )
+
+
 def _test(c: Context) -> Draft:
     return Draft(
         subject="E-mail de test",
@@ -145,6 +162,7 @@ KINDS: dict[str, Callable[[Context], Draft]] = {
     PASSWORD_CHANGED: _password_changed,
     NEW_LOGIN: _new_login,
     BACKUP_FAILED: _backup_failed,
+    INBOX_WAITING: _inbox_waiting,
     TEST: _test,
 }
 

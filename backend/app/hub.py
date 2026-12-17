@@ -39,6 +39,7 @@ from .auth.service import Accounts, AuthService
 from .backup import FreezeWatcher
 from .config import Settings
 from .db import Database
+from .inbox_notice import InboxNotifier
 from .instance import Instance
 from .instance_app import create_instance_app
 from .library.job import ScanSlots
@@ -73,6 +74,8 @@ class Hub:
         self._share_owner: dict[str, str] = {}  # partage -> instance ; ne change jamais (identifiants aléatoires)
         # Gel pour la sauvegarde (homelab#462) : seulement les instances déjà ouvertes, jamais une réouverture.
         self.freezer = FreezeWatcher(lambda: [served.instance for served in list(self._served.values())])
+        # E-mail quotidien aux propriétaires quand des photos attendent (homelab#472).
+        self.notifier = InboxNotifier(core, lambda: [served.instance for served in list(self._served.values())])
 
     def open_all(self) -> None:
         """Au démarrage : bases migrées et opérations interrompues défaites. Une instance en panne n'empêche pas les
@@ -155,6 +158,7 @@ class Hub:
 
     def dispose(self) -> None:
         self.freezer.stop()
+        self.notifier.stop()
         for served in self._served.values():
             served.instance.db.dispose()
         self._served.clear()

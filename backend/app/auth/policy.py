@@ -81,6 +81,9 @@ _add("owner", "POST", "/api/shares/preview")
 _add("owner", "GET,PATCH,DELETE", "/api/shares/{share_id}")
 _add("owner", "POST,DELETE", "/api/shares/{share_id}/secret")
 
+# Préférences d'e-mail du propriétaire : photos en attente dans la boîte d'arrivée (homelab#472).
+_add("owner", "PUT", "/api/account/notifications")
+
 _add("owner", "GET,POST", "/api/users")
 _add("owner", "POST", "/api/users/{user_id}/reset-password", "/api/users/{user_id}/send-link")
 _add("owner", "PATCH,DELETE", "/api/users/{user_id}")

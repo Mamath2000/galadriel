@@ -11,6 +11,7 @@ const KIND: Record<string, string> = {
   password_changed: "Mot de passe changé",
   new_login: "Nouvelle connexion",
   backup_failed: "Alerte de sauvegarde",
+  inbox_waiting: "Photos en attente",
   test: "E-mail de test",
 };
 const SECURITY: Record<string, string> = { ssl: "SSL/TLS", starttls: "STARTTLS", none: "Aucun" };

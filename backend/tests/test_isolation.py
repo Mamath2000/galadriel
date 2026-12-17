@@ -222,6 +222,7 @@ def bodies(w: dict) -> dict[tuple[str, str], dict]:
         ("PUT", "/api/atelier/lots/{lid}/kind"): {"kind": "phone"},
         ("PATCH", "/api/atelier/photos/{uid}"): {"place": "intrus", "geo": {"lat": 1.0, "lon": 1.0}},
         ("POST", "/api/atelier/inbox/{lot_id}/open"): {},
+        ("PUT", "/api/account/notifications"): {"inbox": False},
     }
 
 
@@ -229,8 +230,9 @@ def snapshot(app, world: dict) -> dict:
     """Tout ce qui appartient à une instance : ses fichiers, le contenu de sa base, ses comptes et leurs sessions."""
     inst, name = world["instance"], world["name"]
     files = {
-        str(p.relative_to(inst.paths.state.parent)): hashlib.sha256(p.read_bytes()).hexdigest()
-        for p in sorted(inst.paths.state.parent.rglob("*"))
+        f"{top.name}/{p.relative_to(top)}": hashlib.sha256(p.read_bytes()).hexdigest()
+        for top in (inst.paths.root, inst.paths.inbox)  # la boîte d'arrivée est à part (homelab#471)
+        for p in sorted(top.rglob("*"))
         if p.is_file() and not p.name.startswith("galadriel.")  # la base est comparée par son contenu
     }
     with sqlite3.connect(inst.paths.database) as c:
