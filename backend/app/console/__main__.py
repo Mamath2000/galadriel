@@ -4,7 +4,8 @@
 - `reset-manager <identifiant>` : nouveau mot de passe temporaire d'un gestionnaire, sessions fermées ;
 - `create-instance <id> --owner <compte>` : inscrit l'instance, crée son arborescence, sa base et son propriétaire ;
 - `list` : les instances du registre et leurs comptes ;
-- `reset-password <compte>` : nouveau mot de passe temporaire d'un compte d'instance (récupération), sessions fermées.
+- `reset-password <compte>` : nouveau mot de passe temporaire d'un compte d'instance (secours sans e-mail), sessions
+  fermées.
 
 Sauvegarde PBS, pilotée par Homelab Manager (homelab#462, `app/backup.py`) :
 
@@ -131,9 +132,12 @@ def main(argv: list[str] | None = None) -> int:
                 if registry.get(args.instance) is None:
                     raise RegistryError(f"instance inconnue : {args.instance}")
                 paths = InstancePaths.under(settings.instances, args.instance)
+                idle = not registry.is_open(args.instance)
                 if args.cmd == "backup-prepare":
-                    print(json.dumps(backup.prepare(paths, wait=args.wait, hours=args.hours)))
+                    print(json.dumps(backup.prepare(paths, wait=args.wait, hours=args.hours, idle=idle)))
                 else:
+                    if idle:
+                        backup.Freeze(paths).held.unlink(missing_ok=True)
                     backup.release(paths)
                     print(json.dumps({"released": True}))
             case "create-manager" | "reset-manager":

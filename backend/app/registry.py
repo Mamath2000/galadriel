@@ -68,6 +68,11 @@ class Registry:
         inst.db.dispose()
         return record
 
+    def is_open(self, instance_id: str) -> bool:
+        """Au registre et pas désactivée : servie."""
+        record = self.get(instance_id)
+        return record is not None and record.disabled_at is None
+
     def rename(self, instance_id: str, name: str) -> InstanceRecord:
         """Change le nom affiché ; l'identifiant, lui, est figé."""
         if not name.strip():

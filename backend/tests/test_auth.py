@@ -215,7 +215,7 @@ def test_accounts_stay_in_their_instance(settings):
     for method, url in (
         ("PATCH", f"/api/users/{lucie.id}"),
         ("DELETE", f"/api/users/{lucie.id}"),
-        ("POST", f"/api/users/{lucie.id}/reset-password"),
+        ("POST", f"/api/users/{lucie.id}/send-link"),
     ):
         assert admin_here.request(method, url, json={"name": "x"}).status_code == 404, url
     # identifiant et adresse e-mail sont uniques sur tout le serveur
@@ -439,18 +439,6 @@ def test_changing_a_profile_logs_the_user_out(app):
     uid = target.get("/api/auth/me").json()["id"]
     assert admin.patch(f"/api/users/{uid}", json={"profile": "owner"}).status_code == 200
     assert target.get("/api/auth/me").status_code == 401
-
-
-def test_reset_password_closes_sessions_and_forces_a_change(app):
-    admin = authed(app, "owner")
-    target = authed(app, "reader", "cible")
-    uid = target.get("/api/auth/me").json()["id"]
-    temp = admin.post(f"/api/users/{uid}/reset-password").json()["temporary_password"]
-    assert target.get("/api/auth/me").status_code == 401
-    fresh = TestClient(app)
-    assert login(fresh, "cible", temp).json()["must_change_password"] is True
-    assert fresh.get("/api/library/summary").json()["detail"] == "password_change_required"
-    assert admin.post("/api/users/99999/reset-password").status_code == 404
 
 
 def test_users_list_never_exposes_secrets(app):

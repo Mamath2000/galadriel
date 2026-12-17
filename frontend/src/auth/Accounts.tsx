@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { href } from "../router";
 import { auth, AuthError, authMessage, ROLE_LABEL, type InstanceAccount, type Profile } from "./api";
 import { useAuth } from "./AuthProvider";
-import { ResetChoice } from "./ResetChoice";
+import { SendLink } from "./SendLink";
 import { TempPassword } from "./TempPassword";
 
 const ROLES: { role: Profile; plural: string; what: string }[] = [
@@ -35,7 +35,7 @@ export function Accounts() {
   const [temp, setTemp] = useState<{ username: string; password: string } | null>(null);
   const [told, setTold] = useState<string | null>(null); // e-mail qui vient d'être demandé
   const [editing, setEditing] = useState<number | null>(null);
-  const [confirm, setConfirm] = useState<{ id: number; what: "delete" | "reset" } | null>(null);
+  const [confirm, setConfirm] = useState<number | null>(null); // suppression à confirmer
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(() => {
@@ -106,18 +106,7 @@ export function Accounts() {
                     : <span className="acc-state is-on">Actif</span>}
                 </td>
                 <td className="acts">
-                  {confirm?.id === u.id && confirm.what === "reset" ? (
-                    <ResetChoice account={u} mail={mail} busy={busy} onCancel={() => setConfirm(null)}
-                      onLink={() => run(async () => {
-                        await auth.users.sendLink(u.id);
-                        setTold(`${u.activated ? "Lien" : "Nouvelle invitation"} envoyé${u.activated ? "" : "e"} à ${u.email}.`);
-                        setConfirm(null);
-                      })}
-                      onTemporary={() => run(async () => {
-                        setTemp({ username: u.username, password: (await auth.users.resetPassword(u.id)).temporary_password });
-                        setConfirm(null);
-                      })} />
-                  ) : confirm?.id === u.id ? (
+                  {confirm === u.id ? (
                     <>
                       <span className="hint">Supprimer ce compte ?</span>
                       <button className="btn small danger" disabled={busy} onClick={() => run(async () => {
@@ -129,8 +118,11 @@ export function Accounts() {
                   ) : (
                     <>
                       <button className="btn small" onClick={() => setEditing(u.id)}>Modifier</button>
-                      <button className="btn small" onClick={() => setConfirm({ id: u.id, what: "reset" })}>Réinitialiser</button>
-                      {u.id !== me.id && <button className="btn small danger" onClick={() => setConfirm({ id: u.id, what: "delete" })}>Supprimer</button>}
+                      <SendLink account={u} mail={mail} busy={busy} onSend={() => run(async () => {
+                        await auth.users.sendLink(u.id);
+                        setTold(`${u.activated ? "Lien de connexion envoyé" : "Nouvelle invitation envoyée"} à ${u.email}.`);
+                      })} />
+                      {u.id !== me.id && <button className="btn small danger" onClick={() => setConfirm(u.id)}>Supprimer</button>}
                     </>
                   )}
                 </td>

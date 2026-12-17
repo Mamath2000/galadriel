@@ -50,6 +50,16 @@ class Accounts(SessionService):
         # révélerait que l'adresse est connue.
         self._asked = FailureLimiter(free=3, base_delay=3600, max_delay=3600, window=3600)
 
+    @staticmethod
+    def _disabled(s, instance_id: str) -> bool:
+        record = s.get(InstanceRecord, instance_id)
+        return record is not None and record.disabled_at is not None
+
+    def _check_open(self, user: User) -> None:
+        with self.db.session() as s:
+            if self._disabled(s, user.instance_id):
+                raise AuthError("instance_disabled", 403)
+
     def _password_set(self, s, user: User, *, announce: bool) -> None:
         links.revoke(s, user.id)
         if announce:
@@ -100,7 +110,7 @@ class Accounts(SessionService):
         self._asked.fail(address)
         with self.db.session() as s:
             user = s.scalar(select(User).where(User.email == address))
-            if user is not None:
+            if user is not None and not self._disabled(s, user.instance_id):
                 enqueue(s, RESET if user.password_hash else INVITE, user)
 
     def link_info(self, token: str) -> dict:
@@ -110,6 +120,8 @@ class Accounts(SessionService):
             if user is None:
                 raise AuthError("invalid_link", 403)
             record = s.get(InstanceRecord, user.instance_id)
+            if self._disabled(s, user.instance_id):
+                raise AuthError("instance_disabled", 403)
             return {
                 "activated": user.password_hash is not None,
                 "username": user.username,
@@ -126,6 +138,8 @@ class Accounts(SessionService):
             user = links.find(s, token, now)
             if user is None:
                 raise AuthError("invalid_link", 403)
+            if self._disabled(s, user.instance_id):
+                raise AuthError("instance_disabled", 403)
             problem = password_problem(password, user.username)
             if problem:
                 raise AuthError(problem, 422)
@@ -238,6 +252,8 @@ class AuthService(Accounts):
         de passe actuel reste valable tant que le lien n'a pas servi."""
         with self.db.session() as s:
             user = self._mine(s, user_id)
+            if self._disabled(s, user.instance_id):
+                raise AuthError("instance_disabled", 409)
             if not user.email:
                 raise AuthError("no_email", 409)
             if not enqueue(s, RESET if user.password_hash else INVITE, user):

@@ -24,7 +24,7 @@ import shutil
 import threading
 import time
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, Request
@@ -62,6 +62,7 @@ class Served:
     auth: AuthService
     shares: Shares
     app: FastAPI
+    created_at: datetime  # de l'enregistrement : un identifiant supprimé puis recréé est une autre instance
 
 
 class Hub:
@@ -76,7 +77,10 @@ class Hub:
         # Gel pour la sauvegarde (homelab#462) : seulement les instances déjà ouvertes, jamais une réouverture.
         self.freezer = FreezeWatcher(lambda: [served.instance for served in list(self._served.values())])
         # E-mail quotidien aux propriétaires quand des photos attendent (homelab#472).
-        self.notifier = InboxNotifier(core, lambda: [served.instance for served in list(self._served.values())])
+        self.notifier = InboxNotifier(
+            core,
+            lambda: [s.instance for i, s in list(self._served.items()) if self.registry.is_open(i)],
+        )
 
     def open_all(self) -> None:
         """Au démarrage : bases migrées et opérations interrompues défaites. Une instance en panne n'empêche pas les
@@ -85,21 +89,25 @@ class Hub:
             self.get(item.id)
 
     def get(self, instance_id: str) -> Served | None:
-        """L'instance, ouverte au besoin (la console peut en créer à tout moment) ; None si elle est inconnue ou en
-        panne."""
+        """L'instance, ouverte au besoin (la console peut en créer à tout moment) ; None si elle est inconnue,
+        désactivée ou en panne. Le registre est relu à chaque fois : la console agit sans redémarrage."""
+        record = self.registry.get(instance_id)
+        if record is None or record.disabled_at is not None:
+            self._close(instance_id)
+            return None
         served = self._served.get(instance_id)
         if served is not None:
-            return served
+            if served.created_at == record.created_at:
+                return served
+            self._close(instance_id)
         with self._opening:
             served = self._served.get(instance_id)
             if served is not None:
                 return served
             if time.monotonic() - self._failed.get(instance_id, float("-inf")) < RETRY_AFTER:
                 return None
-            if self.registry.get(instance_id) is None:
-                return None
             try:
-                served = self._open(instance_id)
+                served = self._open(instance_id, record.created_at)
             except Exception:  # noqa: BLE001 - base illisible, disque absent… : les autres instances continuent
                 log.exception("instance %r en panne : elle ne peut pas être ouverte", instance_id)
                 self._failed[instance_id] = time.monotonic()
@@ -108,7 +116,13 @@ class Hub:
             self._served[instance_id] = served
             return served
 
-    def _open(self, instance_id: str) -> Served:
+    def _close(self, instance_id: str) -> None:
+        with self._opening:
+            served = self._served.pop(instance_id, None)
+        if served is not None:
+            served.instance.db.dispose()
+
+    def _open(self, instance_id: str, created_at: datetime) -> Served:
         base = self.registry.paths(instance_id).root
         if not base.is_dir():  # disque absent ? ne surtout pas repartir d'une instance vide
             raise FileNotFoundError(f"dossier de l'instance absent : {base}")
@@ -133,7 +147,7 @@ class Hub:
         except BaseException:
             instance.db.dispose()
             raise
-        return Served(instance, auth, shares, app)
+        return Served(instance, auth, shares, app, created_at)
 
     def all(self) -> list[Served]:
         """Les instances du registre qui peuvent servir."""

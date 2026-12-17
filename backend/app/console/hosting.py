@@ -1,4 +1,6 @@
-"""Ce que la console fait des instances : les créer avec leur propriétaire, les renommer, voir leur occupation.
+"""Ce que la console fait des instances : les créer avec leur propriétaire, les renommer, corriger le nom et
+l'adresse des propriétaires, les désactiver, les supprimer, voir leur occupation. Une suppression met les fichiers de
+côté (`GALADRIEL_DATA/deleted/`), elle n'efface rien.
 
 Des tailles et des nombres, jamais les photos : ni nom de fichier, ni dossier, ni image ne sortent d'ici. Chaque action
 est inscrite au journal de la console (`console_event`).
@@ -15,18 +17,22 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.exc import SQLAlchemyError
 
-from ..auth.service import AuthError, AuthService
+from ..auth.service import AuthError, AuthService, clean_email
 from ..auth.sessions import utcnow
+from ..backup import Freeze
 from ..config import Settings
 from ..db import Database, sqlite_url
-from ..db.core import ConsoleEvent, InstanceRecord, User, UserProfile
-from ..db.models import Photo
+from ..db.core import AuthSession, ConsoleEvent, InstanceRecord, SyncInstance, User, UserProfile
+from ..db.models import Photo, ShareUser
+from ..images import is_supported
 from ..instance import InstancePaths, inbox_root
+from ..mail.queue import mail_enabled
 from ..mail.sender import Mailer
-from ..registry import Registry
+from ..registry import Registry, RegistryError
+from ..sync.requests import request_reconcile
 
 log = logging.getLogger("galadriel.console")
 
@@ -49,6 +55,11 @@ def tree_size(root: Path) -> int:
         except OSError:
             continue
     return total
+
+
+def image_count(roots: list[Path]) -> int:
+    """Fichiers d'images présents, indexés ou non (boîte d'arrivée, atelier, archive, corbeille)."""
+    return sum(is_supported(Path(f)) for root in roots for _, _, files in os.walk(root) for f in files)
 
 
 def photo_count(paths: InstancePaths) -> int | None:
@@ -97,6 +108,10 @@ class Usage:
                 self._thread = threading.Thread(target=self._measure, args=(stale,), name="console-usage", daemon=True)
                 self._thread.start()
             return known
+
+    def forget(self, instance_id: str) -> None:
+        with self._lock:
+            self._measures.pop(instance_id, None)
 
     def _measure(self, ids: list[str]) -> None:
         for i in ids:
@@ -175,10 +190,37 @@ class Hosting:
             raise AuthError("user_not_found", 404)
         return user
 
-    def reset_owner(self, instance_id: str, user_id: int, *, by: str | None = None) -> tuple[User, str]:
-        """Nouveau mot de passe temporaire pour un propriétaire."""
-        user = self._owner(instance_id, user_id)
-        return user, self.reset_account(user, by=by)
+    def _record_of(self, instance_id: str) -> InstanceRecord:
+        record = self.registry.get(instance_id)
+        if record is None:
+            raise RegistryError(f"instance inconnue : {instance_id!r}", 404)
+        return record
+
+    def update_owner(
+        self, instance_id: str, user_id: int, *, name: str | None, email: str | None, by: str | None = None
+    ) -> tuple[User, bool]:
+        """Nom et adresse d'un propriétaire, jamais son identifiant. Renvoie aussi vrai si une nouvelle invitation est
+        partie : changer l'adresse d'un compte pas encore activé annule la précédente."""
+        before = self._owner(instance_id, user_id)
+        address = before.email if email is None else clean_email(email)
+        if before.password_hash is None and not address:
+            raise AuthError("email_required", 409)  # sans adresse, ce compte ne pourrait plus jamais s'ouvrir
+        auth = AuthService(self.core, instance_id)
+        try:
+            user = auth.update_user(user_id, name=name, email=email, acting=before)
+        except AuthError as e:
+            # « à quelqu'un d'une autre instance, faites un partage » ne concerne pas le gestionnaire
+            raise (AuthError("email_taken", 409) if e.code == "email_elsewhere" else e) from None
+        changed = [w for w, x in (("nom", user.name != before.name), ("adresse", user.email != before.email)) if x]
+        if changed:
+            summary = f"{' et '.join(changed).capitalize()} du compte {user.username} modifié"
+            self.record(by, "owner_updated", instance_id, summary)
+        invited = False
+        if user.password_hash is None and user.email != before.email:
+            if self._record_of(instance_id).disabled_at is None and mail_enabled(self.core):
+                self.send_owner_link(instance_id, user_id, by=by)
+                invited = True
+        return user, invited
 
     def send_owner_link(self, instance_id: str, user_id: int, *, by: str | None = None) -> User:
         """Envoie à un propriétaire un lien pour choisir son mot de passe, ou une nouvelle invitation."""
@@ -187,6 +229,87 @@ class Hosting:
         self.record(by, "link_sent", instance_id, f"{what} à {user.username}")
         self._wake()
         return user
+
+    def set_disabled(self, instance_id: str, disabled: bool, *, by: str | None = None) -> None:
+        """Désactive (sessions fermées, plus de connexion, partages ni synchro) ou réactive. Les fichiers restent."""
+        with self.core.session() as s:
+            record = s.get(InstanceRecord, instance_id)
+            if record is None:
+                raise RegistryError(f"instance inconnue : {instance_id!r}", 404)
+            if (record.disabled_at is not None) == disabled:
+                return
+            record.disabled_at = utcnow() if disabled else None
+            if disabled:
+                users = select(User.id).where(User.instance_id == instance_id)
+                s.execute(delete(AuthSession).where(AuthSession.user_id.in_(users)))
+            name = record.name
+            what = "désactivée" if disabled else "réactivée"
+            request_reconcile(s, instance_id, f"instance {what}")
+        kind = "instance_disabled" if disabled else "instance_enabled"
+        self.record(by, kind, instance_id, f"Instance « {name} » {what}")
+
+    def content(self, instance_id: str) -> dict:
+        """Ce qu'une suppression mettrait de côté : des nombres seulement."""
+        self._record_of(instance_id)
+        paths = self.registry.paths(instance_id)
+        return {"files": image_count([paths.library, paths.inbox, paths.atelier, paths.archive])}
+
+    def delete_instance(self, instance_id: str, confirm: str, *, by: str | None = None) -> Path:
+        """Retire une instance désactivée et ses comptes du registre. Ses dossiers sont déplacés, jamais effacés, dans
+        le dossier renvoyé. Avec des photos, `confirm` doit reprendre l'identifiant."""
+        record = self._record_of(instance_id)
+        if record.disabled_at is None:
+            raise AuthError("instance_not_disabled", 409)
+        paths = self.registry.paths(instance_id)
+        if Freeze(paths).requested():
+            raise AuthError("backup_in_progress", 409)
+        files = self.content(instance_id)["files"]
+        if files and confirm != instance_id:
+            raise AuthError("confirmation_required", 409)
+
+        aside = self.data / "deleted" / f"{instance_id}-{utcnow():%Y%m%d-%H%M%S}"
+        aside.mkdir(parents=True)
+        moved: list[tuple[Path, Path]] = []
+        try:
+            for source, name in ((paths.root, "instance"), (paths.inbox, "inbox")):
+                if source.is_dir():
+                    os.rename(source, aside / name)
+                    moved.append((source, aside / name))
+            with self.core.session() as s:
+                users = list(s.scalars(select(User.id).where(User.instance_id == instance_id)))
+                s.execute(delete(SyncInstance).where(SyncInstance.instance_id == instance_id))
+                s.execute(delete(User).where(User.instance_id == instance_id))
+                s.execute(delete(InstanceRecord).where(InstanceRecord.id == instance_id))
+                request_reconcile(s, instance_id, "instance supprimée")
+        except BaseException:
+            for source, target in reversed(moved):
+                os.rename(target, source)
+            aside.rmdir()
+            raise
+        self.usage.forget(instance_id)
+        self._forget_users(users)
+        self.record(
+            by,
+            "instance_deleted",
+            instance_id,
+            f"Instance « {record.name} » supprimée ({files} fichier(s) d'images mis de côté dans deleted/{aside.name})",
+        )
+        return aside
+
+    def _forget_users(self, users: list[int]) -> None:
+        """Les comptes supprimés disparaissent des partages des autres instances."""
+        for other in self.registry.list():
+            database = self.registry.paths(other.id).database
+            if not users or not database.is_file():
+                continue
+            db = Database(sqlite_url(database), "instance")
+            try:
+                with db.session() as s:
+                    s.execute(delete(ShareUser).where(ShareUser.user_id.in_(users)))
+            except SQLAlchemyError:  # sans gravité : un numéro de compte n'est jamais réattribué
+                log.warning("partages non nettoyés : %s", database, exc_info=True)
+            finally:
+                db.dispose()
 
     def reset_account(self, user: User, *, by: str | None = None) -> str:
         password = AuthService(self.core, user.instance_id).reset_password(user.id)
@@ -209,6 +332,7 @@ class Hosting:
                     "id": r.id,
                     "name": r.name,
                     "created_at": r.created_at,
+                    "disabled": r.disabled_at is not None,
                     "owners": [owner_dto(u) for u in owners.get(r.id, [])],
                     "accounts": accounts.get(r.id, 0),
                     "photos": photo_count(self.registry.paths(r.id)),

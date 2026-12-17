@@ -75,6 +75,9 @@ class SessionService:
         """Appelé, dans la même transaction, quand un mot de passe est défini. `announce` : par la personne elle-même,
         à la place d'un autre qu'elle avait choisi."""
 
+    def _check_open(self, user: Any) -> None:
+        """Lève si le compte ne peut pas ouvrir de session (instance désactivée)."""
+
     def _mine(self, s, user_id: int):
         user = s.scalar(select(self.Account).where(self.Account.id == user_id, *self._scope()))
         if user is None:
@@ -220,6 +223,7 @@ class SessionService:
             log.warning("connexion refusée : compte %r depuis %s", account, ip)
             raise AuthError("invalid_credentials", 401)
         self.limits.succeeded(account, ip)
+        self._check_open(user)  # après le mot de passe : ne renseigne que la personne elle-même
         with self.db.session() as s:
             s.get(self.Account, user.id).last_login_at = self.now()
         return user, self.open_session(user, ip, user_agent)

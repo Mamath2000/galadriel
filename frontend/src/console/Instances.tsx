@@ -1,20 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { authMessage } from "../auth/api";
 import { useAuth } from "../auth/AuthProvider";
-import { ResetChoice } from "../auth/ResetChoice";
+import { SendLink } from "../auth/SendLink";
 import { TempPassword } from "../auth/TempPassword";
 import { hosting, type InstanceInfo, type Overview, type Owner } from "./api";
+import { DeletePanel } from "./DeletePanel";
+import { EditForm } from "./EditForm";
 import { bytes, count, when } from "./format";
 import { InstanceForm } from "./InstanceForm";
 
 type Secret = { username: string; password: string };
+/** Panneau latéral ouvert. */
+type Panel = { kind: "create" } | { kind: "edit" | "delete"; id: string };
 
 /** Les instances du serveur : propriétaire, comptes, nombre de photos, occupation (maquette 16, homelab#469). */
 export function Instances() {
   const { mail } = useAuth();
   const [data, setData] = useState<Overview | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [creating, setCreating] = useState(false);
+  const [panel, setPanel] = useState<Panel | null>(null);
   const [secret, setSecret] = useState<Secret | null>(null);
   const [told, setTold] = useState<string | null>(null); // ce qui vient d'être fait
 
@@ -29,7 +33,7 @@ export function Instances() {
   useEffect(() => {
     if (!data || offered.current) return;
     offered.current = true;
-    if (data.instances.length === 0) setCreating(true);
+    if (data.instances.length === 0) setPanel({ kind: "create" });
   }, [data]);
   // l'occupation se mesure en tâche de fond sur le serveur : on revient la chercher
   useEffect(() => {
@@ -48,6 +52,14 @@ export function Instances() {
       setError(authMessage(e));
     }
   };
+
+  const done = (message: string) => {
+    setPanel(null);
+    setError(null);
+    setTold(message);
+    void load();
+  };
+  const chosen = panel && panel.kind !== "create" ? data?.instances.find((x) => x.id === panel.id) : undefined;
 
   const used = data?.instances.reduce((n, i) => n + (i.size ?? 0), 0) ?? 0;
   return (
@@ -71,7 +83,7 @@ export function Instances() {
         <section className="cs-panel cs-list" aria-label="Liste des instances">
           <div className="cs-panel-head">
             <span>Le gestionnaire voit des tailles et des nombres, jamais les photos.</span>
-            <button className="btn primary" onClick={() => setCreating(true)} disabled={creating}>Nouvelle instance</button>
+            <button className="btn primary" onClick={() => setPanel({ kind: "create" })} disabled={panel?.kind === "create"}>Nouvelle instance</button>
           </div>
           <div className="cs-scroll">
             <table className="acc-table cs-table">
@@ -92,18 +104,14 @@ export function Instances() {
                     key={i.id}
                     instance={i}
                     total={data.disk.total}
-                    onRename={(name) => act(async () => void (await hosting.rename(i.id, name)))}
                     mail={mail}
+                    onEdit={() => setPanel({ kind: "edit", id: i.id })}
+                    onDelete={() => setPanel({ kind: "delete", id: i.id })}
+                    onDisable={(disabled) => act(async () => void (await hosting.update(i.id, { disabled })))}
                     onLink={(o) =>
                       act(async () => {
                         await hosting.sendLink(i.id, o.id);
-                        setTold(`${o.activated ? "Lien de mot de passe envoyé" : "Nouvelle invitation envoyée"} à ${o.email}.`);
-                      })
-                    }
-                    onReset={(o) =>
-                      act(async () => {
-                        const r = await hosting.resetOwner(i.id, o.id);
-                        setSecret({ username: r.username, password: r.temporary_password });
+                        setTold(`${o.activated ? "Lien de connexion envoyé" : "Nouvelle invitation envoyée"} à ${o.email}.`);
                       })
                     }
                   />
@@ -115,12 +123,18 @@ export function Instances() {
             </table>
           </div>
         </section>
-        {creating && (
+        {chosen && panel?.kind === "edit" && (
+          <EditForm key={chosen.id} instance={chosen} onClose={() => setPanel(null)} onSaved={done} />
+        )}
+        {chosen && panel?.kind === "delete" && (
+          <DeletePanel key={chosen.id} instance={chosen} onClose={() => setPanel(null)} onDeleted={done} />
+        )}
+        {panel?.kind === "create" && (
           <InstanceForm
             mail={mail}
-            onClose={() => setCreating(false)}
+            onClose={() => setPanel(null)}
             onCreated={(created) => {
-              setCreating(false);
+              setPanel(null);
               setError(null);
               const { owner, temporary_password: password } = created;
               setSecret(password === null ? null : { username: owner.username, password });
@@ -144,20 +158,19 @@ interface RowProps {
   total: number;
   mail: boolean;
   onLink: (owner: Owner) => Promise<void>;
-  onRename: (name: string) => Promise<void>;
-  onReset: (owner: Owner) => Promise<void>;
+  onEdit: () => void;
+  onDisable: (disabled: boolean) => Promise<void>;
+  onDelete: () => void;
 }
 
-function Row({ instance: i, total, mail, onRename, onLink, onReset }: RowProps) {
-  const [name, setName] = useState<string | null>(null); // en cours de renommage
-  const [reset, setReset] = useState<Owner | null>(null); // réinitialisation à confirmer
+function Row({ instance: i, total, mail, onLink, onEdit, onDisable, onDelete }: RowProps) {
+  const [confirming, setConfirming] = useState(false); // désactivation à confirmer
   const [busy, setBusy] = useState(false);
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
     await fn();
     setBusy(false);
-    setName(null);
-    setReset(null);
+    setConfirming(false);
   };
   // le propriétaire s'est-il déjà connecté ?
   const active = i.owners.some((o) => o.last_login_at);
@@ -165,19 +178,13 @@ function Row({ instance: i, total, mail, onRename, onLink, onReset }: RowProps) 
   return (
     <tr>
       <td>
-        {name === null ? (
-          <div className="cs-name">
-            <span className="cs-initial" aria-hidden="true">{i.name[0]?.toUpperCase()}</span>
-            <div>
-              <div className="who">{i.name}</div>
-              <div className="hint">{i.id} · créée le {when(i.created_at)}</div>
-            </div>
+        <div className="cs-name">
+          <span className="cs-initial" aria-hidden="true">{i.name[0]?.toUpperCase()}</span>
+          <div>
+            <div className="who">{i.name}</div>
+            <div className="hint">{i.id} · créée le {when(i.created_at)}</div>
           </div>
-        ) : (
-          <form id={`rename-${i.id}`} onSubmit={(e) => { e.preventDefault(); void run(() => onRename(name)); }}>
-            <input aria-label="Nom de l'instance" value={name} onChange={(e) => setName(e.target.value)} maxLength={120} autoFocus required />
-          </form>
-        )}
+        </div>
       </td>
       <td>
         {i.owners.map((o) => (
@@ -201,29 +208,37 @@ function Row({ instance: i, total, mail, onRename, onLink, onReset }: RowProps) 
         )}
       </td>
       <td>
-        <span className={`acc-badge ${active ? "cs-ok" : "is-admin"}`}>
-          {active ? "Active" : i.owners.some((o) => !o.activated) ? "Invitation en attente" : "Jamais connecté"}
-        </span>
+        {i.disabled ? (
+          <span className="acc-badge is-warn">Désactivée</span>
+        ) : (
+          <span className={`acc-badge ${active ? "cs-ok" : "is-admin"}`}>
+            {active ? "Active" : i.owners.some((o) => !o.activated) ? "Invitation en attente" : "Jamais connecté"}
+          </span>
+        )}
       </td>
       <td className="acts">
-        {/* `key` : sans elle, React garde le bouton « Renommer » et en fait le bouton d'envoi pendant son propre clic, qui
-            soumet alors l'ancien nom */}
-        {name !== null ? (
+        {confirming ? (
           <>
-            <button key="save" className="btn small primary" type="submit" form={`rename-${i.id}`} disabled={busy || !name.trim()}>Enregistrer</button>
-            <button className="btn small" onClick={() => setName(null)}>Annuler</button>
+            <span className="hint">Désactiver ? Ses comptes sont déconnectés ; les photos restent.</span>
+            <button type="button" className="btn small danger" disabled={busy} onClick={() => run(() => onDisable(true))}>Oui</button>
+            <button type="button" className="btn small" onClick={() => setConfirming(false)}>Non</button>
           </>
-        ) : reset ? (
-          <ResetChoice account={reset} mail={mail} busy={busy} onCancel={() => setReset(null)}
-            onLink={() => run(() => onLink(reset))} onTemporary={() => run(() => onReset(reset))} />
         ) : (
           <>
-            <button key="rename" type="button" className="btn small" onClick={() => setName(i.name)}>Renommer</button>
-            {i.owners.map((o) => (
-              <button key={o.id} className="btn small" onClick={() => setReset(o)}>
-                Réinitialiser {i.owners.length > 1 ? o.username : "le mot de passe"}
-              </button>
-            ))}
+            <button type="button" className="btn small" onClick={onEdit}>Modifier</button>
+            {i.disabled ? (
+              <>
+                <button type="button" className="btn small" disabled={busy} onClick={() => run(() => onDisable(false))}>Réactiver</button>
+                <button type="button" className="btn small danger" onClick={onDelete}>Supprimer</button>
+              </>
+            ) : (
+              <>
+                {i.owners.map((o) => (
+                  <SendLink key={o.id} account={o} mail={mail} busy={busy} named={i.owners.length > 1} onSend={() => run(() => onLink(o))} />
+                ))}
+                <button type="button" className="btn small" onClick={() => setConfirming(true)}>Désactiver</button>
+              </>
+            )}
           </>
         )}
       </td>

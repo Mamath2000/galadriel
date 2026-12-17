@@ -36,6 +36,8 @@ class InstanceRecord(CoreBase):
     id: Mapped[str] = mapped_column(String(32), primary_key=True)  # figé à la création
     name: Mapped[str] = mapped_column(String(120))  # nom affiché, modifiable
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.current_timestamp())
+    # Désactivée par la console (UTC) : ni connexion, ni partages, ni synchro ; ses fichiers ne bougent pas.
+    disabled_at: Mapped[datetime | None] = mapped_column(DateTime)
 
 
 class UserProfile(enum.StrEnum):

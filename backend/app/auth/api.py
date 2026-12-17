@@ -400,14 +400,6 @@ def create_router(auth: AuthService) -> APIRouter:
             raise http_error(e) from None
         return {"ok": True}
 
-    @router.post("/api/users/{user_id}/reset-password")
-    def reset_password(user_id: int):
-        try:
-            password = auth.reset_password(user_id)
-        except AuthError as e:
-            raise http_error(e) from None
-        return {"temporary_password": password}
-
     @router.post("/api/users/{user_id}/send-link")
     def send_link(user_id: int):
         """Lien pour choisir un mot de passe, ou nouvelle invitation ; le mot de passe actuel reste valable."""

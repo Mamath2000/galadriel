@@ -306,7 +306,6 @@ def test_accounts_shares_and_sessions_of_another_instance_do_not_exist(twins):
         ("GET", f"/api/shares/{share}"),
         ("DELETE", f"/api/shares/{share}"),
         ("DELETE", f"/api/users/{user}"),
-        ("POST", f"/api/users/{user}/reset-password"),
         ("POST", f"/api/users/{user}/send-link"),
         ("DELETE", f"/api/account/sessions/{a['params']['session_id']}"),
     ):

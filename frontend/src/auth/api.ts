@@ -96,7 +96,6 @@ export const auth = {
     update: (id: number, body: { username?: string; name?: string; email?: string; profile?: Profile }) =>
       coded<Me>(`/api/users/${id}`, json("PATCH", body)),
     remove: (id: number) => coded<{ ok: true }>(`/api/users/${id}`, { method: "DELETE" }),
-    resetPassword: (id: number) => coded<{ temporary_password: string }>(`/api/users/${id}/reset-password`, { method: "POST" }),
     sendLink: (id: number) => coded<Me>(`/api/users/${id}/send-link`, { method: "POST" }),
   },
 };
@@ -121,6 +120,11 @@ const MESSAGES: Record<string, string> = {
   cannot_delete_self: "Vous ne pouvez pas supprimer votre propre compte.",
   user_not_found: "Compte introuvable.",
   session_not_found: "Session introuvable.",
+  instance_disabled: "Cette photothèque est désactivée : voyez avec la personne qui gère le serveur.",
+  email_required: "Ce compte n'est pas encore activé : il lui faut une adresse e-mail.",
+  instance_not_disabled: "Désactivez l'instance avant de la supprimer.",
+  confirmation_required: "Recopiez l'identifiant de l'instance pour confirmer.",
+  backup_in_progress: "Une sauvegarde de cette instance est en cours : réessayez plus tard.",
   setup_done: "Un gestionnaire existe déjà : connectez-vous.",
   forbidden: "Action non autorisée pour votre rôle.",
   unauthorized: "Session expirée : reconnectez-vous.",

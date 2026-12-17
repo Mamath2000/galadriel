@@ -43,7 +43,7 @@ invitée (`409 email_elsewhere`) : l'écran propose un partage à la place.
 |---|---|
 | `GET` / `POST /api/users` | Lister / créer : `{"username", "name"?, "email"?, "profile"?}`, `profile` valant `reader` par défaut |
 | `PATCH` / `DELETE /api/users/{id}` | Modifier (dont le rôle, champ `profile`) / supprimer |
-| `POST /api/users/{id}/reset-password`, `…/send-link` | Mot de passe temporaire / lien par e-mail |
+| `POST /api/users/{id}/send-link` | Lien de connexion à usage unique par e-mail |
 
 ## Partages
 
@@ -111,13 +111,14 @@ docker compose exec console python -m app.console create-manager mathieu   # ou 
 | Action | Effet |
 |---|---|
 | **Nouvelle instance** | Nom, identifiant (proposé d'après le nom, **figé** ensuite : c'est le nom du dossier), propriétaire. Crée l'arborescence, la base et le compte propriétaire, puis l'invite par e-mail s'il a une adresse et que l'envoi est réglé ; sinon affiche son mot de passe temporaire une seule fois. Un refus ne laisse rien derrière lui |
-| **Renommer** | Change le nom affiché, jamais l'identifiant |
-| **Réinitialiser le mot de passe** | Au choix, un [lien par e-mail](#e-mails) ou un mot de passe temporaire pour un propriétaire (ce dernier ferme ses sessions). Les autres comptes sont l'affaire du propriétaire |
+| **Modifier** | Nom de l'instance, nom et adresse e-mail des propriétaires. Les identifiants (instance, compte) ne changent jamais. Changer l'adresse annule les liens déjà envoyés, et renvoie l'invitation d'un compte pas encore activé |
+| **Envoyer un lien de connexion** | [Lien à usage unique par e-mail](#e-mails) à un propriétaire : il choisit un mot de passe et se trouve connecté. Il faut l'envoi des e-mails réglé et une adresse ; sinon, `reset-password` en ligne de commande. Les autres comptes sont l'affaire du propriétaire |
+| **Désactiver** / **Réactiver** | Sessions fermées, connexion refusée, partages injoignables, synchro du téléphone retirée. Les fichiers ne bougent pas |
+| **Supprimer** | Instance désactivée seulement. Alerte si elle contient des photos, à confirmer en recopiant son identifiant. Comptes supprimés ; les dossiers sont **déplacés** dans `GALADRIEL_DATA/deleted/<id>-<date>/`, jamais effacés (à vider à la main) |
 
 La liste donne le propriétaire, le nombre de comptes et de photos, et l'occupation du disque, mesurée en tâche de fond et
 gardée 10 minutes. **Le gestionnaire voit des tailles et des nombres, jamais les photos** ni un nom de fichier. Les actions
-sont inscrites au **Journal** de la console (table `console_event`), sans aucun secret. La console ne supprime pas
-d'instance.
+sont inscrites au **Journal** de la console (table `console_event`), sans aucun secret.
 
 Une instance créée ici est servie aussitôt par Galadriel : son propriétaire se connecte sans redémarrage.
 
@@ -127,7 +128,10 @@ Une instance créée ici est servie aussitôt par Galadriel : son propriétaire 
 | `GET /api/instances` | Instances, propriétaires, nombres, occupation, espace du disque |
 | `POST /api/instances` | `{"id", "name", "owner", "owner_name"?, "email"?}` ; renvoie le mot de passe temporaire du propriétaire, ou `null` s'il est invité par e-mail |
 | `PATCH /api/instances/{id}` | `{"name"}` |
-| `POST /api/instances/{id}/owners/{user_id}/reset-password` | Nouveau mot de passe temporaire |
+| `PATCH /api/instances/{id}` | `{"name"?, "disabled"?}` |
+| `GET /api/instances/{id}/content` | `{"files"}` : fichiers d'images qu'une suppression mettrait de côté |
+| `DELETE /api/instances/{id}` | `{"confirm": "<id>"}`, exigé s'il y a des photos ; instance désactivée seulement |
+| `PATCH /api/instances/{id}/owners/{user_id}` | `{"name"?, "email"?}` ; `invited` : une nouvelle invitation est partie |
 | `POST /api/instances/{id}/owners/{user_id}/send-link` | Lien par e-mail, ou nouvelle invitation |
 | `GET /api/mails`, `POST /api/mails/test` | Réglages (sans le mot de passe) et 100 derniers e-mails ; e-mail de test au gestionnaire connecté |
 | `PUT /api/account/email` | Adresse du gestionnaire : `{"email"}`, vide pour l'effacer |
@@ -163,7 +167,7 @@ Si l'envoi est [réglé](configuration.md#e-mails) et que le compte a une adress
 | E-mail | Quand | Effet |
 |---|---|---|
 | **Invitation** | création d'un compte avec une adresse | Le compte n'a pas de mot de passe et ne peut pas se connecter avant que la personne ait choisi le sien (lien valable **7 jours**) |
-| **Nouveau mot de passe** | « Mot de passe oublié » sur la page de connexion, ou **Réinitialiser › Envoyer un lien** par le propriétaire | Lien valable **1 heure**. Le mot de passe actuel reste valable tant que le lien n'a pas servi ; ensuite toutes les sessions sont fermées |
+| **Nouveau mot de passe** | « Mot de passe oublié » sur la page de connexion, ou **Envoyer un lien de connexion** par le propriétaire | Lien valable **1 heure**. Le mot de passe actuel reste valable tant que le lien n'a pas servi ; ensuite toutes les sessions sont fermées |
 | **Partage reçu** | un partage actif est ouvert à un compte activé | Une seule fois par personne et par partage ; le lien mène à la galerie, avec connexion |
 | **Nouvelle connexion** | connexion depuis un navigateur que le compte n'a jamais utilisé, sauf la toute première | Donne la date, le navigateur et l'adresse IP |
 | **Mot de passe changé** | changement par la personne ou par un lien | Pas au remplacement d'un mot de passe temporaire |
@@ -189,8 +193,9 @@ Si l'envoi est [réglé](configuration.md#e-mails) et que le compte a une adress
 ## Mots de passe
 
 Sans e-mail, créer un compte génère un mot de passe temporaire, affiché **une seule fois** avec un
-bouton pour le copier ; le propriétaire le transmet. **Réinitialiser** le propose toujours, à côté du lien par e-mail. À la connexion avec ce mot de passe, l'utilisateur doit en choisir un nouveau
-avant toute autre action. Une réinitialisation par mot de passe temporaire ferme aussi les sessions ouvertes du compte.
+bouton pour le copier ; le propriétaire le transmet. À la connexion avec ce mot de passe, l'utilisateur doit en choisir un
+nouveau avant toute autre action. Une réinitialisation ne passe que par le lien par e-mail (secours sans e-mail :
+`reset-password` en ligne de commande, qui ferme les sessions du compte).
 
 Un mot de passe choisi par l'utilisateur doit :
 

@@ -186,11 +186,13 @@ def _sqlite_copy(source: Path, target: Path) -> None:
     os.replace(tmp, target)
 
 
-def prepare(paths: InstancePaths, *, wait: float = 1800.0, hours: float = FREEZE_HOURS) -> dict:
+def prepare(paths: InstancePaths, *, wait: float = 1800.0, hours: float = FREEZE_HOURS, idle: bool = False) -> dict:
     """Gèle l'instance (attend l'accusé du serveur), puis écrit l'instantané de sa base et l'export JSON dans
     `state/snapshot/`. Sans accusé dans `wait` secondes : la demande est retirée et `BackupError` levée."""
     freeze = Freeze(paths)
     freeze.ask(hours)
+    if idle:  # instance désactivée : le serveur ne l'ouvre pas, personne n'y écrit et personne n'accuserait le gel
+        _write_json(freeze.held, {"held_at": now().isoformat(), "pid": os.getpid()})
     deadline = time.monotonic() + wait
     while not freeze.is_held():
         if time.monotonic() > deadline:

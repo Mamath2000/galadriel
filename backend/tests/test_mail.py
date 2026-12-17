@@ -258,7 +258,7 @@ def test_changing_the_address_or_the_password_kills_the_links(app, anon, mailer,
     second = post.token()
     admin.patch(f"/api/users/{uid}", json={"email": "autre@example.org"})  # la même : le lien reste
     assert anon.post("/api/auth/link", json={"token": second}).status_code == 200
-    admin.post(f"/api/users/{uid}/reset-password")
+    app.state.auth.reset_password(uid)  # secours en ligne de commande
     assert anon.post("/api/auth/link", json={"token": second}).status_code == 403
 
 
@@ -495,7 +495,7 @@ def test_a_mail_without_purpose_is_cancelled(app, mailer, post):
     deleted, reset = invite(app)["user"]["id"], invite(app, username="paul", email="paul@example.org")["user"]["id"]
     admin = authed(app)
     admin.delete(f"/api/users/{deleted}")
-    admin.post(f"/api/users/{reset}/reset-password")  # mot de passe donné de vive voix : l'invitation n'a plus d'objet
+    app.state.auth.reset_password(reset)  # mot de passe donné de vive voix : l'invitation n'a plus d'objet
     mailer.run()
     assert post.messages == []
     assert [(m.status.value, m.recipient) for m in rows(app)] == [

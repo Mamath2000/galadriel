@@ -92,7 +92,7 @@ _add("operator", "POST", "/api/sync/devices", "/api/sync/devices/{device_id}/fol
 _add("operator", "DELETE", "/api/sync/devices/{device_id}", "/api/sync/folders/{sync_folder}")
 
 _add("owner", "GET,POST", "/api/users")
-_add("owner", "POST", "/api/users/{user_id}/reset-password", "/api/users/{user_id}/send-link")
+_add("owner", "POST", "/api/users/{user_id}/send-link")
 _add("owner", "PATCH,DELETE", "/api/users/{user_id}")
 
 # Consultation : lecture seule, ouverte à tous les rôles.

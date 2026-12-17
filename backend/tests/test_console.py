@@ -5,7 +5,7 @@ import re
 import threading
 
 import pytest
-from conftest import PASSWORD, make_scan, served
+from conftest import PASSWORD, make_scan
 from fastapi.testclient import TestClient
 
 from app.auth.api import COOKIE as INSTANCE_COOKIE
@@ -15,7 +15,7 @@ from app.console.__main__ import main as console
 from app.console.app import PUBLIC, create_app
 from app.console.hosting import tree_size
 from app.console.managers import COOKIE
-from app.db.core import AuthSession, Manager, User
+from app.db.core import Manager, User
 from app.main import create_app as create_galadriel
 from app.registry import open_core
 
@@ -213,27 +213,88 @@ def test_rename_changes_the_name_never_the_identifier(manager, blank):
     assert manager.patch("/api/instances/famille", json={"name": " Les Martin "}).json() == {
         "id": "famille",
         "name": "Les Martin",
+        "disabled": False,
     }
     assert (blank.instances / "famille").is_dir()
     assert manager.patch("/api/instances/famille", json={"name": " "}).status_code == 422
     assert manager.patch("/api/instances/inconnue", json={"name": "x"}).status_code == 404
 
 
-def test_reset_an_owner_closes_their_sessions_and_spares_the_other_accounts(manager, app, blank):
+def test_an_owner_gets_no_temporary_password_from_the_console(manager):
     made = create(manager).json()
-    galadriel = create_galadriel(Settings(data=blank.data))
-    login(TestClient(galadriel), "alice", made["temporary_password"])
-    reader, _ = served(galadriel, "famille").auth.create_user("lecteur", None, "reader")
+    url = f"/api/instances/famille/owners/{made['owner']['id']}/reset-password"
+    assert manager.post(url).status_code == 404
 
-    url = "/api/instances/famille/owners/{}/reset-password"
-    r = manager.post(url.format(made["owner"]["id"]))
-    assert r.status_code == 200 and r.json()["temporary_password"] != made["temporary_password"]
+
+def test_owner_name_and_email_change_never_the_username(manager, blank):
+    made = create(manager, email="alice@example.org").json()
+    create(manager, "autre", owner="bob", email="bob@example.org")
+    url = f"/api/instances/famille/owners/{made['owner']['id']}"
+    r = manager.patch(url, json={"name": "Alice M.", "email": "New@example.org", "username": "mallory"})
+    assert r.status_code == 200, r.text
+    assert (r.json()["username"], r.json()["name"], r.json()["email"]) == ("alice", "Alice M.", "new@example.org")
+    assert manager.patch(url, json={"email": "bob@example.org"}).json()["detail"] == "email_taken"
+    assert manager.patch(url.replace("famille", "autre"), json={"name": "x"}).status_code == 404
+
+
+def test_a_disabled_instance_is_closed_and_comes_back(manager, app, blank):
+    made = create(manager).json()
+    server = create_galadriel(Settings(data=blank.data))
+    alice = TestClient(server)
+    login(alice, "alice", made["temporary_password"])
+    assert alice.get("/api/auth/me").status_code == 200
+
+    assert manager.patch("/api/instances/famille", json={"disabled": True}).json()["disabled"] is True
+    assert manager.get("/api/instances").json()["instances"][0]["disabled"] is True
+    assert alice.get("/api/auth/me").status_code == 401
+    r = login(TestClient(server), "alice", made["temporary_password"])
+    assert r.status_code == 403 and r.json()["detail"] == "instance_disabled"
+    assert login(TestClient(server), "alice", "mauvais mot de passe").status_code == 401
+
+    manager.patch("/api/instances/famille", json={"disabled": False})
+    assert login(TestClient(server), "alice", made["temporary_password"]).status_code == 200
+
+
+def delete(client, instance_id="famille", confirm=""):
+    return client.request("DELETE", f"/api/instances/{instance_id}", json={"confirm": confirm})
+
+
+def test_delete_needs_a_disabled_instance_and_moves_the_files_aside(manager, app, blank):
+    create(manager)
+    (blank.instances / "famille" / "library" / "a.jpg").write_bytes(b"x")
+    (blank.data / "inbox" / "famille" / "b.dng").write_bytes(b"y")
+    assert manager.get("/api/instances/famille/content").json() == {"files": 2}
+    assert delete(manager, confirm="famille").json()["detail"] == "instance_not_disabled"
+
+    manager.patch("/api/instances/famille", json={"disabled": True})
+    assert delete(manager).json()["detail"] == "confirmation_required"
+    r = delete(manager, confirm="famille")
+    assert r.status_code == 200, r.text
+    aside = blank.data / r.json()["moved_to"]
+    assert (aside / "instance" / "library" / "a.jpg").read_bytes() == b"x"
+    assert (aside / "inbox" / "b.dng").read_bytes() == b"y"
+    assert not (blank.instances / "famille").exists()
+    assert manager.get("/api/instances").json()["instances"] == []
     with app.state.core.session() as s:
-        assert s.query(AuthSession).count() == 0
-    # un lecteur est l'affaire du propriétaire ; un compte d'une autre instance n'existe pas ici
-    assert manager.post(url.format(reader.id)).status_code == 404
-    create(manager, "autre", owner="bob")
-    assert manager.post(f"/api/instances/autre/owners/{made['owner']['id']}/reset-password").status_code == 404
+        assert s.query(User).count() == 0
+    # l'identifiant, le compte et le dossier sont libres à nouveau
+    assert create(manager).status_code == 201
+
+
+def test_a_disabled_instance_is_still_backed_up(manager, blank, monkeypatch, capsys):
+    create(manager)
+    manager.patch("/api/instances/famille", json={"disabled": True})
+    out = run(blank, monkeypatch, capsys, "backup-prepare", "--instance", "famille", "--wait", "1")
+    assert '"frozen": true' in out
+    assert delete(manager).json()["detail"] == "backup_in_progress"
+    run(blank, monkeypatch, capsys, "backup-release", "--instance", "famille")
+    assert delete(manager).status_code == 200
+
+
+def test_an_empty_instance_is_deleted_without_typing_its_name(manager):
+    create(manager)
+    manager.patch("/api/instances/famille", json={"disabled": True})
+    assert delete(manager).status_code == 200
 
 
 # --- occupation ----------------------------------------------------------------------------------------------------

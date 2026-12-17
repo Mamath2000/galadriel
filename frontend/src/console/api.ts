@@ -16,6 +16,7 @@ export interface InstanceInfo {
   id: string;
   name: string;
   created_at: string;
+  disabled: boolean;
   owners: Owner[];
   accounts: number;
   photos: number | null; // null : base de l'instance illisible
@@ -91,9 +92,12 @@ const BACKGROUND: RequestInit = { headers: { "X-Galadriel-Background": "1" } };
 export const hosting = {
   overview: (background = false) => call<Overview>("/api/instances", background ? BACKGROUND : undefined),
   create: (body: NewInstance) => coded<Created>("/api/instances", json("POST", body)),
-  rename: (id: string, name: string) => coded<{ id: string; name: string }>(`/api/instances/${id}`, json("PATCH", { name })),
-  resetOwner: (id: string, owner: number) =>
-    coded<{ username: string; temporary_password: string }>(`/api/instances/${id}/owners/${owner}/reset-password`, { method: "POST" }),
+  update: (id: string, body: { name?: string; disabled?: boolean }) =>
+    coded<{ id: string; name: string; disabled: boolean }>(`/api/instances/${id}`, json("PATCH", body)),
+  updateOwner: (id: string, owner: number, body: { name?: string; email?: string }) =>
+    coded<Owner & { invited: boolean }>(`/api/instances/${id}/owners/${owner}`, json("PATCH", body)),
+  content: (id: string) => coded<{ files: number }>(`/api/instances/${id}/content`),
+  remove: (id: string, confirm: string) => coded<{ moved_to: string }>(`/api/instances/${id}`, json("DELETE", { confirm })),
   sendLink: (id: string, owner: number) => coded<Owner>(`/api/instances/${id}/owners/${owner}/send-link`, { method: "POST" }),
   mails: (background = false) => call<MailOverview>("/api/mails", background ? BACKGROUND : undefined),
   testMail: () => coded<{ ok: true }>("/api/mails/test", { method: "POST" }),

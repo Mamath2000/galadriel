@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import logging
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from pathlib import Path
 from typing import Annotated
 
@@ -68,7 +68,17 @@ class NewInstance(BaseModel):
 
 
 class InstancePatch(BaseModel):
-    name: str = Field(max_length=120)
+    name: str | None = Field(default=None, max_length=120)
+    disabled: bool | None = None
+
+
+class OwnerPatch(BaseModel):
+    name: str | None = Field(default=None, max_length=120)
+    email: str | None = Field(default=None, max_length=254)  # "" efface l'adresse
+
+
+class Deletion(BaseModel):
+    confirm: str = Field(default="", max_length=32)
 
 
 def _current(request: Request) -> Manager:
@@ -76,6 +86,17 @@ def _current(request: Request) -> Manager:
 
 
 CurrentManager = Annotated[Manager, Depends(_current)]
+
+
+@contextmanager
+def refusals():
+    """Traduit les refus de `Hosting` en réponses HTTP."""
+    try:
+        yield
+    except AuthError as e:
+        raise http_error(e) from None
+    except RegistryError as e:
+        raise HTTPException(e.status, str(e)) from None
 
 
 def create_router(hosting: Hosting) -> APIRouter:
@@ -104,20 +125,33 @@ def create_router(hosting: Hosting) -> APIRouter:
         return {"id": record.id, "name": record.name, "owner": owner_dto(user), "temporary_password": password}
 
     @router.patch("/api/instances/{instance_id}")
-    def rename_instance(instance_id: str, body: InstancePatch, manager: CurrentManager):
-        try:
-            record = hosting.rename(instance_id, body.name, by=manager.username)
-        except RegistryError as e:
-            raise HTTPException(e.status, str(e)) from None
-        return {"id": record.id, "name": record.name}
+    def update_instance(instance_id: str, body: InstancePatch, manager: CurrentManager):
+        with refusals():
+            if body.name is not None:
+                hosting.rename(instance_id, body.name, by=manager.username)
+            if body.disabled is not None:
+                hosting.set_disabled(instance_id, body.disabled, by=manager.username)
+            record = hosting.registry.require(instance_id)
+        return {"id": record.id, "name": record.name, "disabled": record.disabled_at is not None}
 
-    @router.post("/api/instances/{instance_id}/owners/{user_id}/reset-password")
-    def reset_owner(instance_id: str, user_id: int, manager: CurrentManager):
-        try:
-            user, password = hosting.reset_owner(instance_id, user_id, by=manager.username)
-        except AuthError as e:
-            raise http_error(e) from None
-        return {"username": user.username, "temporary_password": password}
+    @router.get("/api/instances/{instance_id}/content")
+    def content(instance_id: str):
+        with refusals():
+            return hosting.content(instance_id)
+
+    @router.delete("/api/instances/{instance_id}")
+    def delete_instance(instance_id: str, body: Deletion, manager: CurrentManager):
+        with refusals():
+            aside = hosting.delete_instance(instance_id, body.confirm, by=manager.username)
+        return {"moved_to": f"deleted/{aside.name}"}
+
+    @router.patch("/api/instances/{instance_id}/owners/{user_id}")
+    def update_owner(instance_id: str, user_id: int, body: OwnerPatch, manager: CurrentManager):
+        with refusals():
+            user, invited = hosting.update_owner(
+                instance_id, user_id, name=body.name, email=body.email, by=manager.username
+            )
+        return {**owner_dto(user), "invited": invited}
 
     @router.post("/api/instances/{instance_id}/owners/{user_id}/send-link")
     def send_owner_link(instance_id: str, user_id: int, manager: CurrentManager):

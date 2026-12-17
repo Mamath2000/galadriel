@@ -145,7 +145,8 @@ class Reconciler:
         w = Wanted()
         with self.core.session() as s:
             row = s.get(SyncInstance, instance_id)
-            known = INSTANCE_ID.match(instance_id) and s.get(InstanceRecord, instance_id) is not None
+            record = s.get(InstanceRecord, instance_id) if INSTANCE_ID.match(instance_id) else None
+            known = record is not None and record.disabled_at is None
             if not (row and row.enabled and known):
                 return w
             q = (

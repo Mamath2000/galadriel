@@ -284,6 +284,8 @@ class Mailer:
                 if (mail.kind == INVITE and user.password_hash) or (mail.kind == RESET and not user.password_hash):
                     return None
                 record = s.get(InstanceRecord, user.instance_id)
+                if mail.kind in (INVITE, RESET) and record is not None and record.disabled_at is not None:
+                    return None
                 link = ""
                 if mail.kind in (INVITE, RESET):
                     link = f"{self.settings.public_url}/#/activation/{links.create(s, user, now)}"
