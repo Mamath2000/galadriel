@@ -52,7 +52,8 @@ route de gestion des instances.
 | Lecteur | consultation de toute la bibliothèque et diaporama |
 
 - Pas de périmètre par compte : pour ne montrer qu'une partie des photos, on fait un partage. Détails : [Comptes](comptes.md#rôles).
-- La **boîte d'arrivée** appartient au propriétaire (Syncthing, un dossier par instance).
+- La **boîte d'arrivée** appartient au propriétaire, qui y active la synchro du téléphone ; propriétaire et opérateurs y
+  déclarent leur téléphone ([Syncthing et téléphone](syncthing.md), homelab#471).
 - Les droits restent vérifiés par le serveur, route par route (`auth/policy.py`) ; l'interface ne fait que masquer.
 
 ## Données
@@ -63,10 +64,11 @@ GALADRIEL_DATA/
     core.db                    base commune : comptes, sessions, instances, gestionnaires, journal de la console
   shared/
     geonames/                  lieux GeoNames : données de référence communes, en lecture seule
+  inbox/                       boîtes d'arrivée de toutes les instances : le seul dossier que voit Syncthing
+    <id>/                      boîte d'arrivée d'une instance ; un sous-dossier = un lot
   instances/                   les instances, et seulement elles
     <id>/
       library/                 bibliothèque (référence de la consultation)
-      inbox/                   boîte d'arrivée (Syncthing)
       atelier/                 lots en cours, JSON par photo, plan.json
       archive/                 originaux, RAW et JSON après export
       state/                   galadriel.db (index de l'instance), miniatures, aperçus, lieux récents
@@ -84,13 +86,16 @@ GALADRIEL_DATA/
 - **Pas d'index commun des partages** : un partage n'est que dans la base de son instance, le hub le cherche dans chacune
   puis retient la réponse. Une instance restaurée seule reste donc cohérente.
 - Les lieux GeoNames (`shared/geonames/`) sont des données de référence communes, en lecture seule pour les instances.
+- **Boîtes d'arrivée hors des instances** (`inbox/<id>/`, homelab#471) : Syncthing monte ce seul parent, et ne peut donc
+  jamais atteindre une bibliothèque, même avec sa clé d'API. Même racine de données que `instances/` : l'ouverture d'un
+  lot reste un lien dur. Une ancienne boîte `instances/<id>/inbox/` est reprise au démarrage, sans écrasement.
 
 ## Dans le code : l'objet `Instance`
 
 `app/instance.py` regroupe tout ce qui travaille sur une photothèque :
 
 - `InstancePaths` : l'arborescence d'une instance. **Tout chemin de fichier d'une instance se lit ici**, jamais dans
-  `Settings` ; elle dérive de `GALADRIEL_DATA/instances/<id>/` (`InstancePaths.under`).
+  `Settings` ; elle dérive de `GALADRIEL_DATA/instances/<id>/` et `GALADRIEL_DATA/inbox/<id>/` (`InstancePaths.under`).
 - `Instance` : base, verrou d'écriture, scan, opérations sur les fichiers (`LibraryOps`), atelier, aperçus, exécution du
   plan, lieux récents, boîte d'arrivée.
 - **Un verrou d'écriture par bibliothèque** (`writer.write_lock(library)`) : scan, métadonnées, opérations et exécution
@@ -149,10 +154,25 @@ Fait (homelab#461).
 - **`hub.Bridge` est le seul pont** : la liste des partages reçus, la copie vers une autre boîte d'arrivée, et l'oubli d'un
   compte supprimé dans les partages de toutes les instances.
 
+## Synchro du téléphone
+
+Code : `app/sync/` (homelab#471), sur le modèle des e-mails.
+
+- **L'instance écrit un état voulu et une demande, la console l'applique.** Tables `sync_instance` (activée ou non),
+  `sync_device` (un téléphone, une seule instance), `sync_folder` (un dossier du téléphone, un lot) et `sync_request`,
+  dans la base commune, écrites dans la même transaction. Ni secret ni chemin : la clé de l'API de Syncthing n'est connue
+  que de la console (`syncthing.env`), et `sync_state` dit seulement à Galadriel si la synchro peut être proposée et
+  l'ID du serveur.
+- **Réconciliation** : la console relit tout l'état voulu d'une instance et fait converger Syncthing (dossiers
+  `galadriel.<instance>.<n>` en Réception seule, appareils `galadriel.<instance>: …`), à chaque demande, au démarrage et
+  toutes les heures. Rien de la base n'est cru sur parole : instance au registre, chemin calculé et revalidé, compte
+  propriétaire ou opérateur de l'instance, plafonds.
+- Compte supprimé : ses téléphones et dossiers disparaissent (clés étrangères) et une demande réveille la console.
+
 ## E-mails
 
 Usages : invitation (la personne choisit son mot de passe), mot de passe oublié, partage reçu, alertes de sécurité et
-de sauvegarde ; au lot 2, notifications de l'accès d'urgence. Code : `app/mail/`. Réglages :
+de sauvegarde, photos en attente dans la boîte d'arrivée (une fois par jour au plus, homelab#472), nouveau téléphone ; au lot 2, notifications de l'accès d'urgence. Code : `app/mail/`. Réglages :
 [Configuration](configuration.md#e-mails) ; effets pour les comptes : [Comptes](comptes.md#e-mails).
 
 - **Seule la console envoie.** Galadriel, exposé sur Internet, dépose une demande dans la base commune (table `mail`) : il

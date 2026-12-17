@@ -84,6 +84,13 @@ _add("owner", "POST,DELETE", "/api/shares/{share_id}/secret")
 # Préférences d'e-mail du propriétaire : photos en attente dans la boîte d'arrivée (homelab#472).
 _add("owner", "PUT", "/api/account/notifications")
 
+# Synchro du téléphone (homelab#471) : opérateur pour son téléphone et ses dossiers ; activer ou couper la synchro de
+# l'instance est réservé au propriétaire, ce que la route vérifie aussi.
+_add("operator", "GET", "/api/sync")
+_add("owner", "PUT", "/api/sync")
+_add("operator", "POST", "/api/sync/devices", "/api/sync/devices/{device_id}/folders")
+_add("operator", "DELETE", "/api/sync/devices/{device_id}", "/api/sync/folders/{sync_folder}")
+
 _add("owner", "GET,POST", "/api/users")
 _add("owner", "POST", "/api/users/{user_id}/reset-password", "/api/users/{user_id}/send-link")
 _add("owner", "PATCH,DELETE", "/api/users/{user_id}")

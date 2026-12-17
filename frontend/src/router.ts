@@ -20,6 +20,7 @@ export type Route =
   | { name: "account" } // mon compte : mot de passe, sessions
   | { name: "accounts" } // réglages : utilisateurs de l'instance
   | { name: "atelier" }
+  | { name: "phone" } // synchro du téléphone (homelab#471)
   | { name: "atelier-lot"; id: string } // trier : mosaïque du lot (sens, ordre, mise de côté)
   | { name: "atelier-edit"; id: string; n?: number } // retoucher, n : rang de la photo dans le lot (0, 1…)
   | { name: "atelier-group" } // regrouper
@@ -91,6 +92,7 @@ export function parse(hash: string): Route {
       if (a === "retoucher" && b && /^[0-9a-f]{16}$/.test(b)) return { name: "atelier-edit", id: b, n: num(new URLSearchParams(query).get("n") ?? undefined) };
       if (a === "regrouper") return { name: "atelier-group" };
       if (a === "groupe" && b && /^[0-9a-z]{6,32}$/.test(b)) return { name: "atelier-review", id: b };
+      if (a === "telephone") return { name: "phone" };
       if (a === "exporter") return { name: "atelier-export", group: b && /^[0-9a-z]{6,32}$/.test(b) ? b : undefined };
       return { name: "atelier" };
     }
@@ -145,6 +147,8 @@ export function href(r: Route): string {
       return "#/reglages/utilisateurs";
     case "atelier":
       return "#/atelier";
+    case "phone":
+      return "#/atelier/telephone";
     case "atelier-lot":
       return `#/atelier/lot/${r.id}`;
     case "atelier-edit":

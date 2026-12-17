@@ -16,6 +16,7 @@ INVITE, RESET, SHARE = "invite", "reset", "share"
 PASSWORD_CHANGED, NEW_LOGIN = "password_changed", "new_login"
 BACKUP_FAILED, TEST = "backup_failed", "test"
 INBOX_WAITING = "inbox_waiting"
+SYNC_DEVICE = "sync_device"
 
 INVITE_DAYS = 7  # validité d'un lien d'activation
 RESET_HOURS = 1  # validité d'un lien de mot de passe oublié
@@ -141,6 +142,26 @@ def _inbox_waiting(c: Context) -> Draft:
     )
 
 
+def _sync_device(c: Context) -> Draft:
+    name, short, by = (
+        one_line(c.params.get("name")) or "Téléphone",
+        one_line(c.params.get("short"), 10),
+        one_line(c.params.get("by")),
+    )
+    who = f", déclaré par {by}" if by else ""
+    return Draft(
+        subject="Un téléphone envoie maintenant ses photos",
+        title="Nouveau téléphone pour la boîte d'arrivée",
+        paragraphs=[
+            f"le téléphone « {name} » (identifiant {short}…){who}, peut maintenant envoyer ses photos dans la boîte "
+            f"d'arrivée de la photothèque « {c.instance} ».",
+            "C'est normal si vous ou un opérateur de la photothèque venez de l'ajouter. Sinon, retirez-le dans "
+            "Galadriel, écran Téléphone, et changez votre mot de passe.",
+        ],
+        button=("Ouvrir Galadriel", c.url),
+    )
+
+
 def _test(c: Context) -> Draft:
     return Draft(
         subject="E-mail de test",
@@ -163,6 +184,7 @@ KINDS: dict[str, Callable[[Context], Draft]] = {
     NEW_LOGIN: _new_login,
     BACKUP_FAILED: _backup_failed,
     INBOX_WAITING: _inbox_waiting,
+    SYNC_DEVICE: _sync_device,
     TEST: _test,
 }
 

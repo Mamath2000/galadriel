@@ -45,6 +45,7 @@ from .instance_app import create_instance_app
 from .library.job import ScanSlots
 from .registry import Registry
 from .shares import Shares
+from .sync.requests import request_reconcile
 
 log = logging.getLogger("galadriel.hub")
 
@@ -122,7 +123,8 @@ class Hub:
             auth = AuthService(
                 self.core,
                 instance_id,
-                forget=self.forget_user,  # un compte supprimé disparaît des partages de toutes les instances
+                # un compte supprimé disparaît des partages de toutes les instances, et de la synchro du téléphone
+                forget=lambda user_id, i=instance_id: self.forget_user(user_id, i),
                 idle_hours=self.settings.session_idle_hours,
                 max_days=self.settings.session_max_days,
             )
@@ -152,9 +154,13 @@ class Hub:
                 return served
         return None
 
-    def forget_user(self, user_id: int) -> None:
+    def forget_user(self, user_id: int, instance_id: str | None = None) -> None:
         for served in self.all():
             served.instance.forget_user(user_id)
+        if instance_id is not None:
+            # ses téléphones et dossiers ont disparu avec le compte (clés étrangères) : la console les retire
+            with self.core.session() as s:
+                request_reconcile(s, instance_id, f"compte n° {user_id} supprimé")
 
     def dispose(self) -> None:
         self.freezer.stop()

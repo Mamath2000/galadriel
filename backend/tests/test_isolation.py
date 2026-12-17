@@ -23,9 +23,10 @@ from PIL import Image
 from app.atelier.inbox import lot_id
 from app.auth.policy import ROUTES
 from app.config import Settings
-from app.db.core import User
+from app.db.core import SyncState, User
 from app.mail.queue import set_enabled
 from app.main import create_app
+from app.sync.device_id import from_bytes
 
 A, B = "alpha", "beta"
 COLORS = {A: (200, 30, 30), B: (30, 30, 200)}
@@ -102,6 +103,11 @@ def fill(app, name: str) -> dict:
     ok(admin.post(f"/api/atelier/groups/{group['id']}/photos", json={"ids": pids}))
     jpeg(paths.inbox / "attente" / "z.jpg", name)
     waiting = admin.get("/api/atelier/inbox").json()[0]["id"]
+    # synchro du téléphone (homelab#471) : activée, un téléphone et un de ses dossiers
+    ok(admin.put("/api/sync", json={"enabled": True}))
+    phone = from_bytes(hashlib.sha256(f"tel-{name}".encode()).digest())
+    ok(admin.post("/api/sync/devices", json={"device_id": phone, "name": mark}))
+    sync = ok(admin.post(f"/api/sync/devices/{phone}/folders", json={"label": "Scans"}))
     return {
         "name": name,
         "instance": inst,
@@ -125,7 +131,10 @@ def fill(app, name: str) -> dict:
             "lid": lid,
             "gid": group["id"],
             "session_id": admin.get("/api/account/sessions").json()[0]["id"],
+            "device_id": phone,
+            "sync_folder": sync["devices"][0]["folders"][0]["id"],
         },
+        "spare_phone": from_bytes(hashlib.sha256(f"autre-{name}".encode()).digest()),
     }
 
 
@@ -136,6 +145,8 @@ def twins(tmp_path):
     make_instance(settings, B)
     app = create_app(settings)
     set_enabled(app.state.core, True)
+    with app.state.core.session() as s:  # la console a joint Syncthing : la synchro peut être activée
+        s.merge(SyncState(id=1, configured=True, server_device_id=from_bytes(bytes(31) + b"\x01")))
     a, b = fill(app, A), fill(app, B)
     # des jumelles : même photo, même dossier, même album, même lot… d'où l'intérêt du test
     for key in ("uid", "folder_id", "album_id", "lid", "lot_id"):
@@ -223,6 +234,9 @@ def bodies(w: dict) -> dict[tuple[str, str], dict]:
         ("PATCH", "/api/atelier/photos/{uid}"): {"place": "intrus", "geo": {"lat": 1.0, "lon": 1.0}},
         ("POST", "/api/atelier/inbox/{lot_id}/open"): {},
         ("PUT", "/api/account/notifications"): {"inbox": False},
+        ("PUT", "/api/sync"): {"enabled": True},
+        ("POST", "/api/sync/devices"): {"device_id": w["spare_phone"], "name": "intrus"},
+        ("POST", "/api/sync/devices/{device_id}/folders"): {"label": "Intrus"},
     }
 
 
@@ -244,7 +258,11 @@ def snapshot(app, world: dict) -> dict:
             (name,),
         ).fetchall()
         mails = c.execute("SELECT * FROM mail WHERE instance_id = ? ORDER BY id", (name,)).fetchall()
-    return {"files": files, "rows": rows, "users": users, "sessions": sessions, "mails": mails}
+        sync = [
+            c.execute(f"SELECT * FROM {table} WHERE instance_id = ? ORDER BY 1", (name,)).fetchall()
+            for table in ("sync_instance", "sync_device", "sync_folder")
+        ]
+    return {"files": files, "rows": rows, "users": users, "sessions": sessions, "mails": mails, "sync": sync}
 
 
 @pytest.mark.parametrize("ids_of", [A, B])

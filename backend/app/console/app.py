@@ -27,9 +27,12 @@ from ..errors import install_validation_handler
 from ..mail.config import MailSettings
 from ..mail.sender import Mailer
 from ..registry import RegistryError, open_core
+from ..sync.syncthing import SyncthingSettings
+from ..sync.worker import Reconciler
 from .hosting import Hosting, owner_dto
 from .mails import create_mail_router
 from .managers import COOKIE, ManagerAuth, manager_dto
+from .syncthing import create_syncthing_router
 
 PUBLIC = {
     ("GET", "/"),  # la page, sans aucune donnée
@@ -124,18 +127,27 @@ def create_router(hosting: Hosting) -> APIRouter:
     return router
 
 
-def create_app(settings: Settings | None = None, mail: MailSettings | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    mail: MailSettings | None = None,
+    syncthing: SyncthingSettings | None = None,
+    syncthing_client=None,
+) -> FastAPI:
     settings = settings or Settings.from_env()
     core = open_core(settings)
     auth = ManagerAuth(core, idle_hours=settings.session_idle_hours, max_days=settings.session_max_days)
     mailer = Mailer(core, mail or MailSettings.from_env())
     mailer.publish()
     hosting = Hosting(core, settings, mailer)
+    # Synchro du téléphone (homelab#471) : la console seule détient la clé de l'API de Syncthing.
+    sync = Reconciler(core, settings.data, syncthing or SyncthingSettings.from_env(), client=syncthing_client)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         mailer.start()
+        sync.start()
         yield
+        sync.stop()
         mailer.stop()
 
     def guard(request: Request) -> None:
@@ -152,6 +164,7 @@ def create_app(settings: Settings | None = None, mail: MailSettings | None = Non
         lifespan=lifespan,
     )
     app.state.core, app.state.auth, app.state.hosting, app.state.mailer = core, auth, hosting, mailer
+    app.state.sync = sync
     install_validation_handler(app)
     auth.purge_expired()
     if auth.count_accounts() == 0:
@@ -162,6 +175,7 @@ def create_app(settings: Settings | None = None, mail: MailSettings | None = Non
     app.include_router(create_session_router(auth, settings, cookie=COOKIE, dto=manager_dto))
     app.include_router(create_router(hosting))
     app.include_router(create_mail_router(mailer, auth))
+    app.include_router(create_syncthing_router(sync))
 
     @app.get("/api/health")
     def health():

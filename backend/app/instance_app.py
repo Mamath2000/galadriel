@@ -25,6 +25,8 @@ from .library.ops_api import create_router as ops_router
 from .metadata import exiftool_available
 from .shares import Shares
 from .shares import create_router as shares_router
+from .sync.api import create_router as sync_router
+from .sync.requests import SyncSettings
 
 
 class Notifications(BaseModel):
@@ -94,6 +96,9 @@ def create_instance_app(
     app.include_router(
         atelier_router(instance.inbox, instance.previews, paths.library, runner, instance.recent_places, geonames=geo)
     )
+
+    # Synchro du téléphone (homelab#471) : état voulu et demandes dans la base commune, appliqués par la console.
+    app.include_router(sync_router(SyncSettings(auth.db, instance.id), db))
 
     @app.put("/api/account/notifications")
     def notifications(body: Notifications, user: CurrentUser):

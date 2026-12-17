@@ -24,13 +24,14 @@ import { ShareForm } from "./shares/ShareForm";
 import { Shares } from "./shares/Shares";
 import { href, useRoute, type Route } from "./router";
 import { MyShares } from "./gallery/MyShares";
+import { Phone } from "./atelier/Phone";
 import { SlideshowProvider } from "./library/Slideshow";
 
 type View = { label: string; route: Route; match: Route["name"][] };
 const ATELIER_VIEW: View = {
   label: "Atelier",
   route: { name: "atelier" },
-  match: ["atelier", "atelier-lot", "atelier-edit", "atelier-group", "atelier-review", "atelier-export"],
+  match: ["atelier", "atelier-lot", "atelier-edit", "atelier-group", "atelier-review", "atelier-export", "phone"],
 };
 const VIEWS: View[] = [
   { label: "Explorer", route: { name: "years" }, match: ["years", "year"] },
@@ -49,7 +50,7 @@ const OWNER_ROUTES: Route["name"][] = ["shares", "share-form", "accounts"];
 /** À qui un écran est réservé, si ce n'est pas à ce compte. */
 function reservedTo(route: Route, canEdit: boolean, isOwner: boolean): string | null {
   if (!isOwner && OWNER_ROUTES.includes(route.name)) return "au propriétaire de la photothèque";
-  if (!canEdit && (route.name.startsWith("atelier") || route.name === "history")) return "au propriétaire et aux opérateurs";
+  if (!canEdit && (route.name.startsWith("atelier") || route.name === "history" || route.name === "phone")) return "au propriétaire et aux opérateurs";
   return null;
 }
 
@@ -210,6 +211,8 @@ export default function App() {
         </main>
       ) : route.name === "atelier" ? (
         <Lots />
+      ) : route.name === "phone" ? (
+        <Phone />
       ) : route.name === "atelier-lot" ? (
         <Sort key={route.id} id={route.id} />
       ) : route.name === "atelier-edit" ? (
