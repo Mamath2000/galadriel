@@ -124,6 +124,11 @@ leur avancement (validées, mises de côté) et un seul bouton,
 première photo à valider, Regrouper quand tout est validé. Tout est enregistré au fil de l'eau : revenir aux lots
 laisse le lot en l'état, on le reprend plus tard.
 
+**Archiver** un lot sans intérêt : tant qu'aucune de ses photos n'est validée, le bouton **Archiver** envoie tout le lot
+(originaux, RAW et JSON) dans `archive/<lot>/`, sans l'exporter, après confirmation. Les photos quittent leurs groupes
+et le lot disparaît de l'atelier. L'interface ne permet pas d'annuler : les fichiers se récupèrent à la main dans
+l'archive.
+
 **2. Trier** (`#/atelier/lot/<id>`) : le lot en **mosaïque**, pour régler vite le sens, l'ordre et les photos à
 écarter.
 
