@@ -196,7 +196,7 @@ export function Regroup() {
                 <button className="btn small" onClick={() => setSelected(new Set([...selected, ...ps.map((p) => p.id)]))}>
                   Tout sélectionner
                 </button>
-                <a className="btn small" href={href({ name: "atelier-lot", id: ps[0].lot })} title="Sens, ordre, mise de côté">Trier</a>
+                <a className="btn small" href={href({ name: "atelier-lot", id: ps[0].lot })} title="Sens, ordre, groupes, mise de côté">Trier</a>
                 <a className="btn small" href={href({ name: "atelier-edit", id: ps[0].lot })} title="Cadre, couleurs, tags">Retoucher</a>
               </div>
               <div className="at-picks">

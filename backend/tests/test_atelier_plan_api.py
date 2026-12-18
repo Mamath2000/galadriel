@@ -61,12 +61,13 @@ def test_add_move_remove_order(client, photos):
     # Affectée à un autre groupe : retirée du premier.
     client.post(f"/api/atelier/groups/{g2['id']}/photos", json={"ids": [photos["a1"]]})
     assert client.get(f"/api/atelier/groups/{g1['id']}").json()["group"]["photos"] == [photos["b1"]]
-    # Une photo pas encore retouchée se groupe aussi ; pas une photo mise de côté.
+    # Une photo pas encore retouchée se groupe aussi ; une photo mise de côté est reprise.
     r = client.post(f"/api/atelier/groups/{g2['id']}/photos", json={"ids": [photos["a3"]]})
     assert r.status_code == 200 and r.json()["unchecked"] == 1
     client.patch(f"/api/atelier/photos/{photos['a3']}", json={"state": "discarded"})
     r = client.post(f"/api/atelier/groups/{g1['id']}/photos", json={"ids": [photos["a3"]]})
-    assert r.status_code == 409 and "mises de côté" in r.json()["detail"]
+    assert r.status_code == 200 and photos["a3"] in r.json()["photos"]
+    client.post(f"/api/atelier/groups/{g2['id']}/photos", json={"ids": [photos["a3"]]})
     # Ordre : exactement les photos du groupe.
     client.post(f"/api/atelier/groups/{g1['id']}/photos", json={"ids": [photos["a2"]]})
     r = client.put(f"/api/atelier/groups/{g1['id']}/order", json={"ids": [photos["a2"], photos["b1"]]})

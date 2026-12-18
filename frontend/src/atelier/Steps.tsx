@@ -6,7 +6,7 @@ import { rememberedLot } from "./Mosaic";
 
 export type Step = "lots" | "sort" | "edit" | "group" | "export";
 
-/** Étapes de l'atelier : 1 Lots, 2 Trier, 3 Retoucher, 4 Regrouper, 5 Exporter. `lotId` : lot en cours (étapes 2 et 3) ;
+/** Étapes de l'atelier : 1 Lots, 2 Trier et grouper, 3 Retoucher, 4 Regrouper, 5 Exporter. `lotId` : lot en cours (étapes 2 et 3) ;
  * `version` : recharger les compteurs. */
 export function Steps({ current, lotId, version = 0 }: { current: Step; lotId?: string; version?: number }) {
   const [c, setC] = useState<{ lots: number; todo: number; ungrouped: number; groups: number; ready: number } | null>(null);
@@ -38,7 +38,7 @@ export function Steps({ current, lotId, version = 0 }: { current: Step; lotId?: 
 
   const steps: { key: Step; label: string; route?: Route; meta?: string; title?: string }[] = [
     { key: "lots", label: "Lots", route: { name: "atelier" }, meta: c ? (c.lots ? `${fmt(c.lots)} en cours` : "aucun lot") : undefined },
-    { key: "sort", label: "Trier", route: target ? { name: "atelier-lot", id: target } : undefined, title: `Sens, ordre, mise de côté${other}` },
+    { key: "sort", label: "Trier et grouper", route: target ? { name: "atelier-lot", id: target } : undefined, title: `Sens, ordre, groupes, mise de côté${other}` },
     { key: "edit", label: "Retoucher", route: target ? { name: "atelier-edit", id: target } : undefined, meta: c?.todo ? `${fmt(c.todo)} à valider` : undefined, title: `Cadre, couleurs, tags${other}` },
     { key: "group", label: "Regrouper", route: { name: "atelier-group" }, meta: c ? (c.ungrouped ? `${fmt(c.ungrouped)} au groupe de départ` : "tout est regroupé") : undefined },
     { key: "export", label: "Exporter", route: { name: "atelier-export" }, meta: c ? (c.ready ? `${fmt(c.ready)} groupe(s) prêt(s)` : "aucun groupe prêt") : undefined },

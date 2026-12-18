@@ -241,6 +241,7 @@ def bodies(w: dict) -> dict[tuple[str, str], dict]:
         ("PUT", "/api/atelier/lots/{lid}/order"): {"ids": pids[::-1]},
         ("PUT", "/api/atelier/lots/{lid}/kind"): {"kind": "phone"},
         ("PATCH", "/api/atelier/photos/{uid}"): {"place": "intrus", "geo": {"lat": 1.0, "lon": 1.0}},
+        ("POST", "/api/atelier/photos/discard"): {"ids": pids[:1]},
         ("POST", "/api/atelier/inbox/analyze"): {},
         ("PUT", "/api/account/notifications"): {"inbox": False},
         ("PUT", "/api/settings/sync"): {"enabled": True},
@@ -282,7 +283,8 @@ def test_no_write_reaches_another_instance(twins, ids_of):
     payloads, done = bodies(target), []
     # à la fin : l'exécution du plan, les suppressions (le lien d'un partage avant le partage), la session
     last = {("DELETE", "/api/account/sessions/{session_id}"): 3, ("POST", "/api/atelier/execute"): 1}
-    last[("POST", "/api/atelier/lots/{lid}/archive")] = 1  # après l'analyse, et les autres écritures du lot
+    last[("POST", "/api/atelier/photos/discard")] = 1  # après l'exécution, qui archiverait la photo mise de côté
+    last[("POST", "/api/atelier/lots/{lid}/archive")] = 1.5  # après l'analyse, et les autres écritures du lot
     writes = sorted(
         (op for op in operations(app, B) - SKIP if op[0] != "GET"),
         key=lambda op: (last.get(op, 2 if op[0] == "DELETE" else 0), -len(op[1]) if op[0] == "DELETE" else 0, op),

@@ -468,15 +468,20 @@ def create_router(
 
     @r.get("/lots/{lid}")
     def atelier_lot(lid: str):
-        """Un lot et ses photos, dans l'ordre choisi à l'étape Trier (sinon des noms)."""
+        """Un lot, ses photos dans l'ordre choisi à l'étape Trier (sinon des noms), et ses groupes : celui de départ
+        d'abord, puis dans l'ordre de création."""
         p, error = plan()
         name, photos = lot_or_404(lid, p)
         taken = shot_map(photos, p)
-        dates = dates_of(p, entries(p), [g for g in p.groups if name in g.lots])
+        index = entries(p)
+        dates = dates_of(p, index)
+        blocked = blockers(p, dates)
+        groups = sorted((g for g in p.groups if name in g.lots), key=lambda g: g.start is None)
         return _json(
             {
                 "lot": _lot_out(name, photos, p),
                 "photos": [_photo_out(e, p, i, dates, taken.get(e.id)) for i, e in enumerate(photos)],
+                "groups": [_group_out(g, index, library, dates[g.id], blocked[g.id]) for g in groups],
                 "plan_error": error,
             }
         )
@@ -616,6 +621,27 @@ def create_router(
             remember(data.place, data.geo)
         return photo_out(e)
 
+    @r.post("/photos/discard")
+    def discard_photos(req: PhotoIds):
+        """Met des photos de côté d'un coup (étape Trier) : comme `state: discarded` sur chacune, en une seule écriture
+        du plan. Toutes ou aucune : un JSON illisible est signalé avant de commencer."""
+        photos = [e for e in resolve(req.ids, entries()) if e.data.state != PhotoState.DISCARDED]
+        if bad := next((e for e in photos if e.error), None):
+            raise HTTPException(409, f"{bad.stem} : JSON illisible, à corriger à la main : {bad.error}")
+
+        def fn(pl: Plan) -> None:
+            for e in photos:
+                data = e.data.model_copy(update={"state": PhotoState.DISCARDED})
+                if g := pl.group_of(e.key):
+                    data = moved(data, pl, e.lot, g, None)
+                atelier.write_photo(e.key, data)
+            for e in photos:
+                _remove(pl, e.key)
+
+        if photos:
+            change(fn)
+        return {"discarded": len(photos)}
+
     @r.get("/photos/{uid}/thumb")
     def thumb(uid: str, v: str | None = None):
         """Vignette ; avec `v` (version donnée par les listes de photos), gardée par le navigateur sans revalidation."""
@@ -738,9 +764,10 @@ def create_router(
         return [by_id[i] for i in dict.fromkeys(ids)]
 
     def move(pl: Plan, target: Group, photos: list[PhotoEntry], keep: bool) -> None:
-        """Met des photos à la fin du groupe, dans l'ordre donné ; celles qui y sont déjà gardent leur place. `keep` :
-        elles gardent les valeurs saisies de leur ancien groupe (`values.moved`). Un groupe sans options prend celles
-        du groupe d'origine ; un groupe vidé où rien n'a été saisi disparaît."""
+        """Met des photos à la fin du groupe, dans l'ordre donné ; celles qui y sont déjà gardent leur place, celles qui
+        étaient mises de côté redeviennent à vérifier. `keep` : elles gardent les valeurs saisies de leur ancien groupe
+        (`values.moved`). Un groupe sans options prend celles du groupe d'origine ; un groupe vidé où rien n'a été
+        saisi disparaît."""
         here = set(target.photos)
         photos = [e for e in photos if e.key not in here]
         sources = {e.key: pl.group_of(e.key) for e in photos}
@@ -748,6 +775,8 @@ def create_router(
             target.options = next((g.options for g in sources.values() if g and g.options), None)
         for e in photos:
             data = moved(e.data, pl, e.lot, sources[e.key], target, keep=keep)
+            if data.state == PhotoState.DISCARDED:
+                data = data.model_copy(update={"state": PhotoState.TODO})
             if data != e.data:
                 atelier.write_photo(e.key, data)  # avant le plan : au pire, une photo garde ses valeurs sans bouger
         keys = {e.key for e in photos}
@@ -757,12 +786,12 @@ def create_router(
         target.photos += [e.key for e in photos]
         left = {g.id for g in sources.values() if g}
         pl.groups[:] = [g for g in pl.groups if g.photos or g is target or not (g.id in left and g.bare)]
+        pl.lots_follow(target, stems_of(target))
 
-    def movable(ids: list[str], index: dict[str, PhotoEntry]) -> list[PhotoEntry]:
-        photos = resolve(ids, index)
-        if bad := [e.stem for e in photos if e.data.state == PhotoState.DISCARDED]:
-            raise HTTPException(409, f"mises de côté, à reprendre d'abord : {', '.join(bad[:5])}")
-        return photos
+    def stems_of(g: Group) -> dict[str, list[str]]:
+        """Toutes les photos (noms de base) des lots du groupe, mises de côté comprises."""
+        known = g.lots.intersection(atelier.lots())
+        return {lot: [e.stem for e in atelier.photos(lot)] for lot in known}
 
     @r.get("/plan")
     def get_plan():
@@ -804,10 +833,11 @@ def create_router(
 
     @r.post("/groups", status_code=201)
     def create_group(body: NewGroupBody):
-        """Nouveau groupe, vide ou avec `photos` (retirées de leur groupe) ; sans label, il s'appelle « Groupe N »."""
+        """Nouveau groupe, vide ou avec `photos` (retirées de leur groupe, ou reprises si elles étaient mises de
+        côté) ; sans label, il s'appelle « Groupe N »."""
         g = build_group(body)
         index = entries()
-        photos = movable(body.photos, index)
+        photos = resolve(body.photos, index)
 
         def fn(pl: Plan) -> None:
             pl.groups.append(g)
@@ -859,9 +889,10 @@ def create_router(
 
     @r.post("/groups/{gid}/photos")
     def add_photos(gid: str, req: MoveBody):
-        """Ajoute des photos à la fin du groupe, dans l'ordre donné ; retirées de leur autre groupe."""
+        """Ajoute des photos à la fin du groupe, dans l'ordre donné ; retirées de leur autre groupe, ou reprises si
+        elles étaient mises de côté."""
         index = entries()
-        photos = movable(req.ids, index)
+        photos = resolve(req.ids, index)
         p = change(lambda pl: move(pl, group_in(pl, gid), photos, req.keep))
         return group_out(gid, p, entries(p))
 
@@ -883,7 +914,8 @@ def create_router(
 
     @r.put("/groups/{gid}/order")
     def reorder(gid: str, req: PhotoIds):
-        """Nouvel ordre : exactement les photos présentes du groupe ; les clés sans image restent à la fin."""
+        """Nouvel ordre : exactement les photos présentes du groupe ; les clés sans image restent à la fin. Leurs lots
+        suivent (`Plan.lots_follow`)."""
         index = entries()
         keys = [e.key for e in resolve(req.ids, index)]
 
@@ -893,6 +925,7 @@ def create_router(
             if sorted(keys) != sorted(present):
                 raise HTTPException(409, "l'ordre doit reprendre exactement les photos du groupe (rechargez la page)")
             g.photos[:] = keys + [k for k in g.photos if k not in index]
+            pl.lots_follow(g, stems_of(g))
 
         p = change(fn)
         return group_out(gid, p, entries(p))
@@ -1000,6 +1033,10 @@ def _file_date(e: PhotoEntry) -> datetime | None:
 
 
 def _remove(plan: Plan, key: str) -> None:
+    """Sort une photo mise de côté de son groupe, qui disparaît s'il est vidé sans que rien n'y ait été saisi."""
     for g in plan.groups:
         if key in g.photos:
             g.photos.remove(key)
+            if not g.photos and g.bare:
+                plan.groups.remove(g)
+            return

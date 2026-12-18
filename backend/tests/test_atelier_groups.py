@@ -382,3 +382,74 @@ def test_a_version_1_plan_is_taken_over_without_loss(paths, client):
     create(client, label="Pâques", date="1988")
     assert json.loads((paths.atelier / "plan.v1.json").read_text()) == old
     assert Atelier(paths.atelier).lots() == sorted([A, B, "autre"])  # la copie n'est pas prise pour un lot
+
+
+# --- trier et grouper (homelab#486) -----------------------------------------------------------------------------------
+
+
+def lot(client, name):
+    return client.get(f"/api/atelier/lots/{lot_id(name)}").json()
+
+
+def lot_order(client, name):
+    return "".join(p["name"] for p in lot(client, name)["photos"])
+
+
+def test_a_lot_comes_with_its_groups(paths, client):
+    put(paths, A, "a", "b", "c", "d")
+    put(paths, B, "x")
+    g = create(client, photos=ids(A, "cb"))
+    both = create(client, label="Noël", photos=ids(A, "d") + ids(B, "x"))
+    found = lot(client, A)["groups"]
+    assert [x["name"] for x in found] == [A, "Groupe 1", "Noël"]  # celui de départ d'abord
+    assert found[1]["id"] == g["id"] and found[1]["photos"] == ids(A, "cb")  # dans l'ordre du groupe
+    assert found[2]["lots"] == 2
+    assert [x["id"] for x in lot(client, B)["groups"]] == [both["id"]]
+
+
+def test_the_lot_follows_the_order_of_its_groups(paths, client):
+    put(paths, A, "a", "b", "c", "d", "e", "f")
+    client.patch(f"/api/atelier/photos/{pid(f'{A}/c')}", json={"state": "discarded"})
+    g = create(client, photos=ids(A, "bdf"))
+    assert lot_order(client, A) == "abcdef"
+    client.put(f"/api/atelier/groups/{g['id']}/order", json={"ids": ids(A, "fbd")})
+    assert lot_order(client, A) == "afcbed"  # b, d et f échangent leurs places, les autres ne bougent pas
+    client.post(f"/api/atelier/groups/{g['id']}/photos", json={"ids": ids(A, "a")})
+    assert names(client, g) == "fbda" and lot_order(client, A) == "fbcdea"
+    start = groups(client)[A]
+    assert names(client, start) == "e"
+
+
+def test_photos_put_aside_come_back_in_the_chosen_group(paths, client):
+    put(paths, A, "a", "b", "c", "d")
+    g = create(client, label="Noël", place="Royan", photos=ids(A, "ab"))
+    assert client.post("/api/atelier/photos/discard", json={"ids": ids(A, "bc")}).json() == {"discarded": 2}
+    assert client.post("/api/atelier/photos/discard", json={"ids": ids(A, "b")}).json() == {"discarded": 0}
+    assert names(client, g) == "a" and names(client, groups(client)[A]) == "d"
+    b = photo(client, f"{A}/b")
+    assert (b["state"], b["group"], b["inherited"]["place"]) == ("discarded", None, "Royan")
+    r = client.post(f"/api/atelier/groups/{g['id']}/photos", json={"ids": ids(A, "cb")})
+    assert r.status_code == 200 and names(client, g) == "acb"
+    b = photo(client, f"{A}/b")
+    assert b["state"] == "todo" and b["inherited"] is None  # revenue dans le groupe quitté
+    client.post("/api/atelier/photos/discard", json={"ids": ids(A, "c")})
+    assert names(client, create(client, photos=ids(A, "c"))) == "c"
+    assert client.post("/api/atelier/photos/discard", json={"ids": ["0" * 16]}).status_code == 404
+
+
+def test_putting_aside_the_last_photo_removes_a_group_where_nothing_was_typed(paths, client):
+    put(paths, A, "a", "b", "c")
+    create(client, photos=ids(A, "a"))
+    create(client, label="Noël", photos=ids(A, "b"))
+    client.post("/api/atelier/photos/discard", json={"ids": ids(A, "ab")})
+    assert sorted(groups(client)) == [A, "Noël"]
+    create(client, photos=ids(A, "c"))
+    client.patch(f"/api/atelier/photos/{pid(f'{A}/c')}", json={"state": "discarded"})
+    assert sorted(groups(client)) == ["Noël"]
+
+
+def test_nothing_is_put_aside_when_one_json_is_unreadable(paths, client):
+    put(paths, A, "a", "b")
+    (paths.atelier / A / "b.json").write_text("{")
+    r = client.post("/api/atelier/photos/discard", json={"ids": ids(A, "ab")})
+    assert r.status_code == 409 and photo(client, f"{A}/a")["state"] == "todo"

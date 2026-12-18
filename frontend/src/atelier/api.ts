@@ -175,6 +175,14 @@ export interface Group {
   blocked: string[]; // ce qui empêche l'export (nom ou date manquants…) ; vide : exportable
 }
 
+/** Un lot, ses photos dans leur ordre et ses groupes : celui de départ d'abord, puis par ordre de création. */
+export interface LotDetail {
+  lot: LotSummary;
+  photos: AtelierPhoto[];
+  groups: Group[];
+  plan_error: string | null;
+}
+
 /** Récapitulatif de l'exécution du plan : ce qui sera écrit dans la bibliothèque. */
 export interface ExportFile {
   id: string;
@@ -276,14 +284,14 @@ export const atelier = {
     call<{ lot: LotSummary; photos: AtelierPhoto[] }>(`${base}/lots/${id}/sort-by-date`, { method: "POST" }),
   lots: () => call<{ lots: LotSummary[]; plan_error: string | null }>(`${base}/lots`),
   lot: (id: string) =>
-    call<{ lot: LotSummary; photos: AtelierPhoto[]; plan_error: string | null }>(`${base}/lots/${id}`),
-  orderLot: (id: string, ids: string[]) =>
-    call<{ lot: LotSummary; photos: AtelierPhoto[]; plan_error: string | null }>(`${base}/lots/${id}/order`, json("PUT", { ids })),
+    call<LotDetail>(`${base}/lots/${id}`),
   archiveLot: (id: string) =>
     call<{ archived: number; warnings: string[] }>(`${base}/lots/${id}/archive`, { method: "POST" }),
   checkLot: (id: string) =>
     call<{ updated: number; failed: { id: string; error: string }[] }>(`${base}/lots/${id}/check`, { method: "POST" }),
   patch: (id: string, patch: PhotoPatch) => call<AtelierPhoto>(`${base}/photos/${id}`, json("PATCH", patch)),
+  /** Met des photos de côté d'un coup ; `addToGroup` et `createGroup` les reprennent. */
+  discard: (ids: string[]) => call<{ discarded: number }>(`${base}/photos/discard`, json("POST", { ids })),
   detect: (id: string, mode?: DetectMode) =>
     call<{ corners: Point[] | null }>(`${base}/photos/${id}/detect${mode ? `?mode=${mode}` : ""}`, { method: "POST" }),
   tags: () => call<AtelierTag[]>(`${base}/tags`),

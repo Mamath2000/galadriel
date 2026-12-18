@@ -465,6 +465,17 @@ class Plan(BaseModel):
             if g.start == lot:
                 g.photos.sort(key=lambda k: rank.get(k, len(rank)))
 
+    def lots_follow(self, group: Group, stems: dict[str, list[str]]) -> None:
+        """L'ordre choisi dans un groupe vaut aussi dans ses lots, que suit l'étape Retoucher (homelab#486) : ses photos
+        y échangent leurs places, les autres ne bougent pas. `stems` : toutes les photos de chaque lot."""
+        for lot in group.lots & stems.keys():
+            order, present = self.ordered(lot, stems[lot]), set(stems[lot])
+            mine = [s for s in (k.split("/", 1)[1] for k in group.photos if k.startswith(f"{lot}/")) if s in present]
+            places, queue = set(mine), iter(mine)
+            new = [next(queue) if s in places else s for s in order]
+            if new != order:
+                self.lots[lot] = new
+
 
 def _unnumbered(g: Group) -> bool:
     return not (g.label or g.start or g.number)

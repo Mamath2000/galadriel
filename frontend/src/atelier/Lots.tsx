@@ -283,7 +283,7 @@ function LotRow({ lot, fresh, job, onChanged, onNote }: { lot: LotSummary; fresh
         )}
         {done ? (
           <>
-            <a className="btn" href={href({ name: "atelier-lot", id: lot.id })} title="Trier : sens, ordre, mise de côté (Retoucher reste accessible ensuite)" onClick={() => rememberLot(lot.id)}>
+            <a className="btn" href={href({ name: "atelier-lot", id: lot.id })} title="Trier et grouper : sens, ordre, groupes, mise de côté (Retoucher reste accessible ensuite)" onClick={() => rememberLot(lot.id)}>
               Revoir
             </a>
             <a className="btn primary" href={href({ name: "atelier-group" })} title="Regrouper : toutes les photos sont validées" onClick={() => rememberLot(lot.id)}>
@@ -338,7 +338,7 @@ function resume(lot: LotSummary): Route {
 }
 
 function resumeTitle(lot: LotSummary): string {
-  if (lot.todo > 0 && lot.checked === 0) return "Trier : sens, ordre, mise de côté";
+  if (lot.todo > 0 && lot.checked === 0) return "Trier et grouper : sens, ordre, groupes, mise de côté";
   if (lot.todo > 0) return `Retoucher, à partir de la photo ${(lot.next ?? 0) + 1}`;
   return "Regrouper : toutes les photos sont validées (Trier et Retoucher restent accessibles dans la barre des étapes)";
 }

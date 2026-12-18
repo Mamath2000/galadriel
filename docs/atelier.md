@@ -1,14 +1,14 @@
 ---
 title: Atelier d'import
-description: Atelier d'import - parcours en cinq étapes (lots, trier, retoucher, regrouper, exporter), JSON par photo, plan des groupes, chemin et nom des groupes
+description: Atelier d'import - parcours en cinq étapes (lots, trier et grouper, retoucher, regrouper, exporter), JSON par photo, plan des groupes, chemin et nom des groupes
 sidebar_position: 6
 ---
 
 # Atelier d'import
 
-L'atelier est la zone de travail entre la boîte d'arrivée et la bibliothèque : on y trie les photos d'un lot (sens,
-ordre, mise de côté), on les retouche une par une (recadrage, couleurs, tags), on les regroupe, puis on exécute le
-plan, qui exporte chaque groupe dans la bibliothèque.
+L'atelier est la zone de travail entre la boîte d'arrivée et la bibliothèque : on y trie et on y groupe les photos d'un lot
+(sens, ordre, mise de côté), on les retouche une par une (recadrage, couleurs, tags), on complète les groupes, puis on
+exécute le plan, qui exporte chaque groupe dans la bibliothèque.
 
 ```
 inbox ──────analyse──────► ATELIER (images + JSON à côté) ──exécution du plan──► bibliothèque (JPEG + XMP) ─► index
@@ -96,8 +96,9 @@ jamais par un chemin fourni par le client.
 | Route | Rôle |
 |---|---|
 | `GET /api/atelier/lots` | Lots de l'atelier, photos dans l'ordre choisi à l'étape Trier : `total`, `checked`, `discarded`, `todo`, `grouped` (dans un autre groupe que celui de départ), `ungrouped` (validées, encore au groupe de départ), `next` (rang de la première photo à valider), `errors` (JSON illisibles), `cover` (4 photos) ; `plan_error` si `plan.json` est illisible |
-| `GET /api/atelier/lots/{id}` | Le lot et ses photos dans l'ordre des noms : fichiers, réglages du JSON, groupe, `error` |
+| `GET /api/atelier/lots/{id}` | Le lot, ses photos dans leur ordre (fichiers, réglages du JSON, groupe, `error`) et ses `groups` : celui de départ d'abord, puis par ordre de création (mêmes champs que `GET …/plan`) |
 | `PATCH /api/atelier/photos/{id}` | Modifie les champs envoyés du JSON (les autres restent tels quels) : `422` valeur invalide, `409` JSON ou `plan.json` illisible (jamais écrasés) |
+| `POST /api/atelier/photos/discard` | Met des photos de côté d'un coup (`ids`), en une seule écriture du plan ; `409` si un JSON est illisible, sans rien modifier |
 | `GET /api/atelier/photos/{id}/thumb` | Vignette WebP 320 px (aperçu intégré pour un RAW seul) |
 | `GET /api/atelier/photos/{id}/image` | Aperçu JPEG 2000 px **dans le repère de l'original** (orientation EXIF appliquée, sans rotation) ; `X-Galadriel-Source` : `image`, `raw`, `raw-jxl` ou `preview` (RAW non développé). `?wb=&exposure=` : réglages RAW à essayer à la place de ceux du JSON |
 | `POST /api/atelier/photos/{id}/detect?mode=` | Bords détectés, coins dans le repère de l'original ; `null` si rien de convaincant |
@@ -109,9 +110,9 @@ jamais par un chemin fourni par le client.
 | `POST /api/atelier/groups` | Crée un groupe, tout est facultatif : `label`, `date`, `place`, `geo`, `tags`, `options`, `photos` (identifiants), `keep` |
 | `PATCH /api/atelier/groups/{id}` | Modifie les champs envoyés ; `date` ou `label` à `null` : date héritée, nom provisoire |
 | `DELETE /api/atelier/groups/{id}` | Ses photos reviennent au groupe de départ de leur lot ; `409` pour un groupe de départ |
-| `POST /api/atelier/groups/{id}/photos` | Ajoute des photos (`ids`), retirées de leur groupe ; `keep` (vrai par défaut) : elles gardent les valeurs de l'ancien. `…/photos/remove` les renvoie au groupe de départ, `PUT …/order` règle leur ordre |
+| `POST /api/atelier/groups/{id}/photos` | Ajoute des photos (`ids`), retirées de leur groupe, ou reprises si elles étaient mises de côté ; `keep` (vrai par défaut) : elles gardent les valeurs de l'ancien. `…/photos/remove` les renvoie au groupe de départ, `PUT …/order` règle leur ordre, repris dans celui du lot |
 
-- **Écarter** une photo la retire de son groupe ; la reprendre la remet au groupe de départ de son lot. Une date ou un lieu égal à celui du groupe n'est pas répété dans le JSON.
+- **Écarter** une photo la retire de son groupe ; la reprendre (`state: todo`) la remet au groupe de départ de son lot, l'ajouter à un groupe la reprend dans celui-ci. Une date ou un lieu égal à celui du groupe n'est pas répété dans le JSON.
 - Vignettes et aperçus sont générés à la demande et gardés dans `GALADRIEL_DATA/atelier-previews/` (régénérés quand
   la source change) ; ce cache peut être supprimé.
 
@@ -120,7 +121,7 @@ jamais par un chemin fourni par le client.
 Onglet **Atelier** de la barre du haut. Le parcours se fait en cinq étapes, rappelées en haut de chaque écran :
 
 ```
-1 Lots ─► 2 Trier ─► 3 Retoucher ─► 4 Regrouper ─► 5 Exporter
+1 Lots ─► 2 Trier et grouper ─► 3 Retoucher ─► 4 Regrouper ─► 5 Exporter
 ```
 
 **1. Lots** (`#/atelier`) : en haut, la boîte d'arrivée (nombre de nouvelles photos, fichiers en cours de réception,
@@ -135,25 +136,35 @@ laisse le lot en l'état, on le reprend plus tard.
 et le lot disparaît de l'atelier. L'interface ne permet pas d'annuler : les fichiers se récupèrent à la main dans
 l'archive.
 
-**2. Trier** (`#/atelier/lot/<id>`) : le lot en **mosaïque**, pour régler vite le sens, l'ordre et les photos à
-écarter.
+**2. Trier et grouper** (`#/atelier/lot/<id>`, homelab#486) : le lot **groupe par groupe**. Le groupe affiché est à gauche,
+en mosaïque ; la zone **Nouveau groupe**, les autres groupes du lot et les photos **mises de côté** restent visibles à
+droite.
 
-- **Clic gauche** sur une photo : un quart de tour vers la gauche ; **clic droit** : vers la droite.
-- **Glisser** une photo : changer sa place. L'ordre du lot est repris à l'étape Retoucher et à l'ajout dans un groupe
-  (il est gardé dans `plan.json`).
-- **✕** sur une photo, ou la glisser dans **Mises de côté** : l'écarter ; **↩** ou la glisser dans la mosaïque : la
-  reprendre. Les photos mises de côté ne sont pas exportées ; elles partent à l'archive à l'exécution du plan.
-- **⤢** : agrandir (← → pour naviguer, R / Maj+R pour tourner, X pour mettre de côté, Échap pour fermer), avec
-  aussi **⇆** / **⇅** pour retourner la photo (miroir horizontal / vertical).
+- **Clic** : sélectionner ou désélectionner une photo ; **Maj + clic** : une plage. **Clic droit** : un quart de tour vers
+  la droite, pour cette photo seulement.
+- **Glisser** une photo, ou toute la sélection en partant d'une de ses photos : sur **Nouveau groupe** (« Groupe N »), sur un
+  autre groupe du lot (à la fin), sur **Mises de côté**, ou à une autre place dans le groupe. La sélection a aussi des
+  boutons en bas de l'écran : Nouveau groupe, Déplacer vers…, Mettre de côté.
+- Cliquer un groupe à droite l'affiche. Un groupe vidé où rien n'a été saisi disparaît.
+- **Mises de côté** : cliquer une photo la reprend dans le groupe affiché ; on peut aussi la glisser dans un groupe. Les
+  photos mises de côté ne sont pas exportées ; elles partent à l'archive à l'exécution du plan.
+- **Loupe** : agrandir (← → pour naviguer, R / Maj+R pour tourner, X pour mettre de côté, Échap pour fermer), avec aussi
+  **⇆** / **⇅** pour retourner la photo (miroir horizontal / vertical).
+- **Retoucher ce groupe** ouvre l'étape suivante à sa première photo à valider. L'ordre des groupes est repris dans celui
+  du lot, que suit Retoucher.
+- Les groupes sont **propres au lot** : un groupe qui contient aussi des photos d'autres lots est montré, mais se
+  modifie à l'étape Regrouper.
 - Taille des vignettes réglable (gardée dans le navigateur) ; chaque changement est enregistré aussitôt. Tant que les
-  miniatures d'un lot qu'on vient d'ouvrir se préparent, leur barre de progression s'affiche à côté.
+  miniatures d'un lot qu'on vient d'ouvrir se préparent, leur barre de progression s'affiche en haut.
 
-| Raccourci (photo sélectionnée) | Action |
+| Raccourci | Action, sur la sélection ou sur la photo qui a le focus |
 |---|---|
 | ← → | Tourner à gauche / à droite |
 | Alt+← → | Déplacer d'une place |
-| X, Suppr | Mettre de côté / reprendre |
-| Entrée, Espace | Agrandir |
+| X, Suppr | Mettre de côté |
+| Espace, Maj+Espace | Sélectionner la photo, une plage |
+| Entrée | Agrandir la photo |
+| Ctrl+A, Échap | Sélectionner tout le groupe, rien |
 
 **3. Retoucher** (`#/atelier/retoucher/<id>?n=<rang>`) : photo par photo, dans l'ordre du lot (sans les photos mises
 de côté). **Valider, suivante** rend la photo **vérifiée** : seules les vérifiées s'exportent.
@@ -224,8 +235,8 @@ téléphone n'est jamais repris pour un scan : c'est le lieu du scan. Les lieux 
 
 Une photo regroupée reste modifiable : **Trier** et **Retoucher** sont accessibles depuis chaque lot de Regrouper et
 depuis la barre des étapes, qui mène au dernier lot traité. Sens, cadre et tags changés après coup sont pris en compte à
-l'export ; une photo mise de côté quitte son groupe. L'ordre des photos d'un groupe reste le sien (Revoir un groupe) :
-retrier le lot ne le change pas.
+l'export ; une photo mise de côté quitte son groupe. L'ordre des photos d'un groupe se règle à l'étape
+Trier et grouper ou dans Revoir un groupe.
 
 **5. Exporter** (`#/atelier/exporter[/<id>]`) : tous les groupes prêts (un nom, une année, toutes leurs photos
 validées) ou un groupe. Un groupe sans nom ou sans année n'est pas exporté : la raison est affichée.
@@ -247,7 +258,7 @@ On **groupe avant de retoucher** (homelab#485) : toute photo de l'atelier est da
 - **Groupe de départ** : chaque lot en a un, avec les photos qui ne sont dans aucun autre. Il porte le nom du lot en
   attendant, suit l'ordre choisi à l'étape Trier et disparaît une fois vide. Les photos qui arrivent ensuite s'y
   insèrent à leur date ; si une de ses photos est déjà validée, elles forment un nouveau groupe. Une photo retirée d'un
-  groupe, ou reprise après une mise de côté, y revient. Nommé, il devient un groupe comme les autres.
+  groupe à l'étape Regrouper y revient. Nommé, il devient un groupe comme les autres.
 - **Nom et date facultatifs** : sans nom, « Groupe N » (numéro propre au lot). Sans date saisie, celle de la **première
   photo** : sa date propre, sinon son EXIF ; elle suit l'ordre du groupe. Rien si l'EXIF doit être effacé : celui d'un
   scan donne le jour de la numérisation. Un groupe vidé où rien n'a été saisi disparaît.
@@ -274,7 +285,7 @@ gardé dans `plan.json` (`presets`) et donne les options de ses groupes (voir [G
 | EXIF d'origine | **effacé** (`-all=`), seules les métadonnées saisies sont écrites | **gardé** (appareil, date et heure, GPS, réglages) ; tags, description et lieu saisis s'y ajoutent |
 | Date écrite | celle du groupe (précision tirée des `xx`) | celle de la prise de vue (EXIF) ; celle du groupe seulement si la photo n'en a pas ; une date propre à la photo prime |
 | GPS écrit | celui du lieu du groupe ou de la photo | **celui de la photo** s'il existe ; sinon celui du lieu du groupe |
-| Ordre du lot | par date à l'ouverture (EXIF, sinon date du fichier), puis celui qu'on choisit à l'étape Trier | **par date de prise de vue** à l'ouverture ; « Ordre par date » le refait (sans date EXIF : à la fin, par nom) |
+| Ordre du lot | par date à l'ouverture (EXIF, sinon date du fichier), puis celui des groupes, réglé à l'étape Trier et grouper | **par date de prise de vue** à l'ouverture ; « Ordre par date » le refait (sans date EXIF : à la fin, par nom) |
 | Recadrage | bords détectés, cadre placé dedans | **photo entière**, cadre **Origine** : pas de détection ; on le réduit et le déplace sans le déformer |
 | Date et lieu à l'étape Retoucher | saisis directement | **EXIF en lecture seule** (prise de vue, GPS, appareil, dimensions) ; **Modifier** ouvre la saisie |
 | Fichier exporté | image rendue (JPEG qualité 95) | JPEG ni recadré ni en noir et blanc : **copié tel quel, sans ré-encodage** ; sinon image rendue, EXIF d'origine recopié |
@@ -286,7 +297,7 @@ gardé dans `plan.json` (`presets`) et donne les options de ses groupes (voir [G
   et les dimensions. **Modifier** ouvre la saisie de la date et du lieu, partant de l'EXIF : enregistrées, elles
   **remplacent l'EXIF à l'export** ; des coordonnées saisies remplacent le GPS de la photo (un lieu sans coordonnées le
   garde). **Remettre l'EXIF** efface la saisie. « Reprendre de la précédente » n'y reprend que les tags.
-- **Vue par date** (homelab#476) : dans Trier et Regrouper, les photos sont rangées sous des intertitres **année ›
+- **Vue par date** (homelab#476) : dans Regrouper, les photos sont rangées sous des intertitres **année ›
   mois › jour**, repliables, et « Sans date ». L'intertitre suit l'ordre du lot : une photo déplacée à la main prend son
   propre intertitre au lieu d'être remise dans son jour. Dans Regrouper, **Sélectionner** sur un intertitre choisit les
   photos du jour, du mois ou de l'année ; dans le bandeau de Retoucher, des repères marquent le changement de jour.
@@ -412,7 +423,8 @@ Règles vérifiées à chaque lecture et écriture : une photo appartient à un 
 visent pas le même dossier (sans tenir compte de la casse), identifiants uniques. Si le conflit vient d'une date
 héritée, il est signalé à l'export.
 
-`lots` garde l'ordre des photos de chaque lot choisi à l'étape Trier (noms de base) ; les photos qui n'y figurent pas
+`lots` garde l'ordre des photos de chaque lot (noms de base), que suit l'étape Retoucher. Régler l'ordre d'un groupe y
+échange les places de ses photos, sans déplacer les autres. Les photos qui n'y figurent pas
 (arrivées ensuite) viennent après, par nom. Une photo exportée ou archivée en est retirée, comme le lot quand il quitte
 l'atelier. `presets` : dernier préréglage choisi dans le lot (`scans` ou `phone`).
 

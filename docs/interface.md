@@ -22,7 +22,7 @@ navigateur fonctionne.
 | Album | `#/album/<id>` | Règle de l'album, puis ses photos ; « Modifier la règle » |
 | À dater | `#/a-dater` | Photos sans date par dossier ; dater une sélection ou un dossier : [Dater et localiser par lot](bibliotheque.md#dater-et-localiser-par-lot) |
 | Atelier | `#/atelier` | Lots à ouvrir et lots en cours : voir [Atelier d'import](atelier.md#écrans) |
-| Trier | `#/atelier/lot/<id>` | Mosaïque du lot : sens, ordre, mise de côté |
+| Trier et grouper | `#/atelier/lot/<id>` | Le lot groupe par groupe : sens, ordre, groupes, mise de côté |
 | Retoucher | `#/atelier/retoucher/<id>?n=<rang>` | Photo par photo : cadre, couleurs, tags ; valider |
 | Regrouper | `#/atelier/regrouper` | Affecter les photos vérifiées aux groupes |
 | Revoir un groupe | `#/atelier/groupe/<id>` | Modifier l'ordre, les métadonnées et les tags |
