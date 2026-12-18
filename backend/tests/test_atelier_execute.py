@@ -269,3 +269,22 @@ def test_export_develops_the_raw_with_its_settings(paths, settings):
     (entry,) = Atelier(paths.atelier).photos(LOT)
     lit = execute.render(entry)
     assert lit.convert("L").resize((1, 1)).getpixel((0, 0)) > plain.convert("L").resize((1, 1)).getpixel((0, 0))
+
+
+def test_archive_lot(paths, client, settings):
+    a = put(paths, LOT, "a", state="checked")
+    put(paths, LOT, "b")
+    group(client, [a])
+    lid = client.get("/api/atelier/lots").json()["lots"][0]["id"]
+    r = client.post(f"/api/atelier/lots/{lid}/archive")
+    assert r.status_code == 200
+    assert r.json() == {"archived": 2, "warnings": []}
+    assert client.get("/api/atelier/lots").json()["lots"] == []
+    assert not (paths.atelier / LOT).exists()
+    assert {p.name for p in (paths.archive / LOT).iterdir()} == {
+        "a.jpg",
+        "a.json",
+        "b.jpg",
+    }  # b : jamais modifiée, pas de JSON
+    assert client.get("/api/atelier/plan").json()["groups"] == []
+    assert client.post(f"/api/atelier/lots/{lid}/archive").status_code == 404

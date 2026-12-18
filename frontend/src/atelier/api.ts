@@ -254,6 +254,8 @@ export const atelier = {
     call<{ lot: LotSummary; photos: AtelierPhoto[]; plan_error: string | null }>(`${base}/lots/${id}`),
   orderLot: (id: string, ids: string[]) =>
     call<{ lot: LotSummary; photos: AtelierPhoto[]; plan_error: string | null }>(`${base}/lots/${id}/order`, json("PUT", { ids })),
+  archiveLot: (id: string) =>
+    call<{ archived: number; warnings: string[] }>(`${base}/lots/${id}/archive`, { method: "POST" }),
   checkLot: (id: string) =>
     call<{ updated: number; failed: { id: string; error: string }[] }>(`${base}/lots/${id}/check`, { method: "POST" }),
   patch: (id: string, patch: PhotoPatch) => call<AtelierPhoto>(`${base}/photos/${id}`, json("PATCH", patch)),

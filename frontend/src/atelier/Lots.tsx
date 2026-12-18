@@ -219,6 +219,21 @@ function LotRow({ lot, fresh, job, onChanged, onNote }: { lot: LotSummary; fresh
       onNote((e as Error).message);
     }
   };
+  const [archiving, setArchiving] = useState(false);
+  const archive = async () => {
+    const grouped = lot.grouped > 0 ? ` ${fmt(lot.grouped)} sont dans un groupe et en seront retirées.` : "";
+    if (!window.confirm(`Archiver le lot « ${lot.name} » (${photos(lot.total)}) sans l'exporter ?${grouped} Les fichiers sont déplacés dans l'archive et le lot disparaît.`)) return;
+    setArchiving(true);
+    try {
+      const r = await atelier.archiveLot(lot.id);
+      onNote(`« ${lot.name} » : ${photos(r.archived)} archivée${r.archived > 1 ? "s" : ""}.${r.warnings.length ? ` ${r.warnings.join(" ; ")}` : ""}`);
+    } catch (e) {
+      onNote((e as Error).message);
+    } finally {
+      setArchiving(false);
+      onChanged();
+    }
+  };
   const done = lot.todo === 0;
   const pct = (n: number) => (lot.total ? (n / lot.total) * 100 : 0);
   const kept = lot.total - lot.discarded;
@@ -257,20 +272,27 @@ function LotRow({ lot, fresh, job, onChanged, onNote }: { lot: LotSummary; fresh
         </span>
         {job && <JobBar job={job} />}
       </div>
-      {done ? (
-        <div className="at-row">
-          <a className="btn" href={href({ name: "atelier-lot", id: lot.id })} title="Trier : sens, ordre, mise de côté (Retoucher reste accessible ensuite)" onClick={() => rememberLot(lot.id)}>
-            Revoir
+      <div className="at-row">
+        {lot.checked === 0 && (
+          <button className="btn" onClick={archive} disabled={archiving || !!job} title="Archiver tout le lot sans l'exporter">
+            Archiver
+          </button>
+        )}
+        {done ? (
+          <>
+            <a className="btn" href={href({ name: "atelier-lot", id: lot.id })} title="Trier : sens, ordre, mise de côté (Retoucher reste accessible ensuite)" onClick={() => rememberLot(lot.id)}>
+              Revoir
+            </a>
+            <a className="btn primary" href={href({ name: "atelier-group" })} title="Regrouper : toutes les photos sont validées" onClick={() => rememberLot(lot.id)}>
+              Regrouper
+            </a>
+          </>
+        ) : (
+          <a className="btn primary" href={href(resume(lot))} title={resumeTitle(lot)} onClick={() => rememberLot(lot.id)}>
+            Traiter le lot
           </a>
-          <a className="btn primary" href={href({ name: "atelier-group" })} title="Regrouper : toutes les photos sont validées" onClick={() => rememberLot(lot.id)}>
-            Regrouper
-          </a>
-        </div>
-      ) : (
-        <a className="btn primary" href={href(resume(lot))} title={resumeTitle(lot)} onClick={() => rememberLot(lot.id)}>
-          Traiter le lot
-        </a>
-      )}
+        )}
+      </div>
     </div>
   );
 }

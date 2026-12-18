@@ -462,6 +462,20 @@ def create_router(
             raise HTTPException(409, f"plan.json illisible, à corriger à la main : {e.reason}") from None
         return atelier_lot(lid)
 
+    @r.post("/lots/{lid}/archive")
+    def archive_lot(lid: str):
+        """Archive le lot entier sans l'exporter : il disparaît de l'atelier."""
+        name, _ = lot_or_404(lid)
+        if any(j["running"] and (not j["atelier_lots"] or lid in j["atelier_lots"]) for j in jobs.list()):
+            raise HTTPException(409, "une analyse est en cours : réessayez quand elle sera terminée")
+        try:
+            archived, warnings = runner.archive_lot(name)
+        except Busy as e:
+            raise HTTPException(409, str(e)) from None
+        except InvalidFile as e:
+            raise HTTPException(409, f"plan.json illisible, à corriger à la main : {e.reason}") from None
+        return {"archived": archived, "warnings": warnings}
+
     @r.post("/lots/{lid}/check")
     def check_lot(lid: str):
         """Valide d'un coup les photos du lot encore à vérifier (celles qu'on ne retouche pas) ; une photo en échec

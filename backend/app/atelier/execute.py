@@ -374,6 +374,42 @@ class PlanRun:
         ready = [g.id for g in plan.groups if is_ready(g, index)]
         return prepared, discarded_to_archive(self.atelier), ready
 
+    # --- archivage d'un lot ---
+    def archive_lot(self, lot: str) -> tuple[int, list[str]]:
+        """Archive tout le lot sans l'exporter, quel que soit l'état des photos : originaux et JSON partent à
+        l'archive, les photos quittent leurs groupes et le lot vidé est retiré. Rend le nombre de photos archivées
+        et les avertissements. `Busy`, `InvalidFile` (plan illisible)."""
+        with self._lock:
+            if self.running:
+                raise Busy("une exécution du plan est en cours")
+            if not self.write_lock.acquire(blocking=False):
+                raise Busy("un scan ou une écriture dans la bibliothèque est en cours")
+        try:
+            plan = self.atelier.read_plan()  # illisible : rien n'est déplacé
+            entries = self.atelier.photos(lot)
+            keys = {e.key for e in entries}
+            groups = [g.id for g in plan.groups if keys.intersection(g.photos)]
+            status = RunStatus()
+            archived = 0
+            for e in entries:
+                try:
+                    archive_photo(e, self.archive)
+                except OSError as err:
+                    status.warn(f"{e.key} : non archivée ({err})")
+                    continue
+                if self.previews:
+                    self.previews.drop(e.id)
+                self._remove_from_plan(e.key, status)
+                archived += 1
+            self.atelier.invalidate()
+            for gid in groups:
+                self._drop_group_if_done(gid, status)
+            self._remove_lot_if_empty(lot, status)
+            return archived, status.warnings
+        finally:
+            self.atelier.invalidate()
+            self.write_lock.release()
+
     # --- tâche de fond ---
     @property
     def running(self) -> bool:
