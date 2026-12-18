@@ -37,6 +37,7 @@ from .files import Atelier
 from .groups import check_photo_key
 
 STABLE_SECONDS = 30
+Progress = Callable[[str, int, int], None]  # étape, fait, total
 _SYNCTHING_TMP = re.compile(r"^(\.syncthing\..+|~syncthing~.+)\.tmp$")
 ROOT_LOT = ""
 # Marqueur d'un dossier Syncthing : un dossier de téléphone (homelab#471) reste en place une fois vidé.
@@ -212,13 +213,31 @@ class Inbox:
         return lot
 
     # --- ouverture ---
-    def open(self, lid: str) -> OpenResult:
+    def openable(self, lid: str) -> InboxLot:
+        """Le lot, sans vérifier ses images : `FileNotFoundError` s'il n'existe plus, `ValueError` s'il n'y a rien à
+        ouvrir (contrôle rapide, avant de lancer l'ouverture en tâche de fond)."""
+        lot = self.lot(lid)
+        if lot.error:
+            raise ValueError(lot.error)
+        if not lot.ready:
+            raise ValueError("rien à ouvrir : fichiers en cours de réception ou illisibles")
+        return lot
+
+    def open(self, lid: str, progress: Progress | None = None) -> OpenResult:
         """Déplace les fichiers prêts du lot dans l'atelier. `FileNotFoundError` si le lot n'existe plus,
-        `ValueError` s'il n'y a rien à ouvrir."""
+        `ValueError` s'il n'y a rien à ouvrir. `progress(étape, fait, total)` : `check` (images lues une à une, celles
+        de ce lot seulement), puis `move` (homelab#475)."""
+        progress = progress or (lambda *_: None)
         with self._lock:
-            lot = self.lot(lid, check=True)
-            if lot.error:
-                raise ValueError(lot.error)
+            lot = self.openable(lid)
+            files, lot.ready = lot.ready, []
+            unsupported = set(lot.unsupported)
+            for i, p in enumerate(files):
+                if p.name in unsupported or readable(p):
+                    lot.ready.append(p)
+                else:
+                    lot.pending.append(Pending(p.name, "image illisible ou incomplète"))
+                progress("check", i + 1, len(files))
             if not lot.ready:
                 raise ValueError("rien à ouvrir : fichiers en cours de réception ou illisibles")
             name = lot.name or datetime.fromtimestamp(self.clock()).strftime("%Y-%m-%d %H:%M")
@@ -227,10 +246,11 @@ class Inbox:
             dest.mkdir(parents=True, exist_ok=True)
             renamed = _plan_names(lot.ready, dest)
             moved: list[str] = []
-            for src in lot.ready:
+            for i, src in enumerate(lot.ready):
                 target = renamed.get(src.name, src.name)
                 _move(src, dest / target)
                 moved.append(target)
+                progress("move", i + 1, len(lot.ready))
             if lot.name:
                 _remove_if_empty(lot.path)
             return OpenResult(name, merged, moved, renamed, lot)

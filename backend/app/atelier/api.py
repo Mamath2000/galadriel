@@ -29,6 +29,8 @@ from .execute import Busy, PlanRun, Prepared, next_rank
 from .files import CropRatio, InvalidFile, PhotoEntry, PhotoFile, PhotoState, PhotoTag, Source, normalize_raw
 from .groups import Geo, Group, PartialDate, Plan
 from .inbox import Inbox, lot_id
+from .inbox import lot_id as _lot_id  # `lot_id` est aussi le nom d'un paramètre de route
+from .jobs import Job, Jobs
 from .previews import Previews
 from .shots import Shot
 
@@ -110,6 +112,18 @@ def _tags(tags: list[PhotoTag]) -> list[dict]:
     return [t.model_dump(mode="json") for t in tags]
 
 
+def _exif_out(shot: Shot | None) -> dict | None:
+    if shot is None:
+        return None
+    return {
+        "lat": shot.lat,
+        "lon": shot.lon,
+        "camera": shot.camera,
+        "width": shot.width,
+        "height": shot.height,
+    }
+
+
 def _photo_out(e: PhotoEntry, plan: Plan, rank: int | None = None, shot: Shot | None = None) -> dict:
     g = plan.group_of(e.key)
     d = e.data
@@ -117,6 +131,7 @@ def _photo_out(e: PhotoEntry, plan: Plan, rank: int | None = None, shot: Shot | 
         "kind": plan.kind_of(e.lot),  # nature du lot : `scans` ou `phone`
         "taken": shot.taken.isoformat(timespec="minutes") if shot and shot.taken else None,  # EXIF, lots téléphone
         "gps": shot.has_gps if shot else None,  # la photo porte ses coordonnées (elles priment sur le lieu du groupe)
+        "exif": _exif_out(shot),  # EXIF affiché en lecture seule (lots téléphone, homelab#477)
         "id": e.id,
         "lot": lot_id(e.lot),
         "lot_name": e.lot,
@@ -272,15 +287,17 @@ def create_router(
 
     shots = runner.shots
 
-    def shot_map(entries: list[PhotoEntry], p: Plan) -> dict[str, Shot]:
+    def shot_map(
+        entries: list[PhotoEntry], p: Plan, progress: Callable[[int, int], None] | None = None
+    ) -> dict[str, Shot]:
         """Prise de vue (EXIF) des photos des lots de téléphone seulement : lue une fois, gardée en mémoire."""
-        return shots.get([e for e in entries if p.kind_of(e.lot) == "phone" and not e.error])
+        return shots.get([e for e in entries if p.kind_of(e.lot) == "phone" and not e.error], progress)
 
-    def sort_by_date(name: str) -> None:
+    def sort_by_date(name: str, progress: Callable[[int, int], None] | None = None) -> None:
         """Ordre du lot par date de prise de vue ; les photos sans date à la fin, par nom."""
         photos = atelier.photos(name)
         p = plan()[0]
-        taken = shot_map(photos, p)
+        taken = shot_map(photos, p, progress)
 
         def key(e: PhotoEntry) -> tuple[bool, datetime, str]:
             when = taken[e.id].taken if e.id in taken else None
@@ -302,27 +319,47 @@ def create_router(
         """
         return [lot.to_dict() for lot in inbox.lots()]
 
-    @r.post("/inbox/{lot_id}/open")
+    jobs = Jobs()  # ouvertures en cours, propres à cette instance (homelab#475)
+
+    @r.post("/inbox/{lot_id}/open", status_code=202)
     def open_lot(lot_id: str, req: OpenBody | None = None):
-        """Déplace les fichiers prêts du lot dans l'atelier ; le reste est repris à l'ouverture suivante.
+        """Lance l'ouverture du lot en tâche de fond (suivie par `GET /jobs`) : ses fichiers prêts vont dans
+        l'atelier, le reste est repris à l'ouverture suivante. 404 / 409 tout de suite si le lot n'existe plus ou n'a
+        rien à ouvrir.
 
         `kind` : nature du lot, `scans` (numérisations, EXIF effacé à l'export) ou `phone` (photos du téléphone : EXIF
         gardé, lot ordonné par date de prise de vue) ; absent, un lot déjà dans l'atelier garde la sienne.
         """
         try:
-            opened = inbox.open(lot_id)
+            lot = inbox.openable(lot_id)
         except FileNotFoundError:
             raise HTTPException(404, "lot introuvable") from None
         except ValueError as e:
             raise HTTPException(409, str(e)) from None
-        if req and req.kind:
-            try:
-                set_kind(opened.lot, req.kind)
-                if req.kind == "phone":
-                    sort_by_date(opened.lot)
-            except (InvalidFile, ValueError, OSError) as err:
-                raise HTTPException(409, f"lot ouvert, mais sa nature n'est pas enregistrée : {err}") from None
-        return opened.to_dict()
+        kind = req.kind if req else None
+
+        def work(job: Job) -> None:
+            opened = inbox.open(lot_id, lambda phase, done, total: jobs.step(job, phase, done, total))
+            job.result, job.atelier_lot = opened.to_dict(), _lot_id(opened.lot)
+            if kind:
+                try:
+                    set_kind(opened.lot, kind)
+                    if kind == "phone":
+                        jobs.step(job, "dates")
+                        sort_by_date(opened.lot, lambda done, total: jobs.step(job, "dates", done, total))
+                except (InvalidFile, ValueError, OSError) as err:
+                    raise ValueError(f"lot ouvert, mais sa nature n'est pas enregistrée : {err}") from None
+            jobs.thumbs(job, atelier.photos(opened.lot), lambda e: previews.thumb(e.id, e.source_file))
+
+        try:
+            return jobs.start(lot_id, lot.name, work).to_dict()
+        except ValueError as e:
+            raise HTTPException(409, str(e)) from None
+
+    @r.get("/jobs")
+    def open_jobs():
+        """Ouvertures de lots en cours et récentes (30 min) : étape, avancement, compte rendu, erreur."""
+        return {"jobs": jobs.list()}
 
     # --- lots de l'atelier ---
     @r.get("/lots")

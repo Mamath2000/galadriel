@@ -162,3 +162,63 @@ def test_a_phone_folder_stays_and_hides_once_empty(dirs):
     assert phone.is_dir() and inbox.lots() == []
     fill(phone, "b.jpg")
     assert [x.photos for x in inbox.lots()] == [1]
+
+
+# --- ouverture en tâche de fond, progression (homelab#475) -----------------------------------------------------------
+
+
+def test_open_reports_progress_and_reads_only_the_opened_lot(dirs, monkeypatch):
+    import app.atelier.inbox as inbox_mod
+
+    root, _ = dirs
+    fill(root / LOT, "a.jpg", "b.jpg")
+    fill(root / "autre", "c.jpg")
+    read: list[str] = []
+    real = inbox_mod.readable
+    monkeypatch.setattr(inbox_mod, "readable", lambda p: read.append(p.name) or real(p))
+    steps: list[tuple[str, int, int]] = []
+    inbox_at(dirs).open(lot_id(LOT), lambda *s: steps.append(s))
+    assert sorted(read) == ["a.jpg", "b.jpg"]  # l'autre lot n'est pas lu
+    assert steps == [("check", 1, 2), ("check", 2, 2), ("move", 1, 2), ("move", 2, 2)]
+
+
+def test_open_job_moves_the_lot_then_prepares_thumbnails(paths, client, settings):
+    from conftest import inst, open_lot
+
+    fill(paths.inbox / LOT, "a.jpg", "b.jpg")
+    inst(client.app).inbox.stable_seconds = 0
+    lid = client.get("/api/atelier/inbox").json()[0]["id"]
+    job = open_lot(client, lid)
+    assert job["phase"] == "done" and job["error"] is None and job["failed"] == 0
+    assert job["result"]["photos"] == 2 and job["atelier_lot"] == lot_id(LOT)
+    assert (job["done"], job["total"]) == (2, 2)  # dernière étape : les vignettes
+    assert len(list(inst(client.app).previews.root.rglob("*-320.webp"))) == 2
+    assert client.get("/api/atelier/inbox").json() == []
+
+
+def test_a_failed_open_is_reported_in_the_job(paths, client, settings, monkeypatch):
+    from conftest import inst, open_lot
+
+    fill(paths.inbox / LOT, "a.jpg")
+    i = inst(client.app)
+    i.inbox.stable_seconds = 0
+    lid = client.get("/api/atelier/inbox").json()[0]["id"]
+
+    def boom(*_a, **_k):
+        raise OSError("disque plein")
+
+    monkeypatch.setattr(i.inbox, "open", boom)
+    job = open_lot(client, lid)
+    assert job["phase"] == "error" and job["error"] == "disque plein" and job["running"] is False
+
+
+def test_the_same_lot_cannot_be_opened_twice_at_once():
+    import threading
+
+    from app.atelier.jobs import Jobs
+
+    jobs, gate = Jobs(), threading.Event()
+    jobs.start("x", "lot", lambda job: gate.wait(5))
+    with pytest.raises(ValueError):
+        jobs.start("x", "lot", lambda job: None)
+    gate.set()

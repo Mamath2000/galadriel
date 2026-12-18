@@ -25,6 +25,8 @@ TAGS = [
     "-Composite:GPSLongitude",
     "-Composite:ImageSize",
     "-EXIF:Orientation",
+    "-EXIF:Make",  # appareil : affiché pour les photos du téléphone (homelab#477)
+    "-EXIF:Model",
 ]
 _READY = b"{ready}"
 

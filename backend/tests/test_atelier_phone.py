@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from conftest import inst, make_scan
+from conftest import inst, make_scan, open_lot
 from PIL import Image, ImageOps
 
 from app.atelier.files import photo_id
@@ -108,6 +108,8 @@ def test_photos_report_their_shot_in_phone_lots_only(client, lot):
     photos = {p["name"]: p for p in client.get(f"/api/atelier/lots/{lot_id(LOT)}").json()["photos"]}
     assert photos["a"]["taken"] == "2026-11-20T10:15" and photos["a"]["gps"] is True
     assert photos["b"]["gps"] is False and photos["z"]["taken"] is None
+    assert photos["a"]["exif"] == {"lat": 47.48, "lon": -3.1, "camera": "Samsung SM-S931B", "width": 800, "height": 600}
+    assert photos["b"]["exif"]["lat"] is None  # affiché en lecture seule (homelab#477)
 
 
 def test_sort_by_date_puts_undated_photos_last(client, lot):
@@ -124,7 +126,8 @@ def test_opening_a_phone_lot_orders_it_by_date(paths, client, settings):
     phone_jpeg(inbox / "y.jpg", "2026:11:20 09:00:00")
     inst(client.app).inbox.stable_seconds = 0  # fichiers déposés à l'instant : déjà stables
     lid = next(lot["id"] for lot in client.get("/api/atelier/inbox").json())
-    assert client.post(f"/api/atelier/inbox/{lid}/open", json={"kind": "phone"}).status_code == 200
+    job = open_lot(client, lid, {"kind": "phone"})
+    assert job["phase"] == "done" and job["result"]["photos"] == 2 and job["total"] == 2  # vignettes faites
     body = client.get(f"/api/atelier/lots/{lot_id('vacances')}").json()
     assert body["lot"]["kind"] == "phone" and [p["name"] for p in body["photos"]] == ["y", "x"]
 
@@ -135,7 +138,7 @@ def test_opening_without_a_kind_keeps_scans(paths, client, settings):
     make_scan(inbox / "s.jpg", size=(300, 200))
     inst(client.app).inbox.stable_seconds = 0
     lid = next(lot["id"] for lot in client.get("/api/atelier/inbox").json())
-    assert client.post(f"/api/atelier/inbox/{lid}/open").status_code == 200
+    assert open_lot(client, lid)["phase"] == "done"
     assert client.get(f"/api/atelier/lots/{lot_id('scans')}").json()["lot"]["kind"] == "scans"
 
 
@@ -172,6 +175,18 @@ def test_photo_gps_prevails_over_the_group_place(paths, client, settings, lot):
     gb = exif(b, "-GPSLatitude", "-GPSLongitude")
     assert (round(gb["GPSLatitude"], 2), round(gb["GPSLongitude"], 2)) == (48.85, 2.35)  # sans GPS : celui du groupe
     assert exif(a, "-XMP-iptcCore:Location")["Location"] == "Paris"
+
+
+def test_coordinates_typed_for_the_photo_replace_its_gps(paths, client, settings, lot):
+    """« Modifier » (homelab#477) : ce qui est saisi pour la photo remplace son EXIF ; le lieu du groupe, lui, non."""
+    set_kind(client)
+    check(paths, "a", place="Lyon", geo={"lat": 45.76, "lon": 4.84})
+    make_group(client, ["a"], place="Paris", geo={"lat": 48.85, "lon": 2.35, "id": 2988507})
+    run(client)
+    (f,) = exported(paths).values()
+    g = exif(f, "-GPSLatitude", "-GPSLongitude")
+    assert (round(g["GPSLatitude"], 2), round(g["GPSLongitude"], 2)) == (45.76, 4.84)
+    assert exif(f, "-XMP-iptcCore:Location")["Location"] == "Lyon"
 
 
 def test_exif_date_is_kept_but_a_photo_without_one_gets_the_group_date(paths, client, settings, lot):

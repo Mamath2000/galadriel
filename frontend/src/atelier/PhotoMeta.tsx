@@ -25,15 +25,18 @@ export function PhotoMeta(p: {
   photo: AtelierPhoto;
   disabled: boolean;
   onSave: (patch: Pick<AtelierPhoto, "date" | "place" | "geo">) => void;
+  /** Valeurs de départ à la place de celles du groupe : l'EXIF d'une photo du téléphone (homelab#477). */
+  base?: { date: string | null; place: string | null; geo: Geo | null; hint: string; restore: string };
 }) {
   const g = p.photo.group;
+  const base = p.base ?? (g ? { date: g.date, place: g.place, geo: g.geo, hint: `Date du groupe « ${g.name} » : ${formatGroupDate(g.date)}.`, restore: "Reprendre ceux du groupe" } : null);
   const own = !!(p.photo.date || p.photo.place);
-  const [y0, m0, d0] = dateFields(p.photo.date ?? g?.date ?? null);
+  const [y0, m0, d0] = dateFields(p.photo.date ?? base?.date ?? null);
   const [year, setYear] = useState(y0);
   const [month, setMonth] = useState(m0);
   const [day, setDay] = useState(d0);
   const [precision, setPrecision] = useState<Precision>(d0 ? "day" : m0 ? "month" : "year");
-  const first: PlaceValue = p.photo.place ? { place: p.photo.place, geo: p.photo.geo } : { place: g?.place ?? "", geo: g?.geo ?? null };
+  const first: PlaceValue = p.photo.place ? { place: p.photo.place, geo: p.photo.geo } : { place: base?.place ?? "", geo: base?.geo ?? null };
   const [place, setPlace] = useState<PlaceValue>(first);
   const [lat, setLat] = useState(first.geo ? String(first.geo.lat) : "");
   const [lon, setLon] = useState(first.geo ? String(first.geo.lon) : "");
@@ -44,7 +47,7 @@ export function PhotoMeta(p: {
   const bad = Number.isNaN(la) || Number.isNaN(lo) || (la !== null && (la < -90 || la > 90)) || (lo !== null && (lo < -180 || lo > 180)) || (la === null) !== (lo === null);
   const geo: Geo | null = !bad && la !== null && lo !== null ? { lat: la, lon: lo, id: place.geo?.id ?? null, label: place.geo?.label ?? null } : null;
   const pl = place.place.trim() || null;
-  const was = { date: p.photo.date ?? g?.date ?? null, place: p.photo.place ?? g?.place ?? null, geo: p.photo.geo ?? g?.geo ?? null };
+  const was = { date: p.photo.date ?? base?.date ?? null, place: p.photo.place ?? base?.place ?? null, geo: p.photo.geo ?? base?.geo ?? null };
   const changed = iso !== was.date || pl !== was.place || (geo?.lat ?? null) !== (was.geo?.lat ?? null) || (geo?.lon ?? null) !== (was.geo?.lon ?? null);
   const valid = !!iso && !bad;
 
@@ -88,7 +91,7 @@ export function PhotoMeta(p: {
           )}
         </div>
         <span className="pe-hint">
-          {own || !g ? "Date propre à cette photo." : `Date du groupe « ${g.name} » : ${formatGroupDate(g.date)}.`}
+          {own || !base ? "Date propre à cette photo." : base.hint}
         </span>
       </div>
 
@@ -116,7 +119,11 @@ export function PhotoMeta(p: {
             <input className="pe-field" inputMode="decimal" value={lon} disabled={p.disabled} onChange={(e) => setLon(e.target.value)} />
           </label>
         </div>
-        <span className="pe-hint">Les coordonnées viennent du lieu choisi (GeoNames) ; une photo qui porte son GPS le garde à l'export.</span>
+        <span className="pe-hint">
+          {p.base
+            ? "Les coordonnées viennent du lieu choisi (GeoNames) ; enregistrées, elles remplacent le GPS de la photo à l'export."
+            : "Les coordonnées viennent du lieu choisi (GeoNames) ; une photo qui porte son GPS le garde à l'export."}
+        </span>
         {!valid && <span className="error">{!iso ? "Année : 4 chiffres." : "Latitude et longitude : deux nombres valides, ou aucun."}</span>}
         {(changed || own) && (
           <div className="pe-row">
@@ -125,7 +132,7 @@ export function PhotoMeta(p: {
             </button>
             {own && (
               <button className="btn small" disabled={p.disabled} onClick={() => p.onSave({ date: null, place: null, geo: null })}>
-                Reprendre ceux du groupe
+                {base?.restore ?? "Reprendre ceux du groupe"}
               </button>
             )}
           </div>

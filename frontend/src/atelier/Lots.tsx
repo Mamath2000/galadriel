@@ -2,9 +2,10 @@ import { useCallback, useEffect, useState } from "react";
 import { fmt, photos } from "../library/api";
 import { Tile } from "../library/Tile";
 import { href, type Route } from "../router";
-import { atelier, KIND_LABEL, type InboxLot, type LotKind, type LotSummary, type OpenResult } from "./api";
+import { atelier, KIND_LABEL, type InboxLot, type LotKind, type LotSummary, type OpenJob, type OpenResult } from "./api";
 import "./atelier.css";
 import { rememberLot } from "./Mosaic";
+import { JobBar, useJobs } from "./jobs";
 import { Steps } from "./Steps";
 
 /** Atelier, étape 1 : lots arrivés dans la boîte d'arrivée (à ouvrir) et lots de l'atelier, avec leur avancement ;
@@ -14,7 +15,7 @@ export function Lots() {
   const [lots, setLots] = useState<LotSummary[] | null>(null);
   const [planError, setPlanError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [opening, setOpening] = useState<string | null>(null);
+  const [kick, setKick] = useState(0); // relire les ouvertures en cours tout de suite
   const [opened, setOpened] = useState<{ id: string; result: OpenResult } | null>(null);
   const [kinds, setKinds] = useState<Record<string, LotKind>>({}); // nature choisie pour chaque lot à ouvrir
   const [note, setNote] = useState<string | null>(null);
@@ -36,19 +37,22 @@ export function Lots() {
     return () => window.clearInterval(t);
   }, [refresh]);
 
+  // Ouverture en tâche de fond (homelab#475) : compte rendu dès que le lot est dans l'atelier, pendant que les dates et
+  // les miniatures se préparent ; l'avancement se retrouve en revenant sur l'écran.
+  const jobs = useJobs((job) => {
+    if (job.error) setError(`« ${job.name || "racine"} » : ${job.error}`);
+    if (job.result) setOpened({ id: job.atelier_lot ?? "", result: job.result });
+    refresh();
+  }, kick);
+  const opening = (l: InboxLot) => jobs.find((j) => j.lot === l.id && j.running && !j.result);
+
   const open = async (lot: InboxLot) => {
-    setOpening(lot.id);
     setError(null);
     try {
-      const result = await atelier.open(lot.id, kinds[lot.id] ?? "scans");
-      const r = await atelier.lots();
-      setLots(r.lots);
-      setOpened({ id: r.lots.find((l) => l.name === result.lot)?.id ?? "", result });
-      setInbox(await atelier.inbox());
+      await atelier.open(lot.id, kinds[lot.id] ?? "scans");
+      setKick((k) => k + 1);
     } catch (e) {
       setError((e as Error).message);
-    } finally {
-      setOpening(null);
     }
   };
 
@@ -89,10 +93,11 @@ export function Lots() {
                   <span className="at-meta">{inboxMeta(l)}</span>
                   {l.error && <span className="error">{l.error}</span>}
                 </div>
-                <button className="btn primary" onClick={() => open(l)} disabled={!!opening || !!l.error || l.files === 0}>
-                  {opening === l.id ? "Ouverture…" : "Ouvrir"}
+                <button className="btn primary" onClick={() => open(l)} disabled={!!opening(l) || !!l.error || l.files === 0}>
+                  {opening(l) ? "Ouverture…" : "Ouvrir"}
                 </button>
               </div>
+              {opening(l) && <JobBar job={opening(l)!} />}
               <div className="at-natures" role="radiogroup" aria-label={`Nature du lot ${l.name ?? "racine"}`}>
                 {(Object.keys(KIND_LABEL) as LotKind[]).map((k) => {
                   const on = (kinds[l.id] ?? "scans") === k;
@@ -126,7 +131,9 @@ export function Lots() {
         {lots === null ? null : lots.length === 0 ? (
           <div className="at-empty">Aucun lot pour l'instant : ouvrez un lot arrivé dans la boîte d'arrivée.</div>
         ) : (
-          lots.map((l) => <LotRow key={l.id} lot={l} fresh={opened?.id === l.id} onChanged={refresh} onNote={setNote} />)
+          lots.map((l) => (
+            <LotRow key={l.id} lot={l} fresh={opened?.id === l.id} job={jobs.find((j) => j.atelier_lot === l.id && j.running)} onChanged={refresh} onNote={setNote} />
+          ))
         )}
       </section>
       </div>
@@ -186,7 +193,7 @@ const KIND_TITLE: Record<LotKind, string> = {
   phone: "Photos du téléphone : l'EXIF d'origine est gardé (date et heure, GPS, appareil), le lot est ordonné par date de prise de vue",
 };
 
-function LotRow({ lot, fresh, onChanged, onNote }: { lot: LotSummary; fresh: boolean; onChanged: () => void; onNote: (t: string | null) => void }) {
+function LotRow({ lot, fresh, job, onChanged, onNote }: { lot: LotSummary; fresh: boolean; job?: OpenJob; onChanged: () => void; onNote: (t: string | null) => void }) {
   const change = async (kind: LotKind) => {
     try {
       await atelier.setLotKind(lot.id, kind);
@@ -240,6 +247,7 @@ function LotRow({ lot, fresh, onChanged, onNote }: { lot: LotSummary; fresh: boo
           {lot.discarded > 0 && ` · ${fmt(lot.discarded)} mises de côté`}
           {lot.errors > 0 && <span className="error"> · {lot.errors} JSON illisible(s)</span>}
         </span>
+        {job && <JobBar job={job} />}
       </div>
       {done ? (
         <div className="at-row">

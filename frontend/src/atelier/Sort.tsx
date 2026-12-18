@@ -3,6 +3,8 @@ import { fmt, photos as nPhotos } from "../library/api";
 import { href } from "../router";
 import { atelier, type AtelierPhoto } from "./api";
 import "./atelier.css";
+import { DateHead, useDateView } from "./dates";
+import { JobBar, useJobs } from "./jobs";
 import { Lightbox, LotHead, Result, TileImage, TileSize, useLot, useTileSize } from "./Mosaic";
 import { useSaver } from "./saver";
 import { Steps } from "./Steps";
@@ -20,6 +22,8 @@ export function Sort({ id }: { id: string }) {
   const [zoom, setZoom] = useState<number | null>(null);
   const [result, setResult] = useState<{ id: string; name: string; v: number } | null>(null); // aperçu de la photo finale
   const [version, setVersion] = useState(0);
+  const dates = useDateView(); // lot « téléphone » : intertitres par date (homelab#476)
+  const thumbs = useJobs().find((j) => j.atelier_lot === id && j.running); // miniatures en préparation (#475)
   const saver = useSaver(
     useCallback((p: AtelierPhoto, still) => put(p.id, { ...p, ...still }), [put]),
     300,
@@ -202,6 +206,7 @@ export function Sort({ id }: { id: string }) {
             <strong>✕</strong> : mettre de côté
           </span>
           <div className="at-grow" />
+          {thumbs && <JobBar job={thumbs} />}
           <TileSize size={size} onChange={setSize} />
         </div>
         {error && <p className="error">{error}</p>}
@@ -212,7 +217,7 @@ export function Sort({ id }: { id: string }) {
           onDragOver={dragOver("keep", null)}
           onDrop={onDrop("keep", null)}
         >
-          {kept.map((p, i) => tile(p, i, "keep"))}
+          {dates.entries(kept).map((e) => (e.kind === "head" ? <DateHead key={e.key} head={e} onToggle={dates.toggle} /> : tile(e.item, e.index, "keep")))}
           {kept.length === 0 && <div className="at-empty">Toutes les photos sont mises de côté.</div>}
         </section>
 

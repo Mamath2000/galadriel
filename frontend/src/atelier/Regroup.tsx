@@ -4,6 +4,7 @@ import { useKnownTags, type KnownTag } from "../library/tags";
 import { href } from "../router";
 import { atelier, commonDate, formatGroupDate, groupDate, photoTransform, type AtelierPhoto, type Geo, type Group, type LotSummary } from "./api";
 import "./atelier.css";
+import { DateHead, useDateView } from "./dates";
 import { Steps } from "./Steps";
 import { PlaceInput, type PlaceValue } from "./PlaceInput";
 import { TagZone } from "./TagZone";
@@ -46,6 +47,7 @@ export function Regroup() {
     () => (list ?? []).filter((p) => (!lot || p.lot_name === lot) && (!ungroupedOnly || !p.group)),
     [list, lot, ungroupedOnly],
   );
+  const dates = useDateView(); // lots « téléphone » : intertitres par date (homelab#476)
   const sections = useMemo(() => {
     const out = new Map<string, AtelierPhoto[]>();
     for (const p of visible) out.set(p.lot_name, [...(out.get(p.lot_name) ?? []), p]);
@@ -171,7 +173,24 @@ export function Regroup() {
                 <a className="btn small" href={href({ name: "atelier-edit", id: ps[0].lot })} title="Cadre, couleurs, tags">Retoucher</a>
               </div>
               <div className="at-picks">
-                {ps.map((p) => (
+                {dates.entries(ps).map((e) => {
+                  if (e.kind === "head") {
+                    const all = e.ids.every((x) => selected.has(x));
+                    return (
+                      <DateHead
+                        key={e.key}
+                        head={e}
+                        onToggle={dates.toggle}
+                        extra={
+                          <button className="btn small" onClick={() => setSelected(all ? new Set([...selected].filter((x) => !e.ids.includes(x))) : new Set([...selected, ...e.ids]))}>
+                            {all ? "Désélectionner" : "Sélectionner"}
+                          </button>
+                        }
+                      />
+                    );
+                  }
+                  const p = e.item;
+                  return (
                   <button
                     key={p.id}
                     className={`at-pick${selected.has(p.id) ? " on" : ""}`}
@@ -183,7 +202,8 @@ export function Regroup() {
                     {selected.has(p.id) && <span className="badge ok" aria-hidden="true">✓</span>}
                     {p.group && <span className="at-pick-group">{p.group.name}</span>}
                   </button>
-                ))}
+                  );
+                })}
               </div>
             </div>
           ))}

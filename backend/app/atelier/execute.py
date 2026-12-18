@@ -108,7 +108,8 @@ def change_for(
     texte est refusé.
 
     `shot` : prise de vue d'une photo du téléphone, dont l'EXIF est gardé : sa date et heure ne sont pas remplacées par
-    celle du groupe (sauf date propre à la photo), et son GPS prime sur celui du lieu du groupe.
+    celle du groupe (sauf date propre à la photo), et son GPS prime sur celui du lieu du groupe (sauf coordonnées
+    propres à la photo, saisies avec « Modifier » : homelab#477).
     """
     d = entry.data
     when, place = d.effective(group)
@@ -116,7 +117,7 @@ def change_for(
     tags = merge_tags(group.tags, d.tags)
     geo = d.effective_geo(group)
     keep_date = shot is not None and shot.taken is not None and d.date is None
-    keep_gps = shot is not None and shot.has_gps
+    keep_gps = shot is not None and shot.has_gps and d.geo is None
     change = Change(
         add=[(t.category, t.name) for t in tags],
         date=UNSET if keep_date else when.iso,

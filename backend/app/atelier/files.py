@@ -29,7 +29,7 @@ from .groups import Geo, Group, PartialDate, PhotoTag, Plan, check_photo_key
 
 PHOTO_VERSION = 1
 PLAN_FILE = "plan.json"
-CropRatio = Literal["1:1", "4:3", "3:2", "16:9"]
+CropRatio = Literal["orig", "1:1", "4:3", "3:2", "16:9"]  # `orig` : proportion du fichier (homelab#478)
 
 
 def photo_id(key: str) -> str:

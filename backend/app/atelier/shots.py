@@ -8,6 +8,7 @@ en mémoire tant que le fichier ne change pas.
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -17,6 +18,8 @@ from ..library import dates
 from ..library.exiftool import ExifTool
 from .files import PhotoEntry
 
+CHUNK = 100  # photos lues par appel à exiftool
+
 
 @dataclass(frozen=True)
 class Shot:
@@ -25,6 +28,9 @@ class Shot:
     lat: float | None = None
     lon: float | None = None
     orientation: int = 1  # EXIF, 1 à 8
+    camera: str | None = None  # marque et modèle de l'appareil
+    width: int | None = None  # dimensions de l'image, en pixels
+    height: int | None = None
 
     @property
     def has_gps(self) -> bool:
@@ -46,7 +52,23 @@ def parse(meta: dict) -> Shot:
         orientation = int(meta.get("EXIF:Orientation") or 1)
     except (TypeError, ValueError):
         orientation = 1
-    return Shot(taken, precise, lat, lon, orientation if 1 <= orientation <= 8 else 1)
+    return Shot(taken, precise, lat, lon, orientation if 1 <= orientation <= 8 else 1, _camera(meta), *_size(meta))
+
+
+def _camera(meta: dict) -> str | None:
+    """« Samsung SM-S931B » : la marque n'est pas répétée quand le modèle la contient déjà (« Canon EOS 5D »)."""
+    make, model = (str(meta.get(f"EXIF:{t}") or "").strip() for t in ("Make", "Model"))
+    if make and model.lower().startswith(make.lower().split()[0]):
+        return model
+    return " ".join(x for x in (make.title() if make.isupper() else make, model) if x) or None
+
+
+def _size(meta: dict) -> tuple[int | None, int | None]:
+    try:
+        w, h = (int(float(x)) for x in str(meta["Composite:ImageSize"]).replace("x", " ").split())
+    except (KeyError, ValueError, TypeError):
+        return None, None
+    return (w, h) if w > 0 and h > 0 else (None, None)
 
 
 def source_of(entry: PhotoEntry) -> Path:
@@ -60,8 +82,9 @@ class Shots:
         self._cache: dict[tuple[str, int, int], Shot] = {}
         self._lock = threading.Lock()
 
-    def get(self, entries: list[PhotoEntry]) -> dict[str, Shot]:
-        """Prise de vue de chaque photo, par identifiant ; `Shot()` vide si l'EXIF est illisible ou exiftool absent."""
+    def get(self, entries: list[PhotoEntry], progress: Callable[[int, int], None] | None = None) -> dict[str, Shot]:
+        """Prise de vue de chaque photo, par identifiant ; `Shot()` vide si l'EXIF est illisible ou exiftool absent.
+        `progress(lues, à lire)` : par paquets de `CHUNK` photos (homelab#475)."""
         keys: dict[str, tuple[str, int, int]] = {}
         missing: list[tuple[str, Path]] = []
         with self._lock:
@@ -77,8 +100,12 @@ class Shots:
                     missing.append((e.id, path))
         if missing:
             try:
+                rows = []
                 with ExifTool(self.exiftool) as et:
-                    rows = et.read([p for _, p in missing])
+                    for i in range(0, len(missing), CHUNK):
+                        rows += et.read([p for _, p in missing[i : i + CHUNK]])
+                        if progress:
+                            progress(len(rows), len(missing))
             except (OSError, RuntimeError):
                 rows = [{} for _ in missing]
             with self._lock:

@@ -88,6 +88,17 @@ kbd { font-family: ui-monospace, Menlo, monospace; font-size: 11px; padding: 1px
 }
 .at-thumb:hover, .at-thumb.on { opacity: 1; }
 .at-thumb.on { border-color: var(--accent); }
+.at-strip-day { flex: none; align-self: center; font-size: 11px; color: var(--muted); writing-mode: vertical-rl; transform: rotate(180deg); padding: 0 2px; border-left: 1px solid var(--line, rgba(255,255,255,.12)); }
+/* vue par date des photos du téléphone (homelab#476) : intertitres sur toute la largeur de la grille */
+.at-datehead { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; padding-top: 6px; }
+.at-datehead + .at-datehead { padding-top: 0; }
+.at-datehead-btn { display: inline-flex; align-items: baseline; gap: 8px; background: none; border: 0; color: var(--text); cursor: pointer; padding: 2px 0; font: inherit; }
+.at-datehead-arrow { width: 1em; color: var(--muted); }
+.at-datehead.l0 .at-datehead-label { font-size: 18px; font-weight: 700; }
+.at-datehead.l1 .at-datehead-label { font-size: 15px; font-weight: 600; text-transform: capitalize; }
+.at-datehead.l1 { padding-left: 14px; }
+.at-datehead.l2 { padding-left: 28px; }
+.at-datehead.l2 .at-datehead-label { font-size: 13px; font-weight: 600; }
 .at-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .at-thumb .badge {
   position: absolute; top: 4px; right: 4px; width: 16px; height: 16px; border-radius: 50%; font-size: 11px; font-weight: 700;
@@ -147,6 +158,8 @@ kbd { font-family: ui-monospace, Menlo, monospace; font-size: 11px; padding: 1px
 .at-warn { font-size: 12px; color: var(--accent); }
 p.at-warn { margin: 0; }
 .at-picks, .at-order { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); grid-auto-rows: 104px; gap: 8px; }
+.at-picks:has(.at-datehead) { grid-auto-rows: auto; }
+.at-picks:has(.at-datehead) .at-pick { height: 104px; }
 .at-pick {
   position: relative; padding: 0; border: 0; border-radius: 4px; overflow: hidden; background: var(--field); cursor: pointer;
 }
@@ -319,7 +332,11 @@ p.at-warn { margin: 0; }
 
 /* Photos du téléphone (homelab#415) */
 .at-kind { height: 32px; width: auto; padding: 0 8px; font-size: 13px; margin-left: 8px; }
-.at-phone { display: flex; flex-direction: column; gap: 4px; }
+.at-phone { display: flex; flex-direction: column; gap: 6px; }
+.at-exif { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; font-size: 13px; }
+.at-exif dt { color: var(--muted); }
+.at-exif dd { margin: 0; overflow-wrap: anywhere; }
+.at-exif-own { color: var(--accent, inherit); }
 .at-inbox .seg { flex: none; }
 .at-inbox .seg label { white-space: nowrap; }
 
@@ -359,3 +376,11 @@ p.at-warn { margin: 0; }
 /* Bouton coloré sur fond noir (Regrouper, Reprendre de la précédente). */
 .at-toolbar .at-tb-btn { background: #000; color: var(--accent); border: 1px solid var(--accent); font-weight: 600; }
 .at-toolbar .at-tb-btn:hover:not(:disabled) { background: #17150f; }
+
+/* ouverture d'un lot en tâche de fond (homelab#475) */
+.at-job { display: flex; flex-direction: column; gap: 4px; min-width: 220px; }
+.at-job-text { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; }
+.at-job-track { height: 6px; border-radius: 3px; background: var(--field); overflow: hidden; position: relative; }
+.at-job-fill { height: 100%; background: var(--accent); transition: width .3s ease; }
+.at-job-track.busy .at-job-fill { position: absolute; width: 30%; animation: at-job-busy 1.2s ease-in-out infinite; }
+@keyframes at-job-busy { from { left: -30%; } to { left: 100%; } }

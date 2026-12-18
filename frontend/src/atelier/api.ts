@@ -3,9 +3,18 @@ import { call, json, type TagRef } from "../library/api";
 export type Point = [number, number];
 export type PhotoState = "todo" | "checked" | "discarded";
 export type DetectMode = "auto" | "paper" | "slide";
-export type CropRatio = "1:1" | "4:3" | "3:2" | "16:9";
+/** `orig` : proportion du fichier lui-même (homelab#478). */
+export type CropRatio = "orig" | "1:1" | "4:3" | "3:2" | "16:9";
 
 /** Coordonnées d'un lieu (GeoNames ou lieu déjà utilisé) : écrites en GPS à l'export. */
+export interface PhoneExif {
+  lat: number | null;
+  lon: number | null;
+  camera: string | null;
+  width: number | null;
+  height: number | null;
+}
+
 export interface Geo {
   lat: number;
   lon: number;
@@ -41,6 +50,22 @@ export interface OpenResult {
   pending: { name: string; reason: string }[];
   unsupported: string[];
   subfolders: string[];
+}
+
+/** Ouverture d'un lot en tâche de fond (homelab#475) : étapes `check` (images lues), `move`, `dates` (EXIF des
+ * photos du téléphone), `thumbs` (vignettes), puis `done` ou `error`. Le lot est dans l'atelier dès `result`. */
+export interface OpenJob {
+  id: string;
+  lot: string; // lot de la boîte d'arrivée
+  name: string;
+  phase: "waiting" | "check" | "move" | "dates" | "thumbs" | "done" | "error";
+  done: number;
+  total: number;
+  result: OpenResult | null;
+  atelier_lot: string | null;
+  error: string | null;
+  failed: number;
+  running: boolean;
 }
 
 /** Nature d'un lot : `scans` (numérisations : EXIF effacé à l'export) ou `phone` (photos du téléphone : EXIF gardé). */
@@ -81,6 +106,7 @@ export interface AtelierPhoto {
   kind: LotKind; // nature du lot de la photo
   taken: string | null; // date et heure de prise de vue lues dans l'EXIF (lots « téléphone »), `2026-11-20T10:15`
   gps: boolean | null; // la photo porte ses coordonnées : elles priment sur le lieu du groupe (lots « téléphone »)
+  exif: PhoneExif | null; // EXIF affiché en lecture seule (lots « téléphone », homelab#477)
   state: PhotoState;
   corners: Point[] | null; // repère de l'original, HG HD BD BG ; null = image entière
   crop_ratio: CropRatio | null; // null = coins libres
@@ -205,7 +231,8 @@ const base = "/api/atelier";
 export const atelier = {
   inbox: () => call<InboxLot[]>(`${base}/inbox`),
   open: (id: string, kind?: LotKind) =>
-    call<OpenResult>(`${base}/inbox/${id}/open`, kind ? json("POST", { kind }) : { method: "POST" }),
+    call<OpenJob>(`${base}/inbox/${id}/open`, kind ? json("POST", { kind }) : { method: "POST" }),
+  jobs: () => call<{ jobs: OpenJob[] }>(`${base}/jobs`),
   setLotKind: (id: string, kind: LotKind) =>
     call<{ lot: LotSummary; photos: AtelierPhoto[] }>(`${base}/lots/${id}/kind`, json("PUT", { kind })),
   sortLotByDate: (id: string) =>

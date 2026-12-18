@@ -57,9 +57,9 @@ export function rectToCorners(rect: Rect, r: number): Point[] | null {
 }
 
 /** Proportion largeur / hauteur d'un cadre `1:1`, `4:3`… dans le sens demandé. */
-export function ratioValue(ratio: CropRatio, portrait: boolean): number {
-  const [a, b] = ratio.split(":").map(Number);
-  const r = a / b;
+export function ratioValue(ratio: CropRatio, portrait: boolean, natural: [number, number]): number {
+  const [a, b] = ratio === "orig" ? [Math.max(...natural), Math.min(...natural)] : ratio.split(":").map(Number);
+  const r = a / (b || 1);
   return portrait && r !== 1 ? 1 / r : r;
 }
 
@@ -114,7 +114,7 @@ export function innerBounds(view: Point[]): Rect {
 export function fixedFrame(reference: Point[] | null, r: number, ratio: CropRatio, natural: [number, number], portrait?: boolean, inset = 0): Point[] | null {
   const size = viewSize(natural, r);
   const zone = reference ? innerBounds(reference.map((c) => toView(c, r))) : bounds(FULL);
-  return rectToCorners(fitRect(insetRect(zone, inset), ratioValue(ratio, portrait ?? isPortrait(zone, size)), size), r);
+  return rectToCorners(fitRect(insetRect(zone, inset), ratioValue(ratio, portrait ?? isPortrait(zone, size), natural), size), r);
 }
 
 const KNOWN_RATIOS: CropRatio[] = ["3:2", "4:3", "16:9", "1:1"];
@@ -132,7 +132,7 @@ export function guessRatio(reference: Point[] | null, r: number, natural: [numbe
   let best: CropRatio | null = null;
   let gap = 0.06;
   for (const k of KNOWN_RATIOS) {
-    const d = Math.abs(v / ratioValue(k, false) - 1);
+    const d = Math.abs(v / ratioValue(k, false, natural) - 1);
     if (d < gap) [best, gap] = [k, d];
   }
   return best;
@@ -145,7 +145,7 @@ export function viewRect(corners: Point[] | null, r: number): Rect {
 
 /** Cadre de proportion fixe placé comme un cadre précédent (`zone`, repère affiché), dans le sens `portrait`. */
 export function frameAt(zone: Rect, r: number, ratio: CropRatio, natural: [number, number], portrait: boolean): Point[] | null {
-  return rectToCorners(fitRect(zone, ratioValue(ratio, portrait), viewSize(natural, r)), r);
+  return rectToCorners(fitRect(zone, ratioValue(ratio, portrait, natural), viewSize(natural, r)), r);
 }
 
 /** Sens d'un cadre (en pixels affichés), droit ou incliné. */
@@ -158,7 +158,7 @@ export function framePortrait(corners: Point[] | null, r: number, natural: [numb
 /** Le cadre est-il de la proportion `ratio`, dans un sens ou dans l'autre ? */
 export function hasRatio(corners: Point[] | null, r: number, ratio: CropRatio, natural: [number, number]): boolean {
   const size = viewSize(natural, r);
-  return matchesRatio(corners, r, ratioValue(ratio, false), size) || matchesRatio(corners, r, ratioValue(ratio, true), size);
+  return matchesRatio(corners, r, ratioValue(ratio, false, natural), size) || matchesRatio(corners, r, ratioValue(ratio, true, natural), size);
 }
 
 /** Coins remis dans l'ordre HG, HD, BD, BG (sens horaire à l'écran, en partant du coin le plus en haut à gauche). */

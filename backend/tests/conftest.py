@@ -74,6 +74,22 @@ def authed(app, profile: str = "owner", username: str | None = None, instance: s
     return client
 
 
+def open_lot(client: TestClient, lot: str, body: dict | None = None, timeout: float = 30) -> dict:
+    """Ouvre un lot de la boîte d'arrivée et attend la fin de la tâche de fond (homelab#475) : la tâche finie."""
+    import time
+
+    r = client.post(f"/api/atelier/inbox/{lot}/open", json=body or {})
+    assert r.status_code == 202, r.text
+    job_id = r.json()["id"]
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        job = next(j for j in client.get("/api/atelier/jobs").json()["jobs"] if j["id"] == job_id)
+        if not job["running"]:
+            return job
+        time.sleep(0.02)
+    raise AssertionError(f"ouverture trop longue : {job}")
+
+
 def make_instance(settings: Settings, instance_id: str = INSTANCE) -> InstancePaths:
     """Inscrit une instance au registre (comme la console) et renvoie son arborescence."""
     core = open_core(settings)

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import type { TagRef } from "../library/api";
 import "../library/editor.css";
 import { mirrorH, mirrorV, turn, type Orient, type Turn } from "../library/orient";
@@ -9,12 +9,15 @@ import "./atelier.css";
 import { CropTool } from "./CropTool";
 import { fixedFrame, frameAt, framePortrait, fromView, guessRatio, hasRatio, INSET, orderCorners, straighten, tilt, toView, viewRect, type Rect } from "./crop";
 import { LotHead, Result, TileImage, useLot } from "./Mosaic";
+import { shortDay } from "./dates";
+import { PhoneExif } from "./PhoneExif";
 import { PhotoMeta } from "./PhotoMeta";
 import { useSaver } from "./saver";
 import { Steps } from "./Steps";
 import { TagZone } from "./TagZone";
 
 const FRAMES: { value: CropRatio | null; label: string; title: string }[] = [
+  { value: "orig", label: "Origine", title: "Proportion de la photo : le cadre se réduit sans la déformer" },
   { value: "3:2", label: "3:2", title: "Tirage 10×15" },
   { value: "4:3", label: "4:3", title: "Classique" },
   { value: "1:1", label: "1:1", title: "Carré" },
@@ -27,14 +30,10 @@ const WBS: { value: RawWb; label: string; title: string }[] = [
   { value: "daylight", label: "Jour", title: "Lumière du jour, sans correction" },
 ];
 /** `2026-11-20T10:15` → « 20 novembre 2026 à 10:15 ». */
-const fmtTaken = (iso: string) => {
-  const d = new Date(iso);
-  return `${d.toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" })} à ${d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" })}`;
-};
 /** Export sans ré-encodage : lot « téléphone », JPEG, ni recadré ni en noir et blanc. */
 const copiesAsIs = (p: AtelierPhoto) => p.kind === "phone" && (p.source ?? (p.has_jpeg ? "jpeg" : "raw")) === "jpeg" && !p.corners && !p.bw;
 const fmtEv = (ev: number) => (ev === 0 ? "0 EV" : `${ev > 0 ? "+" : "−"}${Math.abs(ev).toString().replace(".", ",")} EV`);
-const DEFAULT_RATIO: CropRatio = "3:2";
+const DEFAULT_RATIO: CropRatio = "orig"; // homelab#478
 const FRAME_KEY = "galadriel.atelier.frame";
 const STRIP = 6; // vignettes de part et d'autre de la photo courante
 
@@ -141,7 +140,14 @@ export function Verify({ id, n }: { id: string; n?: number }) {
 
   // Photo jamais recadrée (image chargée) : réglages et cadre repris tels quels de la photo précédente (même place,
   // même taille, même forme) ; première photo réglée : bords détectés, cadre placé dedans avec une marge.
-  // Pas pour une photo du téléphone : c'est une photo entière, pas un tirage posé sur un fond ; on la recadre à la main.
+  // Pas de détection pour une photo du téléphone : c'est une photo entière, pas un tirage posé sur un fond ; son cadre
+  // part de l'image entière, à sa propre proportion (homelab#478).
+  useEffect(() => {
+    if (!photo || photo.kind !== "phone" || photo.error || photo.state !== "todo" || photo.corners || photo.crop_ratio || detected.current.has(photo.id)) return;
+    detected.current.set(photo.id, null); // une fois : « Libre » choisi ensuite reste libre
+    put(photo.id, { crop_ratio: "orig" });
+    saver.queue(photo.id, { crop_ratio: "orig" });
+  }, [photo, put, saver]);
   useEffect(() => {
     if (!photo || photo.kind === "phone" || !size || photo.error || photo.state !== "todo" || photo.corners || detected.current.has(photo.id)) return;
     detected.current.set(photo.id, null);
@@ -230,7 +236,8 @@ export function Verify({ id, n }: { id: string; n?: number }) {
   };
   /** Date et lieu de la précédente (les siens, sinon ceux de son groupe) qui diffèrent de ceux de la photo courante. */
   const prevMeta = (): PhotoPatch => {
-    if (!photo || !prev) return {};
+    // Photo du téléphone : date et lieu viennent de son EXIF, ne changent que par « Modifier » (homelab#477).
+    if (!photo || !prev || photo.kind === "phone") return {};
     const a = effMeta(prev);
     const b = effMeta(photo);
     const patch: PhotoPatch = {};
@@ -310,7 +317,7 @@ export function Verify({ id, n }: { id: string; n?: number }) {
   const metaNew = prevMeta();
   const hasMetaNew = "date" in metaNew || "place" in metaNew;
   const pm = prev ? effMeta(prev) : null;
-  const carryText = pm ? [pm.date ? formatGroupDate(pm.date) : null, pm.place, prevNew.length ? prevNew.map((t) => t.name).join(", ") : null].filter(Boolean).join(" · ") : "";
+  const carryText = pm ? [photo.kind === "phone" ? null : pm.date ? formatGroupDate(pm.date) : null, photo.kind === "phone" ? null : pm.place, prevNew.length ? prevNew.map((t) => t.name).join(", ") : null].filter(Boolean).join(" · ") : "";
 
   // Rotation et miroirs : même logique que l'éditeur de la bibliothèque (le miroir est appliqué après la rotation).
   const orient: Orient = { r: ((photo.rotate % 360) + 360) % 360 as Turn, f: photo.flip };
@@ -420,9 +427,12 @@ export function Verify({ id, n }: { id: string; n?: number }) {
               <span><kbd>P</kbd> reprendre de la précédente</span>
             </div>
             <div className="at-strip">
-              {strip.map((p) => (
+              {strip.map((p, k) => (
+                <Fragment key={p.id}>
+                {photo.kind === "phone" && (k === 0 || strip[k - 1].taken?.slice(0, 10) !== p.taken?.slice(0, 10)) && (
+                  <span className="at-strip-day">{shortDay(p.taken)}</span>
+                )}
                 <button
-                  key={p.id}
                   className={`at-thumb${p.id === photo.id ? " on" : ""}`}
                   onClick={() => go(list.indexOf(p))}
                   aria-label={`Photo ${kept.indexOf(p) + 1}, ${STATE_LABEL[p.state].toLowerCase()}`}
@@ -431,6 +441,7 @@ export function Verify({ id, n }: { id: string; n?: number }) {
                   <TileImage photo={p} />
                   {p.state === "checked" && <span className="badge ok" aria-hidden="true">✓</span>}
                 </button>
+                </Fragment>
               ))}
             </div>
           </section>
@@ -439,27 +450,16 @@ export function Verify({ id, n }: { id: string; n?: number }) {
             {photo.error && <p className="error">JSON illisible, à corriger à la main : {photo.error}</p>}
             {error && <p className="error">{error}</p>}
 
-            {photo.kind === "phone" && (
-              <div className="at-block at-phone">
-                <h2>Photo de téléphone</h2>
-                <span className="at-meta">
-                  {photo.taken ? `Prise le ${fmtTaken(photo.taken)}` : "Pas de date de prise de vue dans l'EXIF : la date du groupe sera écrite"}
-                  {photo.gps ? " · GPS de la photo (prime sur le lieu du groupe)" : " · pas de GPS"}
-                </span>
-                <span className="at-meta">
-                  {copiesAsIs(photo)
-                    ? "L'EXIF d'origine est gardé ; le fichier sera copié tel quel, sans ré-encodage (un sens corrigé passe par l'orientation EXIF)."
-                    : "L'EXIF d'origine est gardé ; le recadrage ou le noir et blanc ré-encode l'image."}
-                </span>
-              </div>
+            {photo.kind === "phone" ? (
+              <PhoneExif key={`exif-${photo.id}`} photo={photo} disabled={!editable} asIs={copiesAsIs(photo)} onSave={(patch) => edit(patch)} />
+            ) : (
+              <PhotoMeta
+                key={`${photo.id}-${photo.date}-${photo.place}-${photo.geo?.lat}-${photo.group?.date}-${photo.group?.place}`}
+                photo={photo}
+                disabled={!editable}
+                onSave={(patch) => edit(patch)}
+              />
             )}
-
-            <PhotoMeta
-              key={`${photo.id}-${photo.date}-${photo.place}-${photo.geo?.lat}-${photo.group?.date}-${photo.group?.place}`}
-              photo={photo}
-              disabled={!editable}
-              onSave={(patch) => edit(patch)}
-            />
 
             <Description key={photo.id} value={photo.description} disabled={!editable} onChange={(description) => edit({ description })} />
 

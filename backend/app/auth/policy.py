@@ -148,6 +148,7 @@ _add(
     "/api/atelier/execute/preview",
     "/api/atelier/groups/{gid}",
     "/api/atelier/inbox",
+    "/api/atelier/jobs",
     "/api/atelier/lots",
     "/api/atelier/lots/{lid}",
     "/api/atelier/photos",

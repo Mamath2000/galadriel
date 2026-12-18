@@ -16,7 +16,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from conftest import authed, front_operations, instance_operations, make_instance, operations, served
+from conftest import authed, front_operations, instance_operations, make_instance, open_lot, operations, served
 from fastapi.testclient import TestClient
 from PIL import Image
 
@@ -94,7 +94,7 @@ def fill(app, name: str) -> dict:
     inst.inbox.stable_seconds = 0
     jpeg(paths.inbox / "lot" / "x.jpg", name)
     jpeg(paths.inbox / "lot" / "y.jpg", name, 9)
-    ok(admin.post(f"/api/atelier/inbox/{admin.get('/api/atelier/inbox').json()[0]['id']}/open", json={}))
+    assert open_lot(admin, admin.get("/api/atelier/inbox").json()[0]["id"])["phase"] == "done"
     lid = lot_id("lot")
     pids = [p["id"] for p in admin.get(f"/api/atelier/lots/{lid}").json()["photos"]]
     for pid in pids:

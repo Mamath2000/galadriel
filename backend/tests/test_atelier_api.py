@@ -69,6 +69,8 @@ def test_patch_crop_ratio(client, lot):
     assert r.status_code == 200 and r.json()["crop_ratio"] == "3:2"
     saved = json.loads((lot / "a.json").read_text())
     assert saved["crop_ratio"] == "3:2"
+    r = client.patch(f"/api/atelier/photos/{pid('a')}", json={"crop_ratio": "orig"})  # proportion du fichier (#478)
+    assert r.status_code == 200 and r.json()["crop_ratio"] == "orig"
     r = client.patch(f"/api/atelier/photos/{pid('a')}", json={"crop_ratio": None})
     assert r.status_code == 200 and r.json()["crop_ratio"] is None
 
