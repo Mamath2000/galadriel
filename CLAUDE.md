@@ -60,8 +60,8 @@ Back : venv `backend/.venv`, ruff (format + règles) et pytest. Front : `tsc` et
 ## Release
 
 Sur le modèle de homelab-manager : `make docker-release[-minor|-major]` (build multi-arch, push Docker Hub canal dev, tag),
-`make docker-promote` (X.Y.Z et latest, release GitHub depuis `CHANGELOG.md`), `make publish` (met à jour le compose du
-serveur Unraid, image épinglée par empreinte). La version est dans `backend/pyproject.toml` (source unique). Toute fonction
+`make docker-promote` (X.Y.Z et latest, release GitHub depuis `CHANGELOG.md`), `make publish` (Unraid : récupère la
+dernière image `dev` et relance la stack, compose jamais épinglé par empreinte). La version est dans `backend/pyproject.toml` (source unique). Toute fonction
 livrée ajoute une entrée à la section « Non publié » de `CHANGELOG.md`, avec sa référence `(homelab#N)`. Ces commandes
 demandent `docker login` et l'accès ssh à Unraid : elles se lancent depuis le poste de dev, pas depuis une session cloud.
 

@@ -29,8 +29,7 @@ from ..metadata import exiftool_available
 from .execute import Busy, PlanRun, Prepared, next_rank
 from .files import CropRatio, InvalidFile, PhotoEntry, PhotoFile, PhotoState, PhotoTag, Source, normalize_raw
 from .groups import Geo, Group, PartialDate, Plan
-from .inbox import Inbox, lot_id
-from .inbox import lot_id as _lot_id  # `lot_id` est aussi le nom d'un paramètre de route
+from .inbox import Inbox, lot_id, raw_pairs
 from .jobs import Job, Jobs
 from .previews import Previews
 from .shots import Shot, source_of
@@ -65,12 +64,6 @@ class PhotoPatch(BaseModel):
     date: str | None = None  # `1987-07-xx` ou `1987-07` ; None = celle du groupe
     place: str | None = None  # None = celui du groupe
     geo: Geo | None = None  # coordonnées du lieu ; un lieu envoyé sans elles n'en a pas
-
-
-class OpenBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    kind: Literal["scans", "phone"] | None = None
 
 
 class KindBody(BaseModel):
@@ -175,6 +168,7 @@ def _lot_out(name: str, photos: list[PhotoEntry], plan: Plan) -> dict:
         "id": lot_id(name),
         "name": name,
         "kind": plan.kind_of(name),
+        "kind_chosen": name in plan.kinds,  # sinon le profil est demandé à l'ouverture du lot (homelab#481)
         "total": len(photos),
         "checked": states[PhotoState.CHECKED],
         "discarded": states[PhotoState.DISCARDED],
@@ -351,41 +345,37 @@ def create_router(
 
         La lisibilité des images n'est vérifiée qu'à l'ouverture (les fichiers illisibles restent alors en attente).
         """
-        return [lot.to_dict() for lot in inbox.lots()]
+        found = inbox.lots()
+        pairs = raw_pairs(found)
+        return [d | {"photos": d["photos"] - pairs.get(lot.name, 0)} for lot in found for d in [lot.to_dict()]]
 
     jobs = Jobs()  # ouvertures en cours, propres à cette instance (homelab#475)
 
-    @r.post("/inbox/{lot_id}/open", status_code=202)
-    def open_lot(lot_id: str, req: OpenBody | None = None):
-        """Lance l'ouverture du lot en tâche de fond (suivie par `GET /jobs`) : ses fichiers prêts vont dans
-        l'atelier, le reste est repris à l'ouverture suivante. 404 / 409 tout de suite si le lot n'existe plus ou n'a
-        rien à ouvrir.
+    @r.post("/inbox/analyze", status_code=202)
+    def analyze_inbox():
+        """Lance l'analyse de la boîte d'arrivée en tâche de fond (suivie par `GET /jobs`) : ses fichiers prêts vont
+        dans l'atelier, le reste est repris à l'analyse suivante. 409 tout de suite si rien n'est prêt ou si une
+        analyse tourne déjà.
 
-        Chaque photo va dans le lot de son mois de prise de vue ; les nouvelles s'insèrent à leur date dans l'ordre du
-        lot, sans le retrier (homelab#480). `kind` : nature des lots, `scans` (numérisations, EXIF effacé à l'export)
-        ou `phone` (photos du téléphone : EXIF gardé) ; absent, un lot déjà dans l'atelier garde la sienne.
+        Chaque photo va dans le lot de son mois de prise de vue et de son dossier ; les nouvelles s'insèrent à leur
+        date dans l'ordre du lot, sans le retrier (homelab#480). Le profil d'un nouveau lot reste à choisir.
         """
-        try:
-            lot = inbox.openable(lot_id)
-        except FileNotFoundError:
-            raise HTTPException(404, "lot introuvable") from None
-        except ValueError as e:
-            raise HTTPException(409, str(e)) from None
-        kind = req.kind if req else None
+        if not any(lot.ready and not lot.error for lot in inbox.lots()):
+            raise HTTPException(409, "rien à analyser : fichiers en cours de réception ou boîte d'arrivée vide")
 
         def work(job: Job) -> None:
-            opened = inbox.open(lot_id, lambda phase, done, total: jobs.step(job, phase, done, total))
+            opened = inbox.open(progress=lambda phase, done, total: jobs.step(job, phase, done, total))
             job.result = opened.to_dict()
-            job.atelier_lots = [_lot_id(o.lot) for o in opened.lots]
+            job.atelier_lots = [lot_id(o.lot) for o in opened.lots]
             job.atelier_lot = job.atelier_lots[-1]  # le mois le plus récent
             for o in opened.lots:
                 try:
-                    if kind:
-                        set_kind(o.lot, kind)
+                    if not o.merged:  # nouveau lot : pas le profil d'un ancien lot de même nom, déjà exporté
+                        change(lambda pl, name=o.lot: pl.kinds.pop(name, None))
                     jobs.step(job, "dates")
                     insert_by_date(o.lot, o.new, lambda done, total: jobs.step(job, "dates", done, total))
-                except (InvalidFile, ValueError, OSError) as err:
-                    msg = f"lot « {o.lot} » ouvert, mais sa nature ou son ordre n'est pas enregistré : {err}"
+                except (HTTPException, InvalidFile, ValueError, OSError) as err:
+                    msg = f"lot « {o.lot} » créé, mais son ordre n'est pas enregistré : {getattr(err, 'detail', err)}"
                     raise ValueError(msg) from None
             jobs.thumbs(
                 job,
@@ -394,9 +384,9 @@ def create_router(
             )
 
         try:
-            return jobs.start(lot_id, lot.name, work).to_dict()
-        except ValueError as e:
-            raise HTTPException(409, str(e)) from None
+            return jobs.start("inbox", "boîte d'arrivée", work).to_dict()
+        except ValueError:
+            raise HTTPException(409, "une analyse est déjà en cours") from None
 
     @r.get("/jobs")
     def open_jobs():
@@ -448,10 +438,7 @@ def create_router(
 
     def set_kind(name: str, kind: str) -> None:
         def fn(pl: Plan) -> None:
-            if kind == "scans":
-                pl.kinds.pop(name, None)
-            else:
-                pl.kinds[name] = kind
+            pl.kinds[name] = kind  # présent = choisi
 
         change(fn)
 

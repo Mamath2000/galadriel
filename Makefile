@@ -224,11 +224,9 @@ docker-promote: ## Prod : publie l'image X.Y.Z-dev telle quelle sous X.Y.Z et la
 docker-direct: check ## Contournement de Docker Hub : build amd64, image transférée par ssh à Unraid et service recréé [YES=1] [UNRAID_SSH=… UNRAID_DIR=…]
 	UNRAID_SSH=$(UNRAID_SSH) UNRAID_DIR=$(UNRAID_DIR) YES=$(YES) bash docker-release.sh direct
 
-publish: ## Unraid : épingle l'image dev par son empreinte dans le compose du serveur (ancien fichier gardé en .bak), la récupère et relance la stack [YES=1]
+publish: ## Unraid : récupère l'image mathmath350/galadriel:dev (tag suivi, sans empreinte) et relance la stack [YES=1]
 	@echo "Stack Unraid : $(UNRAID_SSH):$(UNRAID_DIR)/$(UNRAID_COMPOSE)"
 	@[ "$(YES)" = 1 ] || { printf "Mettre à jour Galadriel et relancer la stack ? [o/N] "; read a; case "$$a" in o|O|oui|y|Y) ;; *) echo "Annulé"; exit 1 ;; esac; }
-	@digest=$$(docker buildx imagetools inspect mathmath350/galadriel:dev 2>/dev/null | awk '/^Digest:/ {print $$2; exit}'); \
-		case "$$digest" in sha256:*) ;; *) echo "empreinte de mathmath350/galadriel:dev introuvable : publication annulée, rien modifié" >&2; exit 1 ;; esac; \
-		echo "Image : mathmath350/galadriel:dev@$$digest"; \
-		$(call UNRAID_RUN,COMPOSE_FILE=$(UNRAID_COMPOSE) sh -s -- $$digest) < tools/pin-image.sh
+	@! $(call UNRAID_RUN,cat $(UNRAID_COMPOSE)) | sed 's/#.*//' | grep -q 'mathmath350/galadriel:dev@sha256:' || \
+		{ echo "image épinglée par empreinte dans le compose du serveur : retirer @sha256:… pour suivre :dev, rien modifié" >&2; exit 1; }
 	$(call UNRAID_RUN,docker compose -f $(UNRAID_COMPOSE) pull galadriel && docker compose -f $(UNRAID_COMPOSE) up -d && docker compose -f $(UNRAID_COMPOSE) ps && docker image prune -f)

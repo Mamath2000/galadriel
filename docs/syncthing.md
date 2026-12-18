@@ -42,7 +42,7 @@ plus de ligne de volume à ajouter par instance.
 
 1. Créer `syncthing.env` à côté du compose ([Configuration](configuration.md#syncthing)) : adresse de l'API, la clé, et
    `STGUIAPIKEY` (la même clé) pour Syncthing. Sur Unraid, reporter aussi à la main les modifications de
-   `compose.unraid.yml` (`make publish` n'y change que l'empreinte de l'image), puis `docker compose up -d`.
+   `compose.unraid.yml` (`make publish` ne modifie pas le compose du serveur), puis `docker compose up -d`.
 2. Ouvrir `http://<serveur>:8384` et **définir un mot de passe** d'administration (Actions → Paramètres → Interface
    graphique).
 3. Console, écran **Syncthing** : **Tester et appliquer**. La console lit l'ID du serveur, vérifie que Syncthing voit bien
@@ -117,7 +117,7 @@ doit pas être publiée). La synchro ne dépend donc ni de l'adresse publique de
 | Erreur d'écriture dans `inbox` | `PUID`/`PGID` du service `syncthing` différents de ceux du propriétaire de `GALADRIEL_DATA_DIR` |
 
 Test de bout en bout : déposer une photo dans le dossier du téléphone, attendre qu'elle apparaisse dans
-`inbox/<id>/<compte> - <dossier>/`, puis ouvrir le lot dans l'interface de Galadriel (étape Lots).
+`inbox/<id>/<compte> - <dossier>/`, puis **Analyser** dans l'interface de Galadriel (étape Lots).
 
 ## API de Syncthing utilisée par la console
 

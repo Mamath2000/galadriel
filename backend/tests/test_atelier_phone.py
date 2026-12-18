@@ -165,7 +165,7 @@ def test_new_photos_join_their_month_at_their_date_without_resorting(paths, clie
     assert client.get(f"/api/atelier/lots/{lot_id('2026-12 - tel')}").json()["lot"]["kind"] == "phone"
 
 
-def test_opening_without_a_kind_keeps_scans(paths, client, settings):
+def test_a_new_lot_has_no_kind_until_it_is_chosen(paths, client, settings):
     inbox = paths.inbox / "scans"
     inbox.mkdir(parents=True)
     make_scan(inbox / "s.jpg", size=(300, 200))
@@ -173,7 +173,9 @@ def test_opening_without_a_kind_keeps_scans(paths, client, settings):
     lid = next(lot["id"] for lot in client.get("/api/atelier/inbox").json())
     job = open_lot(client, lid)
     assert job["phase"] == "done"
-    assert client.get(f"/api/atelier/lots/{job['atelier_lot']}").json()["lot"]["kind"] == "scans"
+    url = f"/api/atelier/lots/{job['atelier_lot']}"
+    assert client.get(url).json()["lot"]["kind_chosen"] is False
+    assert client.put(f"{url}/kind", json={"kind": "scans"}).json()["lot"]["kind_chosen"] is True
 
 
 # --- export : EXIF gardé, sans ré-encodage --------------------------------------------------------------------------

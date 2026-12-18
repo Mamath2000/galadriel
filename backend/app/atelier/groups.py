@@ -198,7 +198,7 @@ class Plan(BaseModel):
     version: int = PLAN_VERSION
     groups: list[Group] = []
     lots: dict[str, list[str]] = {}
-    kinds: dict[str, str] = {}  # nature des lots (`scans` si absente)
+    kinds: dict[str, str] = {}  # profil choisi par lot (`scans` tant qu'il ne l'est pas)
     # Plan figé (`freeze`, homelab#479) : groupe de chaque photo et rang dans son lot, calculés une fois.
     _owners: dict[str, Group] | None = PrivateAttr(None)
     _ranks: dict[str, dict[str, int]] = PrivateAttr(default_factory=dict)

@@ -45,7 +45,7 @@ dernier recours l'aperçu JPEG intégré est utilisé et l'interface le signale.
 
 ## Principes
 
-- **Non destructif** : les originaux ne sont jamais modifiés ni écrasés ; ouvrir un lot les déplace de la boîte
+- **Non destructif** : les originaux ne sont jamais modifiés ni écrasés ; l'analyse de la boîte d'arrivée les déplace de la boîte
   d'arrivée vers l'atelier, et l'export écrit un nouveau JPEG. L'index de la bibliothèque ne modifie pas non plus les
   fichiers.
 - **EXIF du téléphone effacé** (`exiftool -all=`) : seules les métadonnées saisies sont écrites.

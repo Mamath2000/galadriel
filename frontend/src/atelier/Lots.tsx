@@ -8,8 +8,8 @@ import { rememberLot } from "./Mosaic";
 import { JobBar, useJobs } from "./jobs";
 import { Steps } from "./Steps";
 
-/** Atelier, étape 1 : lots arrivés dans la boîte d'arrivée (à ouvrir) et lots de l'atelier, avec leur avancement ;
- * on y choisit le lot à traiter. */
+/** Atelier, étape 1 : analyse de la boîte d'arrivée, puis les lots de l'atelier (un par mois et par dossier) avec leur
+ * avancement ; on y choisit le lot à traiter. */
 export function Lots() {
   const [inbox, setInbox] = useState<InboxLot[] | null>(null);
   const [lots, setLots] = useState<LotSummary[] | null>(null);
@@ -17,7 +17,7 @@ export function Lots() {
   const [error, setError] = useState<string | null>(null);
   const [kick, setKick] = useState(0); // relire les ouvertures en cours tout de suite
   const [opened, setOpened] = useState<{ ids: string[]; result: OpenResult } | null>(null);
-  const [kinds, setKinds] = useState<Record<string, LotKind>>({}); // nature choisie pour chaque lot à ouvrir
+  const [starting, setStarting] = useState(false);
   const [note, setNote] = useState<string | null>(null);
 
   const refresh = useCallback(() => {
@@ -33,30 +33,37 @@ export function Lots() {
 
   useEffect(() => {
     refresh();
-    const t = window.setInterval(() => atelier.inbox().then(setInbox).catch(() => {}), 15000); // arrivées Syncthing
-    return () => window.clearInterval(t);
   }, [refresh]);
 
-  // Ouverture en tâche de fond (homelab#475) : compte rendu dès que le lot est dans l'atelier, pendant que les dates et
-  // les miniatures se préparent ; l'avancement se retrouve en revenant sur l'écran.
+  // Arrivées Syncthing : relues plus souvent tant que des fichiers sont en cours de réception.
+  const receiving = inbox?.reduce((n, l) => n + l.pending.length, 0) ?? 0;
+  useEffect(() => {
+    const t = window.setInterval(() => atelier.inbox().then(setInbox).catch(() => {}), receiving ? 4000 : 15000);
+    return () => window.clearInterval(t);
+  }, [receiving]);
+
+  // Analyse en tâche de fond (homelab#475, #481) : compte rendu dès que les lots sont dans l'atelier, pendant que les
+  // miniatures se préparent ; l'avancement se retrouve en revenant sur l'écran.
   const jobs = useJobs((job) => {
-    if (job.error) setError(`« ${job.name || "racine"} » : ${job.error}`);
+    if (job.error) setError(job.error);
     if (job.result) setOpened({ ids: job.atelier_lots, result: job.result });
     refresh();
   }, kick);
-  const opening = (l: InboxLot) => jobs.find((j) => j.lot === l.id && j.running && !j.result);
+  const running = jobs.find((j) => j.running);
 
-  const open = async (lot: InboxLot) => {
+  const analyze = async () => {
     setError(null);
+    setOpened(null);
+    setStarting(true);
     try {
-      await atelier.open(lot.id, kinds[lot.id] ?? "scans");
+      await atelier.analyze();
       setKick((k) => k + 1);
     } catch (e) {
       setError((e as Error).message);
+    } finally {
+      setStarting(false);
     }
   };
-
-  const toOpen = inbox?.filter((l) => l.files > 0 || l.pending.length > 0 || l.error) ?? [];
 
   return (
     <>
@@ -72,56 +79,8 @@ export function Lots() {
       {error && <p className="error">{error}</p>}
       {planError && <p className="error">plan.json illisible, à corriger à la main : {planError}</p>}
 
-      <div className="at-lots-cols">
-      <section className="at-section" aria-labelledby="inbox-t">
-        <div className="at-section-head">
-          <h2 id="inbox-t">Arrivés dans la boîte d'arrivée</h2>
-          <span>Ouvrir un lot le déplace dans l'atelier. <a href="#/compte">Recevoir les scans du téléphone</a></span>
-        </div>
-        {opened && <OpenReport result={opened.result} onClose={() => setOpened(null)} />}
-        {inbox === null ? null : toOpen.length === 0 ? (
-          <div className="at-empty">Rien de nouveau.</div>
-        ) : (
-          toOpen.map((l) => (
-            <div key={l.id} className="at-inbox col">
-              <div className="at-inbox-head">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M3 6.5A1.5 1.5 0 014.5 5H9l2 2.5h8.5A1.5 1.5 0 0121 9v9.5a1.5 1.5 0 01-1.5 1.5h-15A1.5 1.5 0 013 18.5z" />
-                </svg>
-                <div className="at-grow">
-                  <span className="at-name">{l.name ?? "Fichiers posés à la racine"}</span>
-                  <span className="at-meta">{inboxMeta(l)}</span>
-                  {l.error && <span className="error">{l.error}</span>}
-                </div>
-                <button className="btn primary" onClick={() => open(l)} disabled={!!opening(l) || !!l.error || l.files === 0}>
-                  {opening(l) ? "Ouverture…" : "Ouvrir"}
-                </button>
-              </div>
-              {opening(l) && <JobBar job={opening(l)!} />}
-              <div className="at-natures" role="radiogroup" aria-label={`Nature du lot ${l.name ?? "racine"}`}>
-                {(Object.keys(KIND_LABEL) as LotKind[]).map((k) => {
-                  const on = (kinds[l.id] ?? "scans") === k;
-                  return (
-                    <label key={k} className={`at-nature${on ? " on" : ""}`}>
-                      <input type="radio" name={`kind-${l.id}`} checked={on} onChange={() => setKinds({ ...kinds, [l.id]: k })} />
-                      <span className="at-nature-body">
-                        <span className="at-nature-name">{KIND_LABEL[k]}</span>
-                        <span className="at-nature-sub">{KIND_CARD[k].sub}</span>
-                        <ul>
-                          {KIND_CARD[k].points.map((pt) => (
-                            <li key={pt}>{pt}</li>
-                          ))}
-                        </ul>
-                      </span>
-                    </label>
-                  );
-                })}
-              </div>
-              <span className="at-meta">Modifiable ensuite, depuis la liste des lots de l'atelier.</span>
-            </div>
-          ))
-        )}
-      </section>
+      <InboxPanel inbox={inbox} job={running} starting={starting} onAnalyze={analyze} />
+      {opened && <OpenReport result={opened.result} onClose={() => setOpened(null)} />}
 
       <section className="at-section" aria-labelledby="lots-t">
         <div className="at-section-head">
@@ -129,26 +88,78 @@ export function Lots() {
         </div>
         {note && <p className="at-meta" role="status">{note}</p>}
         {lots === null ? null : lots.length === 0 ? (
-          <div className="at-empty">Aucun lot pour l'instant : ouvrez un lot arrivé dans la boîte d'arrivée.</div>
+          <div className="at-empty">Aucun lot pour l'instant : analysez les photos arrivées dans la boîte d'arrivée.</div>
         ) : (
           lots.map((l) => (
-            <LotRow key={l.id} lot={l} fresh={!!opened?.ids.includes(l.id)} job={jobs.find((j) => j.atelier_lots.includes(l.id) && j.running)} onChanged={refresh} onNote={setNote} />
+            <LotRow key={l.id} lot={l} fresh={!!opened?.ids.includes(l.id)} job={running?.atelier_lots.includes(l.id) ? running : undefined} onChanged={refresh} onNote={setNote} />
           ))
         )}
       </section>
-      </div>
 
     </main>
     </>
   );
 }
 
-function inboxMeta(l: InboxLot): string {
-  const parts = [photos(l.photos)];
-  if (l.pending.length) parts.push(`${fmt(l.pending.length)} fichier(s) en cours de réception, ouverts plus tard`);
-  if (l.unsupported.length) parts.push(`${fmt(l.unsupported.length)} non pris en charge`);
-  if (l.subfolders.length) parts.push(`sous-dossiers ignorés : ${l.subfolders.join(", ")}`);
-  return parts.join(" · ");
+/** La boîte d'arrivée en clair (homelab#481) : ce qui attend, ce qui arrive encore, et l'analyse en cours. */
+function InboxPanel({ inbox, job, starting, onAnalyze }: { inbox: InboxLot[] | null; job?: OpenJob; starting: boolean; onAnalyze: () => void }) {
+  if (inbox === null) return null;
+  const valid = inbox.filter((l) => !l.error);
+  const count = valid.reduce((n, l) => n + l.photos, 0);
+  const files = valid.reduce((n, l) => n + l.files, 0);
+  const pending = inbox.reduce((n, l) => n + l.pending.length, 0);
+  const unsupported = valid.reduce((n, l) => n + l.unsupported.length, 0);
+  const subfolders = valid.flatMap((l) => l.subfolders);
+  const title = job
+    ? "Analyse en cours"
+    : count > 0
+      ? `${fmt(count)} ${count > 1 ? "nouvelles photos" : "nouvelle photo"} dans la boîte d'arrivée`
+      : pending > 0
+        ? "Des photos sont en cours de réception"
+        : files > 0
+          ? `${fmt(files)} fichier(s) dans la boîte d'arrivée, sans photo`
+          : "Aucune nouvelle photo";
+  return (
+    <section className={`at-arrival${count > 0 || job ? " on" : ""}`} aria-label="Boîte d'arrivée">
+      <div className="at-arrival-head">
+        <div className="at-grow">
+          <h2 role="status">{title}</h2>
+          <span className="at-meta">
+            {!job && pending > 0 && `${fmt(pending)} fichier(s) en cours de réception, pris à la prochaine analyse. `}
+            {!job && unsupported > 0 && `${fmt(unsupported)} fichier(s) non pris en charge. `}
+            {!job && subfolders.length > 0 && `Sous-dossiers ignorés : ${subfolders.join(", ")}. `}
+            <a href="#/compte">Recevoir les photos du téléphone</a>
+          </span>
+          {inbox.map((l) => l.error && <span key={l.id} className="error">{l.name} : {l.error}</span>)}
+        </div>
+        {!job && files > 0 && (
+          <button className="btn primary" onClick={onAnalyze} disabled={starting}>
+            Analyser
+          </button>
+        )}
+      </div>
+      {job && (
+        <>
+          <JobBar job={job} />
+          <Filmstrip recent={job.recent} />
+        </>
+      )}
+    </section>
+  );
+}
+
+const FRAMES = 12;
+
+/** Bande de vignettes qui défile pendant l'analyse : cases vides, puis les miniatures au fil de leur préparation. */
+function Filmstrip({ recent }: { recent: OpenJob["recent"] }) {
+  const frames = Array.from({ length: Math.max(FRAMES, recent.length) }, (_, i) => recent[i] ?? null);
+  return (
+    <div className="at-strip" aria-hidden="true">
+      <div className="at-strip-track">
+        {[...frames, ...frames].map((p, i) => (p ? <Tile key={i} src={atelier.thumb(p.id, p.v)} /> : <div key={i} className="tile" />))}
+      </div>
+    </div>
+  );
 }
 
 /** Compte rendu d'une ouverture : la répartition par mois de prise de vue (homelab#480), puis ce qui reste. */
@@ -183,22 +194,6 @@ function OpenReport({ result, onClose }: { result: OpenResult; onClose: () => vo
     </div>
   );
 }
-
-/** Ce que change la nature d'un lot, en une carte (choix à l'ouverture, maquette 12). */
-const KIND_CARD: Record<LotKind, { sub: string; points: string[] }> = {
-  scans: {
-    sub: "Tirages, diapositives, négatifs photographiés ou scannés.",
-    points: ["Recadrage automatique sur les bords", "EXIF d'origine effacé, date du groupe", "Ordre choisi à la main"],
-  },
-  phone: {
-    sub: "Photos prises avec l'appareil : leur date, leur heure et leur GPS sont fiables.",
-    points: [
-      "Photo entière, pas de recadrage automatique",
-      "EXIF d'origine conservé, GPS de la photo prioritaire",
-      "Ordre par date de prise de vue · export sans ré-encodage",
-    ],
-  },
-};
 
 const KIND_TITLE: Record<LotKind, string> = {
   scans: "Numérisations : l'EXIF d'origine est effacé à l'export, la date vient du groupe",
@@ -239,12 +234,13 @@ function LotRow({ lot, fresh, job, onChanged, onNote }: { lot: LotSummary; fresh
             {photos(lot.total)}
             {lot.grouped > 0 && ` · ${fmt(lot.grouped)} dans un groupe`}
           </span>
-          <select className="at-input at-kind" aria-label={`Nature du lot ${lot.name}`} title={KIND_TITLE[lot.kind]} value={lot.kind} onChange={(e) => change(e.target.value as LotKind)}>
+          <select className="at-input at-kind" aria-label={`Nature du lot ${lot.name}`} title={KIND_TITLE[lot.kind]} value={lot.kind_chosen ? lot.kind : ""} onChange={(e) => change(e.target.value as LotKind)}>
+            {!lot.kind_chosen && <option value="" disabled>Profil à choisir</option>}
             {(Object.keys(KIND_LABEL) as LotKind[]).map((k) => (
               <option key={k} value={k}>{KIND_LABEL[k]}</option>
             ))}
           </select>
-          {lot.kind === "phone" && (
+          {lot.kind_chosen && lot.kind === "phone" && (
             <button className="btn small" onClick={sortByDate} title="Remet les photos dans l'ordre de leur date de prise de vue (EXIF)">
               Ordre par date
             </button>

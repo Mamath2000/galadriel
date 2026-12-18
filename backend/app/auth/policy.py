@@ -167,7 +167,7 @@ _add(
     "/api/atelier/groups",
     "/api/atelier/groups/{gid}/photos",
     "/api/atelier/groups/{gid}/photos/remove",
-    "/api/atelier/inbox/{lot_id}/open",
+    "/api/atelier/inbox/analyze",
     "/api/atelier/lots/{lid}/check",
     "/api/atelier/lots/{lid}/sort-by-date",
     "/api/atelier/photos/{uid}/detect",

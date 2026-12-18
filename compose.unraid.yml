@@ -1,7 +1,7 @@
 # Déploiement de référence sur Unraid (homelab#391) : à copier sur le serveur sous le nom docker-compose.yml, dans le dossier
 # UNRAID_DIR (défaut /mnt/user/appdata/galadriel), avec un fichier .env à côté. `make publish` (depuis le poste de dev)
-# épingle l'image `dev` par son empreinte dans CE fichier, la récupère et relance la stack ; l'ancienne version est gardée
-# dans docker-compose.yml.bak (retour arrière : la remettre en place, puis `docker compose up -d`).
+# récupère la dernière image `dev` et relance la stack, sans modifier ce fichier. Retour arrière : remplacer `:dev` par
+# une version publiée (`:X.Y.Z-dev`), puis `docker compose up -d`.
 #
 # Fichier .env (facultatif ; ces valeurs sont celles par défaut) :
 #   PUID=99 / PGID=100             uid et gid d'Unraid (nobody:users) : les fichiers créés restent à l'utilisateur d'Unraid
@@ -34,7 +34,7 @@
 #   docker compose exec galadriel python -m app.library scan --instance <id>
 services:
   galadriel: &galadriel
-    # `make publish` remplace :dev par :dev@sha256:… (une seule ligne image, pas de commentaire entre les deux)
+    # tag suivi par `make publish` : jamais épinglé par empreinte (`:dev@sha256:…` fait échouer `make publish`)
     image: mathmath350/galadriel:dev
     container_name: galadriel
     restart: unless-stopped
@@ -53,7 +53,7 @@ services:
     security_opt:
       - no-new-privileges:true
 
-  # Gestion des instances : même image (la ligne ci-dessus, épinglée une seule fois), autre processus, autre port.
+  # Gestion des instances : même image (la ligne ci-dessus), autre processus, autre port.
   console:
     <<: *galadriel
     container_name: galadriel-console

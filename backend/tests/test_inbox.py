@@ -8,7 +8,7 @@ import pytest
 from conftest import make_linear_dng, make_scan
 
 from app.atelier import Atelier
-from app.atelier.inbox import Inbox, lot_id
+from app.atelier.inbox import Inbox, lot_id, raw_pairs
 from app.metadata import exiftool_available
 
 LOT = "2026-11-28 14:05"
@@ -187,8 +187,7 @@ def test_api(paths, client, settings):
     lots = client.get("/api/atelier/inbox").json()
     # ctime récent (création du fichier) : en attente, l'API utilise l'horloge réelle
     assert lots[0]["name"] == LOT and lots[0]["pending"][0]["reason"] == "en cours d'écriture"
-    assert client.post(f"/api/atelier/inbox/{lots[0]['id']}/open").status_code == 409
-    assert client.post("/api/atelier/inbox/0123456789abcdef/open").status_code == 404
+    assert client.post("/api/atelier/inbox/analyze").status_code == 409  # rien de prêt
 
 
 def test_a_phone_folder_stays_and_hides_once_empty(dirs):
@@ -281,3 +280,31 @@ def test_scans_without_exif_are_placed_by_file_date(paths, client, settings):
     fill(paths.inbox / "scans", "x.jpg", when=datetime(2026, 11, 15).timestamp())
     assert open_lot(client, lot_id("scans"))["phase"] == "done"
     assert [p["name"] for p in client.get(f"/api/atelier/lots/{lid}").json()["photos"]] == ["z", "x", "y"]
+
+
+def test_analysis_pairs_a_raw_with_the_jpeg_of_another_folder_of_the_same_account(dirs):
+    """RAW et JPEG arrivent par deux dossiers du téléphone : une seule photo, dans le lot du JPEG (homelab#481)."""
+    root, atelier = dirs
+    day = datetime(2026, 11, 10).timestamp()
+    fill(root / "alice - Photos", "a.jpg", when=day)
+    fill(root / "alice - RAW", "a.dng", "seul.dng", when=day)
+    fill(root / "bob - RAW", "a.dng", when=day)  # autre compte : pas la même photo
+    inbox = inbox_at(dirs)
+    assert raw_pairs(inbox.lots()) == {"alice - Photos": 0, "alice - RAW": 1, "bob - RAW": 0}
+    res = inbox.open()
+    assert [o.lot for o in res.lots] == ["2026-11 - alice - Photos", "2026-11 - alice - RAW", "2026-11 - bob - RAW"]
+    assert sorted(p.name for p in (atelier.root / "2026-11 - alice - Photos").iterdir()) == ["a.dng", "a.jpg"]
+    assert res.to_dict()["photos"] == 3
+
+
+@pytest.mark.parametrize("first,second", [("RAW/a.dng", "Photos/a.jpg"), ("Photos/a.jpg", "RAW/a.dng")])
+def test_the_late_half_of_a_photo_joins_it(dirs, first, second):
+    root, atelier = dirs
+    day = datetime(2026, 11, 10).timestamp()
+    for path in (first, second):
+        folder, name = path.split("/")
+        fill(root / f"alice - {folder}", name, when=day)
+        inbox_at(dirs).open()
+    lot = atelier.root / f"2026-11 - alice - {first.split('/')[0]}"
+    assert sorted(p.name for p in lot.iterdir()) == ["a.dng", "a.jpg"]
+    assert [d.name for d in atelier.root.iterdir() if d.is_dir()] == [lot.name]

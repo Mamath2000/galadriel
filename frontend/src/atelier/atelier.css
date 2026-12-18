@@ -384,3 +384,17 @@ p.at-warn { margin: 0; }
 .at-job-fill { height: 100%; background: var(--accent); transition: width .3s ease; }
 .at-job-track.busy .at-job-fill { position: absolute; width: 30%; animation: at-job-busy 1.2s ease-in-out infinite; }
 @keyframes at-job-busy { from { left: -30%; } to { left: 100%; } }
+
+/* Boîte d'arrivée : annonce, analyse et bande de vignettes (homelab#481) */
+.at-arrival { display: flex; flex-direction: column; gap: 14px; padding: 18px 20px; margin-bottom: 24px; border: 1px solid var(--field); border-radius: 12px; }
+.at-arrival.on { border-color: var(--accent); }
+.at-arrival h2 { margin: 0 0 4px; font-size: 18px; }
+.at-arrival-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.at-arrival .at-grow { display: flex; flex-direction: column; gap: 4px; }
+.at-strip { overflow: hidden; }
+.at-strip-track { display: flex; width: max-content; animation: at-strip 30s linear infinite; }
+.at-strip-track .tile { width: 96px; height: 96px; flex: none; margin-right: 8px; border-radius: 6px; }
+@keyframes at-strip { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+@media (prefers-reduced-motion: reduce) { .at-strip-track { animation: none; } }
+button.at-nature { flex: 1 1 280px; text-align: left; color: inherit; font: inherit; cursor: pointer; }
+button.at-nature:hover { border-color: var(--accent); }

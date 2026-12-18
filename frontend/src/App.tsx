@@ -5,6 +5,7 @@ import { useAuth } from "./auth/AuthProvider";
 import { BACKUP_IN_PROGRESS } from "./auth/http";
 import { Export } from "./atelier/Export";
 import { GroupReview } from "./atelier/GroupReview";
+import { KindGate } from "./atelier/KindGate";
 import { Lots } from "./atelier/Lots";
 import { Regroup } from "./atelier/Regroup";
 import { Sort } from "./atelier/Sort";
@@ -202,9 +203,13 @@ export default function App() {
       ) : route.name === "atelier" ? (
         <Lots />
       ) : route.name === "atelier-lot" ? (
-        <Sort key={route.id} id={route.id} />
+        <KindGate key={route.id} id={route.id}>
+          <Sort id={route.id} />
+        </KindGate>
       ) : route.name === "atelier-edit" ? (
-        <Verify key={route.id} id={route.id} n={route.n} />
+        <KindGate key={route.id} id={route.id}>
+          <Verify id={route.id} n={route.n} />
+        </KindGate>
       ) : route.name === "atelier-group" ? (
         <Regroup />
       ) : route.name === "atelier-review" ? (

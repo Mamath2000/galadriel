@@ -69,8 +69,8 @@ Hub (`mathmath350/galadriel`) au lieu de la construire.
    mkdir -p /mnt/user/galadriel/inbox /mnt/user/appdata/galadriel/syncthing
    chown -R 99:100 /mnt/user/galadriel /mnt/user/appdata/galadriel/syncthing
    ```
-4. Lancer la stack : depuis le poste de dev, après une [release dev](developpement.md#release), `make publish` (épingle
-   l'image par son empreinte dans le compose du serveur, la récupère et relance) ; sinon `docker compose up -d`.
+4. Lancer la stack : depuis le poste de dev, après une [release dev](developpement.md#release), `make publish` (récupère
+   la dernière image `dev` et relance) ; sinon `docker compose up -d`.
 5. Ouvrir la console (port `GALADRIEL_CONSOLE_PORT`, 8010 par défaut) : créer le gestionnaire, puis l'instance.
 6. **Ne déposer dans `instances/<id>/library/` qu'une copie de la base de photos.** L'application écrit dans la
    bibliothèque (tags, dates, renommages, exports) : on ne teste pas sur l'original.

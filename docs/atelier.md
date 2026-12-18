@@ -11,7 +11,7 @@ ordre, mise de côté), on les retouche une par une (recadrage, couleurs, tags),
 plan, qui exporte chaque groupe dans la bibliothèque.
 
 ```
-inbox ──ouverture du lot──► ATELIER (images + JSON à côté) ──exécution du plan──► bibliothèque (JPEG + XMP) ─► index
+inbox ──────analyse──────► ATELIER (images + JSON à côté) ──exécution du plan──► bibliothèque (JPEG + XMP) ─► index
                                                                     └───────────► archive (originaux, RAW, JSON)
 ```
 
@@ -32,22 +32,28 @@ instances/<id>/atelier/
 Une photo est identifiée par sa clé `<lot>/<nom de base>` (`2026-11 - Pixel/20261128_140512`). Les fichiers et
 dossiers cachés (`.stfolder`, fichiers temporaires) sont ignorés.
 
-## Ouverture d'un lot
+## Analyse de la boîte d'arrivée
 
-**Un sous-dossier de la boîte d'arrivée = un lot à ouvrir** (une ligne dans l'écran Lots) ; les fichiers posés
-directement à la racine en forment un aussi. Ouvrir un lot **déplace ses fichiers** dans l'atelier : la boîte d'arrivée
-reste une simple zone de dépôt.
+L'écran Lots annonce le nombre de nouvelles photos de la boîte d'arrivée et, à part, les fichiers encore en cours de
+réception. **Analyser** (homelab#481) traite d'un coup tous les dossiers : les fichiers prêts sont **déplacés** dans
+l'atelier, la boîte d'arrivée reste une simple zone de dépôt.
 
 **Un lot de l'atelier par mois de prise de vue** (homelab#480) : chaque photo va dans `atelier/<YYYY-MM> - <dossier>/`
-(`<YYYY-MM>` seul pour les fichiers de la racine), quelle que soit la nature du lot. Le mois vient de l'EXIF
+(`<YYYY-MM>` seul pour les fichiers de la racine), quel que soit le profil du lot. Le mois vient de l'EXIF
 (`DateTimeOriginal`, sinon `CreateDate`) lu sur le JPEG, sinon sur le RAW, sinon de la date de modification du fichier
 (Syncthing la conserve). Tous les fichiers d'une photo (même nom de base) vont ensemble : le RAW suit son JPEG, même
-s'il est daté d'un autre jour. Ainsi un dossier de téléphone permanent ne retombe pas toujours dans le même lot.
+s'il est daté d'un autre jour.
+
+**RAW et JPEG dans deux dossiers** : pour un même compte (dossiers `<compte> - <partage>`), un RAW et un JPEG de même
+nom de base forment une seule photo, rangée dans le lot du JPEG. Arrivés l'un après l'autre, le second rejoint le
+premier là où il est (un JPEG tardif va donc dans le lot du RAW). Un RAW sans JPEG reste dans le lot de son dossier.
+
+Ainsi un dossier de téléphone permanent ne retombe pas toujours dans le même lot.
 
 | Fichier | À l'ouverture |
 |---|---|
 | Image prête (JPG, PNG, TIFF, WebP, DNG et autres RAW) | Déplacée ; un RAW et un JPEG de même nom de base forment une seule photo |
-| Modifiée depuis moins de 30 s, temporaire Syncthing (`.syncthing.*.tmp`), image illisible ou tronquée | **Laissée** dans la boîte d'arrivée, reprise à l'ouverture suivante |
+| Modifiée depuis moins de 30 s, temporaire Syncthing (`.syncthing.*.tmp`), image illisible ou tronquée | **Laissée** dans la boîte d'arrivée, reprise à l'analyse suivante |
 | Non pris en charge (`.txt`, HEIC…) | Déplacé avec le lot et signalé |
 | `.json` | Laissé (nom réservé aux JSON des photos) et signalé |
 | Sous-dossier d'un lot, fichier caché | Laissé ; les sous-dossiers sont signalés |
@@ -60,25 +66,27 @@ s'il est daté d'un autre jour. Ainsi un dossier de téléphone permanent ne ret
 - **Déplacement** fichier par fichier : lien dur puis suppression sur un même système de fichiers, sinon copie,
   `fsync`, contrôle de la taille, puis suppression (cas de deux montages Docker distincts). Une copie qui échoue laisse
   l'original en place. Le dossier du lot est supprimé une fois vide.
-- **Lisibilité** vérifiée à l'ouverture seulement : JPEG décodé en taille réduite (tout le flux est lu), RAW TIFF
+- **Lisibilité** vérifiée à l'analyse seulement : JPEG décodé en taille réduite (tout le flux est lu), RAW TIFF
   (DNG, NEF, CR2, ARW) dont toutes les données référencées sont présentes dans le fichier.
 - **Syncthing** : le dossier doit être en « Envoi seul » sur le téléphone et « Réception seule » sur le serveur, sinon
   déplacer les fichiers hors de la boîte d'arrivée les supprimerait du téléphone.
-- **En tâche de fond, avec sa progression** (homelab#475) : vérification des images (celles de ce lot seulement),
-  lecture des dates de prise de vue (mois de chaque photo), déplacement, place des nouvelles photos dans l'ordre de
-  leur lot, puis préparation des **miniatures**, plusieurs à la fois. Les photos sont dans l'atelier, et le compte rendu
-  (répartition par mois) affiché, dès la fin du déplacement ; les miniatures se font ensuite (une
-  vignette demandée avant est faite à la demande). L'avancement est en mémoire, propre à l'instance : il se retrouve en
-  revenant sur l'écran Lots (30 min après la fin), et un redémarrage ne perd rien (les vignettes manquantes se refont à
-  la demande). Un même lot ne s'ouvre pas deux fois à la fois.
+- **En tâche de fond, avec sa progression** (homelab#475) : vérification des images, lecture des dates de prise de vue,
+  déplacement, place des nouvelles photos dans l'ordre de leur lot, puis préparation des **miniatures**, qui défilent à
+  l'écran à mesure qu'elles sont prêtes. Les lots apparaissent, avec le compte rendu, dès la fin du déplacement.
+  L'avancement est en mémoire, propre à l'instance : il se retrouve en revenant sur l'écran Lots (30 min après la fin),
+  et un redémarrage ne perd rien. Une seule analyse à la fois.
+
+**Profil du lot** : « Numérisation » ou « Photos de téléphone » est demandé à la première ouverture du lot (écran Trier
+ou Retoucher) et reste modifiable depuis la liste des lots. Tant qu'il n'est pas choisi, rien n'est calculé
+(recadrage automatique compris).
 
 API :
 
 | Route | Rôle |
 |---|---|
-| `GET /api/atelier/inbox` | Lots à ouvrir : `id`, `name` (`null` = racine), `photos`, `files`, `pending` (nom, raison), `unsupported`, `subfolders` |
-| `POST /api/atelier/inbox/{id}/open` | Lance l'ouverture : `202` et la tâche (ci-dessous) ; `404` lot introuvable, `409` rien à ouvrir ou ouverture déjà en cours |
-| `GET /api/atelier/jobs` | Ouvertures en cours et récentes : `id`, `lot`, `name`, `phase` (`waiting`, `check`, `move`, `dates`, `thumbs`, `done`, `error`), `done` / `total` de l'étape, `result` (compte rendu : `lots`, un par mois, `[{lot, merged, moved, photos}]`, puis `moved`, `photos`, `renamed`, et ce qui reste, `pending`…), `atelier_lot` (le mois le plus récent), `atelier_lots` (tous), `error`, `failed` (vignettes impossibles), `running` |
+| `GET /api/atelier/inbox` | Dossiers de la boîte d'arrivée : `id`, `name` (`null` = racine), `photos`, `files`, `pending` (nom, raison), `unsupported`, `subfolders` |
+| `POST /api/atelier/inbox/analyze` | Lance l'analyse : `202` et la tâche (ci-dessous) ; `409` rien à analyser ou analyse déjà en cours |
+| `GET /api/atelier/jobs` | Analyses en cours et récentes : `id`, `lot`, `name`, `phase` (`waiting`, `check`, `move`, `dates`, `thumbs`, `done`, `error`), `done` / `total` de l'étape, `result` (compte rendu : `lots`, un par mois, `[{lot, merged, moved, photos}]`, puis `moved`, `photos`, `renamed`, et ce qui reste, `pending`…), `atelier_lot` (le mois le plus récent), `atelier_lots` (tous), `error`, `recent` (dernières vignettes prêtes), `failed` (vignettes impossibles), `running` |
 
 ## Lots et photos (API)
 
@@ -109,9 +117,9 @@ Onglet **Atelier** de la barre du haut. Le parcours se fait en cinq étapes, rap
 1 Lots ─► 2 Trier ─► 3 Retoucher ─► 4 Regrouper ─► 5 Exporter
 ```
 
-**1. Lots** (`#/atelier`) : on y choisit le lot à traiter. Les lots arrivés dans la boîte d'arrivée (rafraîchis
-toutes les 15 s) avec **Ouvrir**, la barre de progression de l'ouverture, et son compte rendu (photos ouvertes et leur
-répartition par mois, fichiers renommés, laissés ou non pris en charge) ; puis les lots de l'atelier avec leur avancement (validées, mises de côté) et un seul bouton,
+**1. Lots** (`#/atelier`) : en haut, la boîte d'arrivée (nombre de nouvelles photos, fichiers en cours de réception,
+bouton **Analyser**, progression, puis compte rendu) ; dessous, les lots de l'atelier, un par mois et par dossier, avec
+leur avancement (validées, mises de côté) et un seul bouton,
 **Traiter le lot**, qui reprend là où on s'est arrêté : Trier si aucune photo n'est encore validée, Retoucher à la
 première photo à valider, Regrouper quand tout est validé. Tout est enregistré au fil de l'eau : revenir aux lots
 laisse le lot en l'état, on le reprend plus tard.

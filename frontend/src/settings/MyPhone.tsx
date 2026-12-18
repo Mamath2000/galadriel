@@ -158,7 +158,7 @@ function Phone({ d, busy, run }: { d: SyncDeviceInfo; busy: boolean; run: Run })
         <ol className="ph-steps">
           <li>Dans Syncthing-Fork, onglet <strong>Partages</strong>, touchez l'icône d'ajout en haut à droite.</li>
           <li>Donnez un nom (ce sera celui du lot), choisissez le répertoire, et activez l'appareil du serveur.</li>
-          <li>Type de partage : <strong>Envoi seul</strong>. Le serveur vide sa boîte d'arrivée quand vous ouvrez un lot : en envoi et réception, vos photos seraient effacées du téléphone.</li>
+          <li>Type de partage : <strong>Envoi seul</strong>. Le serveur vide sa boîte d'arrivée quand vous analysez la boîte d'arrivée : en envoi et réception, vos photos seraient effacées du téléphone.</li>
         </ol>
         <p className="hint">Le partage apparaît ici tout seul. Une photo effacée du téléphone avant l'ouverture du lot disparaît aussi de la boîte d'arrivée.</p>
       </details>

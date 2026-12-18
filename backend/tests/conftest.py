@@ -75,16 +75,20 @@ def authed(app, profile: str = "owner", username: str | None = None, instance: s
 
 
 def open_lot(client: TestClient, lot: str, body: dict | None = None, timeout: float = 30) -> dict:
-    """Ouvre un lot de la boîte d'arrivée et attend la fin de la tâche de fond (homelab#475) : la tâche finie."""
+    """Analyse la boîte d'arrivée et attend la fin de la tâche de fond (homelab#475) : la tâche finie.
+    `lot` : le dossier attendu ; `body["kind"]` : profil donné ensuite aux lots créés (homelab#481)."""
     import time
 
-    r = client.post(f"/api/atelier/inbox/{lot}/open", json=body or {})
+    r = client.post("/api/atelier/inbox/analyze")
     assert r.status_code == 202, r.text
     job_id = r.json()["id"]
     end = time.monotonic() + timeout
     while time.monotonic() < end:
         job = next(j for j in client.get("/api/atelier/jobs").json()["jobs"] if j["id"] == job_id)
         if not job["running"]:
+            if body:
+                for lid in job["atelier_lots"]:
+                    client.put(f"/api/atelier/lots/{lid}/kind", json=body)
             return job
         time.sleep(0.02)
     raise AssertionError(f"ouverture trop longue : {job}")

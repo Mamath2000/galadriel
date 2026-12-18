@@ -22,6 +22,7 @@ from dataclasses import dataclass, field
 from .files import PhotoEntry
 
 KEEP_SECONDS = 30 * 60  # tâche terminée encore montrée (compte rendu d'ouverture, retour sur l'écran)
+RECENT = 24  # vignettes gardées pour la bande défilante
 PHASES = ("waiting", "check", "move", "dates", "thumbs", "done", "error")
 
 
@@ -37,6 +38,7 @@ class Job:
     atelier_lot: str | None = None  # identifiant du lot dans l'atelier (le mois le plus récent)
     atelier_lots: list[str] = field(default_factory=list)  # tous les lots alimentés, un par mois (homelab#480)
     error: str | None = None
+    recent: list[dict] = field(default_factory=list)  # dernières vignettes prêtes, pour la bande à l'écran
     failed: int = 0  # vignettes impossibles à faire (fichier illisible) : refaites à la demande
     started: float = field(default_factory=time.time)
     finished: float | None = None
@@ -58,6 +60,7 @@ class Job:
             "atelier_lots": self.atelier_lots,
             "error": self.error,
             "failed": self.failed,
+            "recent": list(self.recent),
             "running": self.running,
         }
 
@@ -121,6 +124,9 @@ class Jobs:
             except Exception:
                 with self._lock:
                     job.failed += 1
+            else:
+                with self._lock:
+                    job.recent = [*job.recent, {"id": e.id, "v": e.version}][-RECENT:]
             with self._lock:
                 job.done += 1
 

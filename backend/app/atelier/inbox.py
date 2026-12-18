@@ -1,6 +1,9 @@
 """Ouverture d'un lot : boîte d'arrivée → atelier.
 
 - **Un sous-dossier d'`inbox` = un lot** de la boîte d'arrivée ; les fichiers posés à la racine en forment un aussi.
+- **Une analyse pour toute la boîte d'arrivée** (homelab#481) : un RAW et un JPEG de même nom de base, dans deux
+  dossiers d'un même compte (`<compte> - <partage>`), forment une seule photo, dans le lot du JPEG ; arrivés l'un après
+  l'autre, le second rejoint le premier là où il est.
 - **Un lot de l'atelier par mois de prise de vue** (homelab#480) : chaque photo va dans `<YYYY-MM> - <dossier>`
   (`<YYYY-MM>` pour la racine), d'après son EXIF (`DateTimeOriginal`, sinon `CreateDate`, lu sur le JPEG, sinon sur le
   RAW), sinon la date de modification du fichier. Tous les fichiers d'une photo (même nom de base) vont ensemble.
@@ -43,9 +46,10 @@ from .shots import Shots
 STABLE_SECONDS = 30
 Progress = Callable[[str, int, int], None]  # étape, fait, total
 _SYNCTHING_TMP = re.compile(r"^(\.syncthing\..+|~syncthing~.+)\.tmp$")
-ROOT_LOT = ""
+ROOT_LOT = ""  # fichiers posés à la racine de la boîte d'arrivée
 # Marqueur d'un dossier Syncthing : un dossier de téléphone (homelab#471) reste en place une fois vidé.
-SYNC_MARKER = ".stfolder"  # fichiers posés à la racine de la boîte d'arrivée
+SYNC_MARKER = ".stfolder"
+_LOT_MONTH = re.compile(r"^\d{4}-\d{2}( - )?")  # préfixe du nom d'un lot de l'atelier
 
 
 def lot_id(name: str) -> str:
@@ -117,7 +121,7 @@ class OpenResult:
         return {
             "lots": [o.to_dict() for o in self.lots],
             "moved": sum(len(o.moved) for o in self.lots),
-            "photos": self.checked.photos,
+            "photos": sum(o.photos for o in self.lots),
             "renamed": self.renamed,
             "pending": c["pending"],  # laissés dans la boîte d'arrivée, repris à l'ouverture suivante
             "unsupported": c["unsupported"],
@@ -240,54 +244,126 @@ class Inbox:
             raise ValueError("rien à ouvrir : fichiers en cours de réception ou illisibles")
         return lot
 
-    def open(self, lid: str, progress: Progress | None = None) -> OpenResult:
-        """Déplace les fichiers prêts du lot dans l'atelier, chaque photo dans le lot de son mois de prise de vue.
-        `FileNotFoundError` si le lot n'existe plus, `ValueError` s'il n'y a rien à ouvrir. `progress(étape, fait,
-        total)` : `check` (images lues une à une, celles de ce lot seulement), `dates` (EXIF), puis `move`
-        (homelab#475)."""
+    def open(self, lid: str | None = None, progress: Progress | None = None) -> OpenResult:
+        """Analyse la boîte d'arrivée (`lid` : un seul de ses dossiers) : déplace les fichiers prêts dans l'atelier,
+        chaque photo dans le lot de son mois de prise de vue et de son dossier ; un RAW et un JPEG de même nom d'un
+        même compte forment une photo (homelab#481). `FileNotFoundError` si le dossier `lid` n'existe plus,
+        `ValueError` s'il n'y a rien à ouvrir. `progress(étape, fait, total)` : `check` (images lues une à une),
+        `dates` (EXIF), puis `move` (homelab#475)."""
         progress = progress or (lambda *_: None)
         with self._lock:
-            lot = self.openable(lid)
-            files, lot.ready = lot.ready, []
-            unsupported = set(lot.unsupported)
-            for i, p in enumerate(files):
-                if p.name in unsupported or readable(p):
-                    lot.ready.append(p)
-                else:
-                    lot.pending.append(Pending(p.name, "image illisible ou incomplète"))
-                progress("check", i + 1, len(files))
-            if not lot.ready:
+            if lid is None:
+                lots = [lot for lot in self.lots() if lot.ready and not lot.error]
+            else:
+                lots = [self.openable(lid)]
+            self._check(lots, lambda done, total: progress("check", done, total))
+            lots_ready = [lot for lot in lots if lot.ready]
+            if not lots_ready:
                 raise ValueError("rien à ouvrir : fichiers en cours de réception ou illisibles")
-            taken = self._taken(lot.ready, lambda done, total: progress("dates", done, total))
-            by_month: dict[str, list[Path]] = {}
-            for p in lot.ready:
-                month = taken[p.stem].strftime("%Y-%m")
-                by_month.setdefault(f"{month} - {lot.name}" if lot.name else month, []).append(p)
+            by_dest = self._place(lots_ready, lambda done, total: progress("dates", done, total))
             opened: list[Opened] = []
             renamed: dict[str, str] = {}
-            done, total = 0, len(lot.ready)
-            for name in sorted(by_month):
-                group = by_month[name]
+            done, total = 0, sum(len(lot.ready) for lot in lots_ready)
+            for name in sorted(by_dest):
+                group = sorted(by_dest[name], key=lambda f: (f[0].suffix.lower() in RAW_EXTS, f[0].name))
+                files = [src for src, _ in group]
                 dest = self.atelier.root / name
-                o = Opened(name, dest.is_dir(), photos=len({p.stem for p in group if is_supported(p)}))
+                o = Opened(name, dest.is_dir(), photos=len({p.stem for p in files if is_supported(p)}))
                 dest.mkdir(parents=True, exist_ok=True)
                 before = {q.stem for q in dest.iterdir()}
-                names = _plan_names(group, dest)
-                for src in group:
+                names = _plan_names(files, dest)
+                for src, when in group:
                     target = names.get(src.name, src.name)
                     _move(src, dest / target)
                     o.moved.append(target)
                     stem = Path(target).stem
                     if stem not in before and is_supported(src):
-                        o.new[stem] = taken[src.stem]
+                        o.new.setdefault(stem, when)  # le JPEG d'abord : sa date
                     done += 1
                     progress("move", done, total)
                 renamed |= names
                 self.atelier.invalidate(name)  # fichiers entrés dans l'atelier hors d'`Atelier` (homelab#479)
                 opened.append(o)
-            if lot.name:
-                _remove_if_empty(lot.path)
-            return OpenResult(opened, renamed, lot)
+            for lot in lots_ready:
+                if lot.name:
+                    _remove_if_empty(lot.path)
+            rest = InboxLot(ROOT_LOT, self.root)
+            for lot in lots:
+                prefix = f"{lot.name}/" if lot.name and lid is None else ""
+                rest.ready += lot.ready
+                rest.pending += [Pending(prefix + p.name, p.reason) for p in lot.pending]
+                rest.unsupported += [prefix + n for n in lot.unsupported]
+                rest.subfolders += [prefix + n for n in lot.subfolders]
+            return OpenResult(opened, renamed, rest)
+
+    def _check(self, lots: list[InboxLot], progress: Callable[[int, int], None]) -> None:
+        """Ne laisse dans `ready` que les images lisibles ; les autres passent en attente."""
+        total, done = sum(len(lot.ready) for lot in lots), 0
+        for lot in lots:
+            files, lot.ready = lot.ready, []
+            unsupported = set(lot.unsupported)
+            for p in files:
+                if p.name in unsupported or readable(p):
+                    lot.ready.append(p)
+                else:
+                    lot.pending.append(Pending(p.name, "image illisible ou incomplète"))
+                done += 1
+                progress(done, total)
+
+    def _place(
+        self, lots: list[InboxLot], progress: Callable[[int, int], None]
+    ) -> dict[str, list[tuple[Path, datetime]]]:
+        """Lot de l'atelier de chaque fichier prêt, avec sa date de prise de vue."""
+        total, done = sum(len({p.stem for p in lot.ready if is_supported(p)}) for lot in lots), 0
+        items: list[tuple[str, str, list[Path], datetime]] = []  # dossier, nom de base, fichiers, date
+        for lot in lots:
+            count = len({p.stem for p in lot.ready if is_supported(p)})
+            taken = self._taken(lot.ready, lambda d, _, base=done: progress(base + d, total))
+            done += count
+            by_stem: dict[str, list[Path]] = {}
+            for p in lot.ready:
+                by_stem.setdefault(p.stem, []).append(p)
+            items += [(lot.name, stem, files, taken[stem]) for stem, files in by_stem.items()]
+
+        here = self._atelier_photos()
+        dests: list[tuple[str, datetime] | None] = [None] * len(items)
+        jpegs: dict[tuple[str, str], tuple[str, datetime]] = {}  # JPEG sans RAW de cette analyse, par compte et nom
+        # Les images d'abord, puis les RAW seuls, qui les rejoignent.
+        for i in sorted(range(len(items)), key=lambda i: _is_raw_only(items[i][2])):
+            folder, stem, files, when = items[i]
+            month = when.strftime("%Y-%m")
+            dest = f"{month} - {folder}" if folder else month
+            account = _account(folder)
+            images = [p for p in files if is_supported(p)]
+            if account and images:
+                raw_only = _is_raw_only(files)
+                has_raw = any(p.suffix.lower() in RAW_EXTS for p in images)
+                there = here.get((account, stem))  # photo déjà dans l'atelier, à compléter
+                if there and there[1] != raw_only and (raw_only or not has_raw):
+                    dest = there[0]
+                    del here[(account, stem)]
+                elif raw_only and (account, stem) in jpegs:
+                    dest, when = jpegs.pop((account, stem))
+                if not has_raw:
+                    jpegs.setdefault((account, stem), (dest, when))
+            dests[i] = (dest, when)
+
+        out: dict[str, list[tuple[Path, datetime]]] = {}
+        for (_, _, files, _), (dest, when) in zip(items, dests, strict=True):
+            out.setdefault(dest, []).extend((p, when) for p in files)
+        return out
+
+    def _atelier_photos(self) -> dict[tuple[str, str], tuple[str, bool]]:
+        """Photos de l'atelier à qui il manque le RAW ou le JPEG : (compte, nom) → (lot, c'est un RAW seul)."""
+        out: dict[tuple[str, str], tuple[str, bool]] = {}
+        for name in self.atelier.lots():
+            account = _account(_LOT_MONTH.sub("", name))
+            if not account:
+                continue
+            for e in self.atelier.photos(name):
+                if (e.jpeg is None) != (e.raw_file is None):
+                    out.setdefault((account, e.stem), (name, e.jpeg is None))
+        return out
 
     def _taken(self, files: list[Path], progress: Callable[[int, int], None]) -> dict[str, datetime]:
         """Date de prise de vue par nom de base : EXIF du JPEG (ou autre image), sinon du RAW, sinon date de
@@ -301,6 +377,37 @@ class Inbox:
             shot = shots.get(p)
             out[stem] = (shot and shot.taken) or datetime.fromtimestamp(p.stat().st_mtime)
         return out
+
+
+def _account(folder: str) -> str | None:
+    """Compte d'un dossier de téléphone, `<compte> - <partage>` (homelab#471) ; None pour un autre dossier."""
+    account, sep, _ = folder.partition(" - ")
+    return account if sep else None
+
+
+def _is_raw_only(files: list[Path]) -> bool:
+    images = [p for p in files if is_supported(p)]
+    return bool(images) and all(p.suffix.lower() in RAW_EXTS for p in images)
+
+
+def raw_pairs(lots: list[InboxLot]) -> dict[str, int]:
+    """Par dossier de la boîte d'arrivée, les RAW qui rejoindront le JPEG d'un autre dossier du même compte : à ne pas
+    compter comme des photos de plus."""
+    stems: dict[str, dict[str, list[Path]]] = {}
+    for lot in lots:
+        for p in lot.ready:
+            stems.setdefault(lot.name, {}).setdefault(p.stem, []).append(p)
+    jpegs = {
+        (_account(folder), stem)
+        for folder, by_stem in stems.items()
+        for stem, files in by_stem.items()
+        if any(is_supported(p) and p.suffix.lower() not in RAW_EXTS for p in files)
+    }
+    return {
+        folder: sum(_is_raw_only(files) and (_account(folder), stem) in jpegs for stem, files in by_stem.items())
+        for folder, by_stem in stems.items()
+        if _account(folder)
+    }
 
 
 def _plan_names(files: list[Path], dest: Path) -> dict[str, str]:

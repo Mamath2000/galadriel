@@ -38,7 +38,7 @@ L'API écoute sur le port 8000 et l'interface sur le 5173 (voir [Configuration](
 | `make build` / `make docker-build` | Build des deux interfaces (`dist/`, `dist-console/`) / image locale `galadriel:latest` |
 | `make docker-release` / `-minor` / `-major` | Release dev : version +1, build multi-architecture et push Docker Hub, tag git, voir [Release](#release) |
 | `make docker-promote` | Prod : l'image `X.Y.Z-dev` devient `X.Y.Z` et `latest`, release GitHub |
-| `make publish` | Met à jour le compose du serveur Unraid (image épinglée par empreinte) et relance la stack |
+| `make publish` | Unraid : récupère la dernière image `dev` et relance la stack |
 | `make docker-direct` / `docker-prune` / `hardened-pin` | Contournement de Docker Hub par ssh / nettoyage du disque / empreinte d'une image publiée |
 | `make instance-create ID=… OWNER=…` / `instance-list` / `account-reset ACCOUNT=…` | Console en ligne de commande : créer une instance et son propriétaire / lister / mot de passe temporaire, voir [Comptes](comptes.md#console) |
 | `make db-upgrade` / `make db-check [SCHEMA=…]` | Applique les migrations des trois bases / vérifie modèles et migrations |
@@ -83,7 +83,7 @@ docker login
 make docker-release         # X.Y.Z → X.Y.Z+1
 make docker-release-minor   # X.Y.Z → X.Y+1.0
 make docker-release-major   # X.Y.Z → X+1.0.0
-make publish                # Unraid : met à jour le compose du serveur et relance la stack
+make publish                # Unraid : récupère la dernière image dev et relance la stack
 make docker-promote         # prod : X.Y.Z-dev → X.Y.Z + latest (PROMOTE_VERSION=X.Y.Z pour une autre version dev)
 ```
 
@@ -100,10 +100,10 @@ rebuild**, sous `X.Y.Z` et `latest`, puis crée la release GitHub `vX.Y.Z` : les
 ### Serveur Unraid
 
 `compose.unraid.yml` est le compose de référence du serveur de test : à copier sur Unraid sous le nom `docker-compose.yml`
-(voir [Installation](installation.md#unraid)). `make publish` y épingle l'image `dev` par son **empreinte**
-(`image: mathmath350/galadriel:dev@sha256:…`), garde l'ancien fichier dans `docker-compose.yml.bak`, récupère l'image et
-relance la stack. Le déploiement est celui de l'empreinte lue à cet instant, pas celui d'un tag qui peut bouger. Retour
-arrière : remettre le `.bak` en place puis `docker compose up -d`.
+(voir [Installation](installation.md#unraid)). Il suit le tag **`mathmath350/galadriel:dev`** : `make publish` récupère
+la dernière image `dev` (`docker compose pull`) et relance la stack, sans modifier le compose. Une ligne `image:` épinglée
+par empreinte (`:dev@sha256:…`) le fait échouer sans rien changer : la retirer pour suivre `dev`. Retour arrière :
+remplacer `:dev` par une version publiée (`:X.Y.Z-dev`) dans le compose du serveur, puis `docker compose up -d`.
 
 Réglages, à mettre dans `.env.local` (gitignoré) :
 

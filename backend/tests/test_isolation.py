@@ -241,7 +241,7 @@ def bodies(w: dict) -> dict[tuple[str, str], dict]:
         ("PUT", "/api/atelier/lots/{lid}/order"): {"ids": pids[::-1]},
         ("PUT", "/api/atelier/lots/{lid}/kind"): {"kind": "phone"},
         ("PATCH", "/api/atelier/photos/{uid}"): {"place": "intrus", "geo": {"lat": 1.0, "lon": 1.0}},
-        ("POST", "/api/atelier/inbox/{lot_id}/open"): {},
+        ("POST", "/api/atelier/inbox/analyze"): {},
         ("PUT", "/api/account/notifications"): {"inbox": False},
         ("PUT", "/api/settings/sync"): {"enabled": True},
         ("POST", "/api/sync/pairing"): {"code": "ABCD"},

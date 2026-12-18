@@ -73,6 +73,7 @@ export interface OpenJob {
   atelier_lot: string | null; // le lot du mois le plus récent
   atelier_lots: string[]; // tous les lots alimentés, un par mois (homelab#480)
   error: string | null;
+  recent: { id: string; v: string }[]; // dernières vignettes prêtes
   failed: number;
   running: boolean;
 }
@@ -85,6 +86,7 @@ export interface LotSummary {
   id: string;
   name: string;
   kind: LotKind;
+  kind_chosen: boolean; // sinon le profil est demandé à l'ouverture (homelab#481)
   total: number;
   checked: number;
   discarded: number;
@@ -241,8 +243,7 @@ const base = "/api/atelier";
 
 export const atelier = {
   inbox: () => call<InboxLot[]>(`${base}/inbox`),
-  open: (id: string, kind?: LotKind) =>
-    call<OpenJob>(`${base}/inbox/${id}/open`, kind ? json("POST", { kind }) : { method: "POST" }),
+  analyze: () => call<OpenJob>(`${base}/inbox/analyze`, { method: "POST" }),
   jobs: () => call<{ jobs: OpenJob[] }>(`${base}/jobs`),
   setLotKind: (id: string, kind: LotKind) =>
     call<{ lot: LotSummary; photos: AtelierPhoto[] }>(`${base}/lots/${id}/kind`, json("PUT", { kind })),
