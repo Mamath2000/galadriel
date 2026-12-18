@@ -43,7 +43,7 @@ export function useJobs(onSettled?: (job: OpenJob) => void, kick = 0): OpenJob[]
 
 const PHASE: Record<OpenJob["phase"], string> = {
   waiting: "En attente",
-  check: "Vérification des images",
+  check: "Lecture des images",
   move: "Déplacement dans l'atelier",
   dates: "Lecture des dates de prise de vue",
   thumbs: "Préparation des miniatures",

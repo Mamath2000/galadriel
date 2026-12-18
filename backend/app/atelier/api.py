@@ -31,7 +31,7 @@ from .files import CropRatio, InvalidFile, PhotoEntry, PhotoFile, PhotoState, Ph
 from .groups import Geo, Group, PartialDate, Plan
 from .inbox import Inbox, lot_id, raw_pairs
 from .jobs import Job, Jobs
-from .previews import Previews
+from .previews import Previews, sneak_peek
 from .shots import Shot, source_of
 
 NO_CACHE = {"Cache-Control": "no-cache"}  # revalidé à chaque affichage (ETag) : une source remplacée se voit
@@ -364,7 +364,11 @@ def create_router(
             raise HTTPException(409, "rien à analyser : fichiers en cours de réception ou boîte d'arrivée vide")
 
         def work(job: Job) -> None:
-            opened = inbox.open(progress=lambda phase, done, total: jobs.step(job, phase, done, total))
+            def seen(path: Path) -> None:
+                if src := sneak_peek(path):
+                    jobs.peek(job, src)
+
+            opened = inbox.open(progress=lambda phase, done, total: jobs.step(job, phase, done, total), seen=seen)
             job.result = opened.to_dict()
             job.atelier_lots = [lot_id(o.lot) for o in opened.lots]
             job.atelier_lot = job.atelier_lots[-1]  # le mois le plus récent

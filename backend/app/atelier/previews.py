@@ -6,7 +6,9 @@ L'aperçu est dans le repère de l'original (orientation EXIF appliquée, sans r
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import io
 import json
 import os
 import tempfile
@@ -18,6 +20,7 @@ from ..images import RAW_EXTS, load_image_ex
 
 THUMB = 320
 PREVIEW = 2000
+SNEAK = 192
 
 
 def _fresh(out: Path, src: Path) -> bool:
@@ -52,6 +55,26 @@ def _save(img: Image.Image, out: Path, fmt: str, **opts) -> None:
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+def sneak_peek(src: Path) -> str | None:
+    """Petite vignette en `data:` d'un fichier pas encore dans l'atelier, pour la bande de l'analyse : elle n'a ni
+    identifiant ni cache. `None` si elle coûterait cher (RAW sans aperçu intégré) ou si l'image est illisible."""
+    try:
+        if src.suffix.lower() in RAW_EXTS:
+            from ..dng import embedded_preview
+
+            img = embedded_preview(src)
+            if img is None:
+                return None
+        else:
+            img, _ = _open(src, SNEAK, fast_raw=True)
+        img.thumbnail((SNEAK, SNEAK))
+        out = io.BytesIO()
+        img.convert("RGB").save(out, "JPEG", quality=70)
+    except Exception:  # noqa: BLE001 - décor de la barre d'avancement : jamais de quoi arrêter l'analyse
+        return None
+    return "data:image/jpeg;base64," + base64.b64encode(out.getvalue()).decode()
 
 
 class Previews:

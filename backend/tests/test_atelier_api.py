@@ -2,10 +2,12 @@ import json
 
 import pytest
 from conftest import make_linear_dng, make_scan
+from PIL import Image
 
 from app.atelier import Atelier, Group, PartialDate
 from app.atelier.files import photo_id
 from app.atelier.inbox import lot_id
+from app.atelier.previews import sneak_peek
 
 LOT = "2026-11-28 14:05"
 
@@ -219,3 +221,11 @@ def test_preview_can_try_settings_before_they_are_saved(client, lot):
     assert client.get(f"{url}/image").content == plain.content
     assert client.get(f"{url}/image", params={"exposure": 9}).status_code == 422
     assert client.get(f"{url}/image", params={"wb": "xx"}).status_code == 422
+
+
+def test_sneak_peek(tmp_path):
+    good, bad = tmp_path / "a.jpg", tmp_path / "b.jpg"
+    Image.new("RGB", (800, 600), "red").save(good)
+    bad.write_bytes(b"not an image")
+    assert sneak_peek(good).startswith("data:image/jpeg;base64,")
+    assert sneak_peek(bad) is None

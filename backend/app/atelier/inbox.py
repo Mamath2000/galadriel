@@ -244,19 +244,22 @@ class Inbox:
             raise ValueError("rien à ouvrir : fichiers en cours de réception ou illisibles")
         return lot
 
-    def open(self, lid: str | None = None, progress: Progress | None = None) -> OpenResult:
+    def open(
+        self, lid: str | None = None, progress: Progress | None = None, seen: Callable[[Path], None] | None = None
+    ) -> OpenResult:
         """Analyse la boîte d'arrivée (`lid` : un seul de ses dossiers) : déplace les fichiers prêts dans l'atelier,
         chaque photo dans le lot de son mois de prise de vue et de son dossier ; un RAW et un JPEG de même nom d'un
         même compte forment une photo (homelab#481). `FileNotFoundError` si le dossier `lid` n'existe plus,
         `ValueError` s'il n'y a rien à ouvrir. `progress(étape, fait, total)` : `check` (images lues une à une),
-        `dates` (EXIF), puis `move` (homelab#475)."""
+        `dates` (EXIF), puis `move` (homelab#475).
+        `seen(image)` : appelé pour chaque image jugée lisible, avant son déplacement."""
         progress = progress or (lambda *_: None)
         with self._lock:
             if lid is None:
                 lots = [lot for lot in self.lots() if lot.ready and not lot.error]
             else:
                 lots = [self.openable(lid)]
-            self._check(lots, lambda done, total: progress("check", done, total))
+            self._check(lots, lambda done, total: progress("check", done, total), seen)
             lots_ready = [lot for lot in lots if lot.ready]
             if not lots_ready:
                 raise ValueError("rien à ouvrir : fichiers en cours de réception ou illisibles")
@@ -296,7 +299,12 @@ class Inbox:
                 rest.subfolders += [prefix + n for n in lot.subfolders]
             return OpenResult(opened, renamed, rest)
 
-    def _check(self, lots: list[InboxLot], progress: Callable[[int, int], None]) -> None:
+    def _check(
+        self,
+        lots: list[InboxLot],
+        progress: Callable[[int, int], None],
+        seen: Callable[[Path], None] | None = None,
+    ) -> None:
         """Ne laisse dans `ready` que les images lisibles ; les autres passent en attente."""
         total, done = sum(len(lot.ready) for lot in lots), 0
         for lot in lots:
@@ -305,6 +313,8 @@ class Inbox:
             for p in files:
                 if p.name in unsupported or readable(p):
                     lot.ready.append(p)
+                    if seen and p.name not in unsupported:
+                        seen(p)
                 else:
                     lot.pending.append(Pending(p.name, "image illisible ou incomplète"))
                 done += 1

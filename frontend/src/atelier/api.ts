@@ -73,7 +73,7 @@ export interface OpenJob {
   atelier_lot: string | null; // le lot du mois le plus récent
   atelier_lots: string[]; // tous les lots alimentés, un par mois (homelab#480)
   error: string | null;
-  recent: { id: string; v: string }[]; // dernières vignettes prêtes
+  recent: { id: string; v?: string; src?: string }[]; // dernières vignettes : `src` tant que la photo n'est pas dans l'atelier
   failed: number;
   running: boolean;
 }

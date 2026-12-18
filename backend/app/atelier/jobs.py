@@ -108,6 +108,11 @@ class Jobs:
         with self._lock:
             job.phase, job.done, job.total = phase, done, total
 
+    def peek(self, job: Job, src: str) -> None:
+        """Ajoute à la bande une vignette donnée en `data:` (image pas encore dans l'atelier)."""
+        with self._lock:
+            job.recent = [*job.recent, {"id": secrets.token_hex(6), "src": src}][-RECENT:]
+
     def thumbs(self, job: Job, entries: list[PhotoEntry], make: Callable[[PhotoEntry], object]) -> None:
         """Vignettes du lot, plusieurs à la fois ; une vignette impossible est comptée, sans arrêter les autres."""
         self.step(job, "thumbs", 0, len(entries))

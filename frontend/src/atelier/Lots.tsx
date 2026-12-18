@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { fmt, photos } from "../library/api";
 import { Tile } from "../library/Tile";
 import { href, type Route } from "../router";
@@ -156,7 +156,10 @@ function Filmstrip({ recent }: { recent: OpenJob["recent"] }) {
   return (
     <div className="at-strip" aria-hidden="true">
       <div className="at-strip-track">
-        {[...frames, ...frames].map((p, i) => (p ? <Tile key={i} src={atelier.thumb(p.id, p.v)} /> : <div key={i} className="tile" />))}
+        {/* pas de chargement différé : les images entrent par le côté d'une bande qui défile */}
+        {[...frames, ...frames].map((p, i) => (
+          <div key={i} className="tile">{p && <img src={p.src ?? atelier.thumb(p.id, p.v!)} alt="" />}</div>
+        ))}
       </div>
     </div>
   );
@@ -220,9 +223,8 @@ function LotRow({ lot, fresh, job, onChanged, onNote }: { lot: LotSummary; fresh
     }
   };
   const [archiving, setArchiving] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const archive = async () => {
-    const grouped = lot.grouped > 0 ? ` ${fmt(lot.grouped)} sont dans un groupe et en seront retirées.` : "";
-    if (!window.confirm(`Archiver le lot « ${lot.name} » (${photos(lot.total)}) sans l'exporter ?${grouped} Les fichiers sont déplacés dans l'archive et le lot disparaît.`)) return;
     setArchiving(true);
     try {
       const r = await atelier.archiveLot(lot.id);
@@ -231,6 +233,7 @@ function LotRow({ lot, fresh, job, onChanged, onNote }: { lot: LotSummary; fresh
       onNote((e as Error).message);
     } finally {
       setArchiving(false);
+      setConfirming(false);
       onChanged();
     }
   };
@@ -274,7 +277,7 @@ function LotRow({ lot, fresh, job, onChanged, onNote }: { lot: LotSummary; fresh
       </div>
       <div className="at-row">
         {lot.checked === 0 && (
-          <button className="btn" onClick={archive} disabled={archiving || !!job} title="Archiver tout le lot sans l'exporter">
+          <button className="btn" onClick={() => setConfirming(true)} disabled={archiving || !!job} title="Archiver tout le lot sans l'exporter">
             Archiver
           </button>
         )}
@@ -292,6 +295,35 @@ function LotRow({ lot, fresh, job, onChanged, onNote }: { lot: LotSummary; fresh
             Traiter le lot
           </a>
         )}
+      </div>
+      {confirming && <ArchiveDialog lot={lot} busy={archiving} onClose={() => setConfirming(false)} onConfirm={archive} />}
+    </div>
+  );
+}
+
+/** Confirmation avant d'archiver un lot entier ; Annuler a le focus, Échap ou un clic à côté ferment. */
+function ArchiveDialog({ lot, busy, onClose, onConfirm }: { lot: LotSummary; busy: boolean; onClose: () => void; onConfirm: () => void }) {
+  const cancel = useRef<HTMLButtonElement>(null);
+  const close = useRef(onClose);
+  close.current = () => !busy && onClose();
+  useEffect(() => {
+    cancel.current?.focus();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close.current();
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, []);
+  return (
+    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && close.current()}>
+      <div className="dialog" role="dialog" aria-modal="true" aria-labelledby="archive-lot" aria-describedby="archive-lot-sub">
+        <h2 id="archive-lot">Archiver ce lot ?</h2>
+        <p className="dialog-sub" id="archive-lot-sub">
+          « {lot.name} », {photos(lot.total)}. Les fichiers sont déplacés dans l'archive sans être exportés, et le lot disparaît de l'atelier.
+          {lot.grouped > 0 && ` Photos retirées de leur groupe : ${fmt(lot.grouped)}.`}
+        </p>
+        <div className="dialog-actions">
+          <button ref={cancel} className="btn" type="button" disabled={busy} onClick={onClose}>Annuler</button>
+          <button className="btn primary" type="button" disabled={busy} onClick={onConfirm}>{busy ? "Archivage…" : "Archiver"}</button>
+        </div>
       </div>
     </div>
   );
