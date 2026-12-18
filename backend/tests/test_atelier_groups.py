@@ -4,14 +4,14 @@ groupe, valeurs gardées par une photo qui change de groupe, reprise des plans a
 import json
 
 import pytest
-from conftest import choose, inst, make_scan, open_lot
+from conftest import choose, inst, make_scan, open_lot, validate
 from test_atelier_phone import exif, exported, phone_jpeg, run
 
 from app.atelier import Atelier, Group, PartialDate, PhotoFile
 from app.atelier.files import photo_id
 from app.atelier.groups import PRESETS
 from app.atelier.inbox import lot_id
-from app.atelier.values import moved, resolve
+from app.atelier.values import moved, regrouped, resolve, started
 from app.metadata import exiftool_available
 
 A, B = "2026-11 - tel", "2026-12 - scans"
@@ -208,9 +208,9 @@ def test_an_inherited_date_can_block_two_groups_for_the_same_folder(paths, clien
     for n in "ab":
         phone_jpeg(paths.atelier / A / f"{n}.jpg", "2026:11:20 10:15:00")
     choose(client, lot_id(A), "phone")
-    client.post(f"/api/atelier/lots/{lot_id(A)}/check")
     g1 = create(client, label="Noël", photos=ids(A, "a"))
     g2 = create(client, label="noël", photos=ids(A, "b"))
+    validate(client, lot_id(A))
     assert "même dossier" in g2["blocked"][0] and client.get("/api/atelier/execute/preview").json()["ready"] == []
     client.patch(f"/api/atelier/groups/{g2['id']}", json={"label": "Réveillon"})
     assert sorted(client.get("/api/atelier/execute/preview").json()["ready"]) == sorted([g1["id"], g2["id"]])
@@ -224,8 +224,8 @@ def test_the_inherited_date_is_fixed_when_the_export_starts(paths, client, monke
     phone_jpeg(paths.atelier / A / "a.jpg", "2026:11:20 10:15:00")
     phone_jpeg(paths.atelier / A / "b.jpg", "2026:11:22 10:15:00")
     choose(client, lot_id(A), "phone")
-    client.post(f"/api/atelier/lots/{lot_id(A)}/check")
     g = create(client, label="Week-end", photos=ids(A, "ab"))
+    validate(client, lot_id(A))
     real = execute.write_photo
 
     def write(item, dest, et):
@@ -263,7 +263,6 @@ def test_the_exif_option_follows_each_photo(paths, client):
     for lot, n in ((A, "a"), (B, "x")):
         phone_jpeg(paths.atelier / lot / f"{n}.jpg", "2026:11:20 10:15:00")
         choose(client, lot_id(lot), "phone" if lot == A else "scans")
-        client.post(f"/api/atelier/lots/{lot_id(lot)}/check")
     g = create(client, label="Mélange", date="2026-11", photos=ids(A, "a"))
     assert g["options"]["exif"] == "keep"  # un groupe sans options prend celles du groupe d'origine
     client.post(f"/api/atelier/groups/{g['id']}/photos", json={"ids": ids(B, "x"), "keep": False})
@@ -273,6 +272,7 @@ def test_the_exif_option_follows_each_photo(paths, client):
     assert photo(client, f"{B}/x")["kind"] == "scans" and photo(client, f"{A}/a")["kind"] == "phone"
     keep = PRESETS["phone"].model_dump()
     g = create(client, label="Mélange", date="2026-11", photos=ids(A, "a") + ids(B, "x"), options=keep)
+    validate(client, lot_id(A))
     run(client)
     made = sorted(exported(paths).values())
     assert [("Make" in exif(f, "-Make")) for f in made] == [True, False]
@@ -370,10 +370,26 @@ def test_value_priorities():
     assert (v.date.year, v.write_date, v.place, v.write_gps) == (1987, False, "Bourges", False) and data.exif == "keep"
     v = resolve(data.model_copy(update={"date": PartialDate(year=1970)}), new)
     assert (v.date.year, v.write_date, v.place) == (1970, True, "Bourges")
-    # Ce que l'ancien groupe ne disait pas vient du nouveau.
+    # Ce que l'ancien groupe ne disait pas vient du nouveau, mais ne remplace pas l'EXIF de la photo (homelab#490).
     bare = moved(PhotoFile(), old.model_copy(update={"date": None}), new)
     v = resolve(bare, new)
-    assert (v.date.year, v.write_date, v.place) == (1990, True, "Bourges")
+    assert (v.date.year, v.write_date, v.place) == (1990, False, "Bourges")
+
+
+def test_a_group_never_replaces_the_exif_of_a_photo_from_elsewhere():
+    """Deux groupes à EXIF gardé, celui d'arrivée écrit sa date et son GPS : la photo venue d'ailleurs garde les siens,
+    tant qu'on ne lui demande pas de prendre ceux du groupe ou qu'on ne les modifie pas ensuite."""
+    plain = Group(id="aaaaaa", options=PRESETS["phone"])
+    writes = PRESETS["phone"].model_copy(update={"write_date": True, "gps": "replace"})
+    new = Group(id="bbbbbb", date=PartialDate(year=1990), place="Carnac", options=writes)
+    kept, taken = moved(PhotoFile(), plain, new), moved(PhotoFile(), plain, new, keep=False)
+    assert (resolve(kept, new).write_date, resolve(kept, new).write_gps) == (False, False)
+    assert (resolve(taken, new).write_date, resolve(taken, new).write_gps) == (True, True)
+    assert resolve(regrouped(kept, new, {"date"}), new).write_date is True
+    assert regrouped(kept, new, {"tags"}) == kept
+    scans = new.model_copy(update={"options": PRESETS["scans"]})
+    phone = moved(PhotoFile(), plain, scans)
+    assert regrouped(phone, scans, {"date"}).exif == "keep"  # son option lui reste attachée
 
 
 # --- reprise des plans de version 1 -----------------------------------------------------------------------------------
@@ -516,18 +532,23 @@ def test_starting_a_group_sets_its_options_for_all_its_photos(paths, client):
     g = create(client, photos=ids(A, "a"), options=PRESETS["scans"].model_dump())
     client.post(f"/api/atelier/groups/{old['id']}/photos", json={"ids": ids(A, "bcd")})
     client.post(f"/api/atelier/groups/{g['id']}/photos", json={"ids": ids(A, "bc")})
-    client.patch(f"/api/atelier/photos/{pid(f'{A}/c')}", json={"state": "checked"})
     assert stored(paths, f"{A}/b")["exif"] == "keep" and stored(paths, f"{A}/b")["inherited"]["place"] == "Bourges"
 
     r = begin(client, g, PRESETS["scans"].model_dump(), preset="scans", place="Royan", tags=[{"name": "plage"}])
     assert r.status_code == 200 and r.json()["options"]["exif"] == "erase" and r.json()["place"] == "Royan"
-    b, c = photo(client, f"{A}/b"), photo(client, f"{A}/c")
+    b = photo(client, f"{A}/b")
     assert b["kind"] == "scans"  # l'option du groupe remplace celle attachée à la photo
     # Le lieu saisi passe avant celui de l'ancien groupe, sa date reste ; ses tags sont repris sur la photo.
     assert (b["inherited"]["date"], b["inherited"]["place"], b["inherited"]["tags"]) == ("1987-xx-xx", None, [])
     assert b["tags"] == tags
-    assert c["kind"] == "phone" and c["inherited"]["place"] == "Bourges"  # déjà validée : inchangée
     assert lot(client, A)["lot"]["preset"] == "scans"  # proposé au groupe suivant
+
+
+def test_a_photo_already_validated_is_not_changed_by_the_start():
+    group = Group(options=PRESETS["scans"], place="Royan")
+    old = Group(options=PRESETS["phone"], place="Bourges")
+    data = moved(PhotoFile(state="checked"), old, group)
+    assert data.exif == "keep" and started(data, group, {"place"}) == data
 
 
 def test_starting_a_group_is_refused_before_anything_is_written(paths, client):
@@ -586,3 +607,145 @@ def test_a_group_without_options_is_not_exported(paths, client):
     assert g["blocked"] == ["options de retouche à choisir (étape Retoucher)"]
     assert client.post("/api/atelier/execute", json={"groups": [g["id"]]}).status_code == 422
     assert begin(client, g).json()["blocked"] == []
+
+
+# --- verrou, modification et fusion des groupes validés (homelab#490) -------------------------------------------------
+
+
+def done(client, names_, preset="phone", lot_=A, **body):
+    """Groupe validé : créé avec ces photos, options choisies, toutes ses photos validées."""
+    g = create(client, photos=ids(lot_, names_))
+    assert begin(client, g, PRESETS[preset].model_dump(), **body).status_code == 200
+    assert client.post(f"/api/atelier/groups/{g['id']}/check").json()["updated"] == len(names_)
+    return client.get(f"/api/atelier/groups/{g['id']}").json()["group"]
+
+
+def add(client, group, photo_ids, **body):
+    return client.post(f"/api/atelier/groups/{group['id']}/photos", json={"ids": photo_ids, **body})
+
+
+def merge(client, target, *others, **body):
+    return client.post(f"/api/atelier/groups/{target['id']}/merge", json={"groups": [g["id"] for g in others], **body})
+
+
+def test_photos_do_not_enter_nor_leave_a_group_being_retouched(paths, client):
+    put(paths, A, "a", "b", "c", "d", "e")
+    busy = create(client, photos=ids(A, "ab"))
+    begin(client, busy)
+    client.patch(f"/api/atelier/photos/{pid(f'{A}/a')}", json={"state": "checked"})
+    for r in (
+        add(client, busy, ids(A, "c")),
+        add(client, groups(client)[A], ids(A, "a")),
+        client.post("/api/atelier/groups", json={"photos": ids(A, "b")}),
+    ):
+        assert r.status_code == 409 and "en retouche" in r.json()["detail"]
+    url = f"/api/atelier/groups/{busy['id']}"
+    assert client.post(f"{url}/photos/remove", json={"ids": ids(A, "a")}).status_code == 409
+    assert client.delete(url).status_code == 409
+    assert begin(client, busy, PRESETS["scans"].model_dump()).status_code == 409
+    # Un groupe validé n'échange qu'avec d'autres groupes validés.
+    one, two = done(client, "c", label="Un", date="1990"), done(client, "d", label="Deux", date="1991")
+    for r in (add(client, one, ids(A, "e")), add(client, groups(client)[A], ids(A, "c"))):
+        assert r.status_code == 409 and "validé" in r.json()["detail"]
+    client.patch(f"/api/atelier/photos/{pid(f'{A}/e')}", json={"state": "discarded"})
+    assert add(client, one, ids(A, "e")).status_code == 409  # mise de côté : pas validée
+    assert add(client, one, ids(A, "d")).json()["unchecked"] == 0
+    new = create(client, photos=ids(A, "cd"))  # un nouveau groupe de photos validées l'est aussi
+    assert new["started"] and new["unchecked"] == 0 and new["options"] == one["options"]
+    # Mettre de côté reste possible pendant la retouche.
+    assert client.patch(f"/api/atelier/photos/{pid(f'{A}/b')}", json={"state": "discarded"}).status_code == 200
+    assert two["name"].endswith("Deux")
+
+
+def test_the_exif_and_crop_options_are_frozen_once_the_retouch_has_begun(paths, client):
+    put(paths, A, "a")
+    g = done(client, "a", label="Plage", date="2026-07-20")
+    url = f"/api/atelier/groups/{g['id']}"
+    for change in ({"exif": "erase"}, {"crop": "free"}, {"ratio": "3:2"}, {"detect": True}):
+        r = client.patch(url, json={"options": {**g["options"], **change}})
+        assert r.status_code == 409 and "en l'annulant" in r.json()["detail"], change
+    assert client.patch(url, json={"options": None}).status_code == 409
+    r = client.patch(url, json={"options": {**g["options"], "write_date": True, "gps": "replace"}})
+    assert r.status_code == 200 and r.json()["options"]["write_date"] is True
+    assert r.json()["unchecked"] == 0
+
+
+def test_editing_a_group_applies_to_its_photos_except_what_was_typed_on_them(paths, client):
+    put(paths, A, "a", "b", "c")
+    old = done(client, "ab", "scans", label="Noël", date="1987", place="Bourges", tags=[{"name": "fête"}])
+    g = done(client, "c", "scans", label="Plage", date="1990", place="Royan", tags=[{"name": "plage"}])
+    client.patch(f"/api/atelier/photos/{pid(f'{A}/b')}", json={"place": "Vannes"})
+    assert merge(client, g, old).status_code == 200
+    assert photo(client, f"{A}/a")["values"]["date"] == "1987-xx-xx"  # gardée à la fusion
+    url = f"/api/atelier/groups/{g['id']}"
+    client.patch(url, json={"label": "Plages", "date": "1990", "place": "Royan"})  # mêmes date et lieu
+    assert photo(client, f"{A}/a")["values"]["date"] == "1987-xx-xx"
+    client.patch(url, json={"date": "1991", "place": "Carnac"})
+    a, b = photo(client, f"{A}/a"), photo(client, f"{A}/b")
+    assert (a["values"]["date"], a["values"]["place"]) == ("1991-xx-xx", "Carnac")
+    assert (b["values"]["date"], b["values"]["place"]) == ("1991-xx-xx", "Vannes")  # saisi sur la photo
+    assert [t["name"] for t in a["inherited"]["tags"]] == ["fête"]  # pas modifiés
+    client.patch(url, json={"tags": [{"name": "mer"}]})
+    a = photo(client, f"{A}/a")
+    assert a["inherited"] is None and [t["name"] for t in a["tags"]] == ["fête"]
+
+
+def test_merging_validated_groups(paths, client):
+    put(paths, A, "a", "b", "c", "d")
+    put(paths, B, "x", "y")
+    g = done(client, "b", label="Plage", date="2026-07-20", place="Royan")
+    other = done(client, "a", label="Marché", date="2026-07-24", tags=[{"name": "marché"}])
+    scans = done(client, "xy", "scans", lot_=B, label="Noël", date="1987", place="Poitiers")
+    r = merge(client, g, scans, other)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["photos"] == ids(A, "b") + ids(B, "xy") + ids(A, "a") and body["lots"] == 2
+    assert (body["name"], body["place"], body["options"]) == (g["name"], "Royan", g["options"])
+    assert body["unchecked"] == 0 and {x["id"] for x in groups(client).values()}.isdisjoint({scans["id"], other["id"]})
+    x, a = photo(client, f"{B}/x"), photo(client, f"{A}/a")
+    assert x["kind"] == "scans" and (x["values"]["date"], x["values"]["place"]) == ("1987-xx-xx", "Poitiers")
+    assert a["kind"] == "phone" and [t["name"] for t in a["inherited"]["tags"]] == ["marché"]
+    # Refus : rien à réunir, groupe inconnu ou pas validé.
+    assert merge(client, g, g).status_code == 422
+    assert merge(client, g, {"id": "0" * 12}).status_code == 404
+    r = merge(client, g, groups(client)[A])
+    assert r.status_code == 409 and "pas validé" in r.json()["detail"]
+
+
+def test_merging_with_the_values_of_the_target(paths, client):
+    put(paths, A, "a", "b")
+    g = done(client, "a", "scans", label="Plage", date="1990", place="Royan")
+    merge(client, g, done(client, "b", "scans", label="Noël", date="1987", place="Poitiers"), keep=False)
+    b = photo(client, f"{A}/b")
+    assert b["inherited"] is None and (b["values"]["date"], b["values"]["place"]) == ("1990-xx-xx", "Royan")
+
+
+@needs_exiftool
+def test_phone_photos_merged_with_scans_keep_their_exif(paths, client):
+    """Sans cela, les photos du téléphone prendraient la date et le GPS des numérisations (homelab#490)."""
+    phone_jpeg(paths.atelier / A / "a.jpg", "2026:11:20 10:15:00")
+    put(paths, B, "x")
+    scans = done(client, "x", "scans", lot_=B, label="Noël", date="1987-12-24", place="Paris")
+    client.patch(f"/api/atelier/groups/{scans['id']}", json={"place": "Paris", "geo": {"lat": 48.85, "lon": 2.35}})
+    assert merge(client, scans, done(client, "a")).status_code == 200
+    v = photo(client, f"{A}/a")["values"]
+    assert (v["date"], v["date_from"], v["geo_from"]) == ("2026-11-20", "exif", "exif")
+    run(client)
+    made = [
+        exif(f, "-DateTimeOriginal", "-GPSLatitude", "-Make") for f in sorted((paths.library / "1987").rglob("*.jpg"))
+    ]
+    assert made[0]["DateTimeOriginal"].startswith("1987") and "Make" not in made[0]
+    assert made[1]["DateTimeOriginal"].startswith("2026:11:20 10:15") and round(made[1]["GPSLatitude"], 2) == 47.48
+
+
+def test_cancelling_the_retouch_of_merged_groups_splits_them_by_lot(paths, client):
+    """Trier ne modifie que les groupes d'un seul lot : sans cela, plus rien ne permettrait de le découper."""
+    put(paths, A, "a", "b")
+    put(paths, B, "x")
+    g = done(client, "ab", label="Plage", date="2026", tags=[{"name": "été"}])
+    merge(client, g, done(client, "x", lot_=B, label="Noël", date="1987"))
+    body = client.post(f"/api/atelier/groups/{g['id']}/reset").json()
+    assert body["photos"] == ids(A, "ab") and body["lots"] == 1 and not body["started"]
+    (split,) = lot(client, B)["groups"]
+    assert split["photos"] == ids(B, "x") and split["options"] is None and split["unchecked"] == 1
+    assert [t["name"] for t in split["tags"]] == ["été"] and split["name"].startswith("Groupe ")

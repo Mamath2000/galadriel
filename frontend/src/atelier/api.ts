@@ -90,7 +90,6 @@ export interface LotSummary {
   discarded: number;
   todo: number;
   grouped: number; // dans un autre groupe que celui de départ
-  ungrouped: number; // vérifiées, encore au groupe de départ du lot
   next: number | null; // rang de la première photo à vérifier
   errors: number;
   cover: { id: string; v: string }[]; // 4 premières photos et la version de leur vignette
@@ -321,8 +320,6 @@ export const atelier = {
     call<LotDetail>(`${base}/lots/${id}`),
   archiveLot: (id: string) =>
     call<{ archived: number; warnings: string[] }>(`${base}/lots/${id}/archive`, { method: "POST" }),
-  checkLot: (id: string) =>
-    call<{ updated: number; skipped: number; failed: { id: string; error: string }[] }>(`${base}/lots/${id}/check`, { method: "POST" }),
   patch: (id: string, patch: PhotoPatch) => call<AtelierPhoto>(`${base}/photos/${id}`, json("PATCH", patch)),
   /** Met des photos de côté d'un coup ; `addToGroup` et `createGroup` les reprennent. */
   discard: (ids: string[]) => call<{ discarded: number }>(`${base}/photos/discard`, json("POST", { ids })),
@@ -336,14 +333,17 @@ export const atelier = {
   createGroup: (body: NewGroupBody) => call<Group>(`${base}/groups`, json("POST", body)),
   editGroup: (id: string, body: GroupBody) => call<Group>(`${base}/groups/${id}`, json("PATCH", body)),
   startGroup: (id: string, body: StartBody) => call<Group>(`${base}/groups/${id}/start`, json("POST", body)),
-  /** Annule la retouche : le groupe revient à l'étape Trier et grouper. */
+  /** Valide d'un coup les photos du groupe pas encore retouchées ; ses options doivent être choisies. */
+  checkGroup: (id: string) => call<{ updated: number; failed: { id: string; error: string }[] }>(`${base}/groups/${id}/check`, { method: "POST" }),
+  /** Réunit des groupes validés dans celui-ci ; `keep` : leurs photos gardent date, lieu et tags de leur groupe. */
+  mergeGroups: (id: string, groups: string[], keep: boolean) => call<Group>(`${base}/groups/${id}/merge`, json("POST", { groups, keep })),
+  /** Annule la retouche : le groupe revient à l'étape Trier et grouper, séparé par lot s'il en réunit plusieurs. */
   resetGroup: (id: string) => call<Group>(`${base}/groups/${id}/reset`, { method: "POST" }),
   deleteGroup: async (id: string) => {
     const r = await fetch(`${base}/groups/${id}`, { method: "DELETE" });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail ?? r.statusText);
   },
   addToGroup: (id: string, ids: string[], keep = true) => call<Group>(`${base}/groups/${id}/photos`, json("POST", { ids, keep })),
-  removeFromGroup: (id: string, ids: string[]) => call<Group>(`${base}/groups/${id}/photos/remove`, json("POST", { ids })),
   reorder: (id: string, ids: string[]) => call<Group>(`${base}/groups/${id}/order`, json("PUT", { ids })),
   exportPreview: (groups?: string[]) =>
     call<ExportPreview>(`${base}/execute/preview${groups?.length ? `?${groups.map((g) => `group=${encodeURIComponent(g)}`).join("&")}` : ""}`),
@@ -391,6 +391,20 @@ export function formatGroupDate(date: string): string {
   return d === "xx" ? `${month} ${y}` : `${Number(d)} ${month} ${y}`;
 }
 
+/** Jour court pour les repères du bandeau de Retoucher : « 17 déc. 2026 », ou « Sans date ». */
+export const shortDay = (taken: string | null) =>
+  taken ? new Date(`${taken.slice(0, 10)}T12:00`).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" }) : "Sans date";
+
+/** Groupe validé : sa retouche est terminée, il est à l'étape Groupes. */
+export const isDone = (g: Group) => g.started && !g.unchecked && g.photos.length > 0;
+
+/** Ce qu'il reste à saisir pour exporter le groupe : « nom et année » ; null si rien ne manque. */
+export const missingText = (g: Group) => [g.label ? null : "nom", g.date ? null : "année"].filter(Boolean).join(" et ") || null;
+
+/** Date, lieu et tags d'un groupe sur une ligne. */
+export const groupLine = (g: Group) =>
+  [g.date ? `${formatGroupDate(g.date)}${g.date_origin === "group" ? "" : " (1re photo)"}` : "Sans date", g.place, g.tags.map((t) => t.name).join(", ")].filter(Boolean).join(" · ");
+
 /** Date, lieu et tags qu'une photo a sans saisie propre : ceux gardés de son ancien groupe, sinon ceux de son groupe. */
 export function sharedMeta(p: AtelierPhoto): { date: string | null; place: string | null; geo: Geo | null; tags: TagRef[] } {
   const { inherited: old, group: g } = p;
@@ -407,16 +421,4 @@ export function sharedMeta(p: AtelierPhoto): { date: string | null; place: strin
 export function photoTransform(p: { rotate: number; flip?: boolean }): string | undefined {
   const t = [p.flip ? "scaleX(-1)" : "", p.rotate ? `rotate(${p.rotate}deg)` : ""].filter(Boolean).join(" ");
   return t || undefined;
-}
-
-/** Date commune à des prises de vue (`2026-11-20T10:15`) : le jour si elles sont du même jour, sinon le mois, sinon
- * l'année ; null si aucune date ou si elles ne partagent pas même l'année. Champs année / mois / jour (`xx` si inconnu). */
-export function commonDate(taken: (string | null)[]): [string, string, string] | null {
-  const dates = taken.filter((t): t is string => !!t).map((t) => t.slice(0, 10).split("-"));
-  if (dates.length === 0) return null;
-  const [y, m, d] = dates[0];
-  if (dates.some((x) => x[0] !== y)) return null;
-  if (dates.some((x) => x[1] !== m)) return [y, "", ""];
-  if (dates.some((x) => x[2] !== d)) return [y, m, ""];
-  return [y, m, d];
 }

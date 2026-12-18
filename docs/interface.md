@@ -24,9 +24,8 @@ navigateur fonctionne.
 | Atelier | `#/atelier` | Lots à ouvrir et lots en cours : voir [Atelier d'import](atelier.md#écrans) |
 | Trier et grouper | `#/atelier/lot/<id>` | Le lot groupe par groupe : sens, ordre, groupes, mise de côté |
 | Retoucher | `#/atelier/retoucher/<id>?n=<rang>` | Photo par photo : cadre, couleurs, tags ; valider |
-| Regrouper | `#/atelier/regrouper` | Affecter les photos vérifiées aux groupes |
+| Groupes | `#/atelier/groupes` | Groupes validés : compléter, fusionner, créer, exporter (`#/atelier/regrouper` et `…/exporter` y mènent aussi) |
 | Revoir un groupe | `#/atelier/groupe/<id>` | Modifier l'ordre, les métadonnées et les tags |
-| Exécuter le plan | `#/atelier/exporter[/<id>]` | Prévisualiser puis exporter un groupe ou tous les groupes prêts |
 | Partagés avec moi | `#/mes-partages` | Les partages ouverts au compte, de son instance et des autres, avec leur origine (tous les rôles) : voir [Galerie de partage](#galerie-de-partage) |
 
 La colonne de gauche donne le nombre de photos, de favoris et de photos sans date, les albums, et le bouton

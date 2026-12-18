@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { photos as nPhotos } from "../library/api";
 import { useKnownTags } from "../library/tags";
 import { atelier, dateFields, formatGroupDate, groupDate, PRESETS, presetOf, type CropRatio, type Group, type Preset, type RetouchOptions, type StartBody } from "./api";
+import { badDate, DateInputs } from "./DateInputs";
 import { PlaceInput, type PlaceValue } from "./PlaceInput";
 import { TagZone } from "./TagZone";
 
@@ -21,7 +22,7 @@ export function OptionsDialog(p: { group: Group; preset: Preset | null; onClose:
   const g = p.group;
   const [options, setOptions] = useState<RetouchOptions>(g.options ?? PRESETS[p.preset ?? "phone"]);
   const typed = g.date_origin === "group" ? g.date : null; // une date héritée est montrée, jamais enregistrée
-  const [[year, month, day], setDate] = useState(() => dateFields(typed));
+  const [day, setDay] = useState(() => dateFields(typed));
   const [label, setLabel] = useState(g.label ?? "");
   const [place, setPlace] = useState<PlaceValue>({ place: g.place ?? "", geo: g.geo });
   const [tags, setTags] = useState(g.tags);
@@ -32,10 +33,9 @@ export function OptionsDialog(p: { group: Group; preset: Preset | null; onClose:
 
   const erase = options.exif === "erase";
   const set = (patch: Partial<RetouchOptions>) => setOptions((o) => ({ ...o, ...patch }));
-  const date = groupDate(year, month, day);
-  const dateBad = !date && [year, month, day].some((v) => v.trim());
+  const date = groupDate(...day);
+  const dateBad = badDate(day);
   const inherited = !typed && g.date && !(erase && g.date_origin === "exif") ? g.date : null;
-  const ghost = dateFields(inherited);
 
   const close = useRef(p.onClose);
   close.current = () => !busy && p.onClose();
@@ -87,17 +87,6 @@ export function OptionsDialog(p: { group: Group; preset: Preset | null; onClose:
       : options.ratio
         ? `cadre ${options.ratio}`
         : "image entière";
-  const dateInput = (i: 0 | 1 | 2, name: string, width: number) => (
-    <input
-      className="at-input"
-      style={{ width }}
-      inputMode="numeric"
-      aria-label={name}
-      placeholder={ghost[i] || name.toLowerCase()}
-      value={[year, month, day][i]}
-      onChange={(e) => setDate([year, month, day].map((v, k) => (k === i ? e.target.value : v)) as [string, string, string])}
-    />
-  );
 
   return (
     <div className="dialog-backdrop">
@@ -173,9 +162,7 @@ export function OptionsDialog(p: { group: Group; preset: Preset | null; onClose:
               <section>
                 <h3>Date de l'événement</h3>
                 <div className="at-row">
-                  {dateInput(2, "Jour", 64)}
-                  {dateInput(1, "Mois", 68)}
-                  {dateInput(0, "Année", 84)}
+                  <DateInputs value={day} onChange={setDay} ghost={dateFields(inherited)} />
                   <span className={dateBad ? "error" : "at-meta"}>
                     {dateBad
                       ? "Date incomplète ou inconnue : l'année au moins."

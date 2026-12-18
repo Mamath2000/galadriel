@@ -9,13 +9,13 @@ puis **range par groupe dans des répertoires** que PhotoPrism ou Nextcloud inde
 ## Fonctionnement
 
 ```
-Téléphone ──Syncthing──► boîte d'arrivée ──► atelier (trier, retoucher, regrouper)
+Téléphone ──Syncthing──► boîte d'arrivée ──► atelier (trier et grouper, retoucher, exporter)
                                            │ exécution du plan
                                            ├──► data/library/<année>/<groupe>/*.jpg ──► PhotoPrism / Nextcloud
                                            └──► data/archive (originaux, RAW, JSON)
 ```
 
-- **Atelier** : les lots déposés dans la boîte d'arrivée sont triés en mosaïque (sens, ordre, mise de côté), retouchés photo par photo (cadre, couleurs, tags), puis regroupés avant exécution du plan.
+- **Atelier** : les lots déposés dans la boîte d'arrivée sont triés et groupés en mosaïque (sens, ordre, mise de côté), retouchés photo par photo (cadre, couleurs, tags), puis les groupes validés sont complétés avant exécution du plan.
 - **Rendu** : recadrage libre ou à proportion fixe, rotation, noir et blanc et développement des RAW pris en charge.
 - **Métadonnées** : l'EXIF du téléphone est effacé ; date, lieu, description et tags sont écrits en XMP puis relus.
 - **Bibliothèque** : les JPEG finaux sont numérotés selon l'ordre du groupe et indexés directement.

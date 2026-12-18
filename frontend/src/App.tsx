@@ -3,10 +3,9 @@ import { Account } from "./auth/Account";
 import { ROLE_LABEL } from "./auth/api";
 import { useAuth } from "./auth/AuthProvider";
 import { BACKUP_IN_PROGRESS } from "./auth/http";
-import { Export } from "./atelier/Export";
 import { GroupReview } from "./atelier/GroupReview";
 import { Lots } from "./atelier/Lots";
-import { Regroup } from "./atelier/Regroup";
+import { Groups } from "./atelier/Groups";
 import { Sort } from "./atelier/Sort";
 import { Retouch } from "./atelier/Retouch";
 import { fmt, library, photos, type ScanStatus, type Summary } from "./library/api";
@@ -30,7 +29,7 @@ type View = { label: string; route: Route; match: Route["name"][] };
 const ATELIER_VIEW: View = {
   label: "Atelier",
   route: { name: "atelier" },
-  match: ["atelier", "atelier-lot", "atelier-edit", "atelier-group", "atelier-review", "atelier-export"],
+  match: ["atelier", "atelier-lot", "atelier-edit", "atelier-group", "atelier-review"],
 };
 const VIEWS: View[] = [
   { label: "Explorer", route: { name: "years" }, match: ["years", "year"] },
@@ -206,11 +205,9 @@ export default function App() {
       ) : route.name === "atelier-edit" ? (
         <Retouch key={route.id} id={route.id} group={route.group} n={route.n} />
       ) : route.name === "atelier-group" ? (
-        <Regroup />
+        <Groups onDone={changed} />
       ) : route.name === "atelier-review" ? (
         <GroupReview key={route.id} id={route.id} />
-      ) : route.name === "atelier-export" ? (
-        <Export key={route.group ?? "all"} group={route.group} onDone={changed} />
       ) : route.name === "timeline" ? (
         <Timeline year={route.year} month={route.month} filter={route.filter} version={version} />
       ) : route.name === "albums" ? (

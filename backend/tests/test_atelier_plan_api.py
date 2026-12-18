@@ -1,7 +1,7 @@
 import json
 
 import pytest
-from conftest import choose, make_scan
+from conftest import choose, make_scan, validate
 
 from app.atelier import Atelier
 from app.atelier.files import photo_id
@@ -96,6 +96,8 @@ def test_edit_and_delete(paths, client, photos, settings):
     assert r.status_code == 200 and r.json()["name"] == "1987-12-xx - Noël" and r.json()["place"] == "Tours"
     r = client.patch(f"/api/atelier/groups/{g['id']}", json={"label": ""}).json()
     assert (r["label"], r["name"], r["path"], r["blocked"]) == (None, "Groupe 1", None, ["nom manquant"])
+    assert client.delete(f"/api/atelier/groups/{g['id']}").status_code == 409  # validé (homelab#490)
+    client.post(f"/api/atelier/groups/{g['id']}/reset")
     assert client.delete(f"/api/atelier/groups/{g['id']}").status_code == 204
     assert all(x.start for x in Atelier(paths.atelier).read_plan().groups)
     assert client.delete(f"/api/atelier/groups/{g['id']}").status_code == 404
@@ -135,15 +137,17 @@ def test_lot_order(paths, client, photos, settings):
     assert client.put("/api/atelier/lots/inconnu/order", json={"ids": [photos["a1"]]}).status_code == 404
 
 
-def test_check_lot(paths, client, photos, settings):
+def test_check_group(paths, client, photos, settings):
     from app.atelier.inbox import lot_id
 
     (paths.atelier / LOT_A / "a2.json").write_text(json.dumps({"version": 1, "state": "discarded"}))
-    r = client.post(f"/api/atelier/lots/{lot_id(LOT_A)}/check").json()
-    assert r == {"updated": 0, "skipped": 1, "failed": []}  # options du groupe pas encore choisies (homelab#487)
+    (g,) = client.get(f"/api/atelier/lots/{lot_id(LOT_A)}").json()["groups"]
+    url = f"/api/atelier/groups/{g['id']}/check"
+    assert client.post(url).status_code == 409  # options du groupe pas encore choisies (homelab#487)
     choose(client, lot_id(LOT_A), "scans")
-    r = client.post(f"/api/atelier/lots/{lot_id(LOT_A)}/check").json()
-    assert r == {"updated": 1, "skipped": 0, "failed": []}  # a3 ; a1 déjà vérifiée, a2 écartée inchangées
+    assert client.post(url).json() == {"updated": 1, "failed": []}  # a3 ; a1 déjà vérifiée, a2 écartée inchangées
+    assert validate(client, lot_id(LOT_A)) == 0
+    assert client.post("/api/atelier/groups/000000000000/check").status_code == 404
     states = {p["name"]: p["state"] for p in client.get(f"/api/atelier/lots/{lot_id(LOT_A)}").json()["photos"]}
     assert states == {"a1": "checked", "a2": "discarded", "a3": "checked"}
 

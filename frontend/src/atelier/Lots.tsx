@@ -264,8 +264,8 @@ function LotRow({ lot, fresh, job, onChanged, onNote }: { lot: LotSummary; fresh
             <a className="btn" href={href({ name: "atelier-lot", id: lot.id })} title="Trier et grouper : sens, ordre, groupes, mise de côté (Retoucher reste accessible ensuite)" onClick={() => rememberLot(lot.id)}>
               Revoir
             </a>
-            <a className="btn primary" href={href({ name: "atelier-group" })} title="Regrouper : toutes les photos sont validées" onClick={() => rememberLot(lot.id)}>
-              Regrouper
+            <a className="btn primary" href={href({ name: "atelier-group" })} title="Groupes : compléter, fusionner, exporter" onClick={() => rememberLot(lot.id)}>
+              Groupes
             </a>
           </>
         ) : (
@@ -308,7 +308,7 @@ function ArchiveDialog({ lot, busy, onClose, onConfirm }: { lot: LotSummary; bus
 }
 
 /** « Traiter le lot » (lot avec des photos à valider) reprend là où on s'est arrêté : rien de validé → Trier ; sinon →
- * Retoucher, au choix du groupe. Un lot entièrement validé affiche à la place « Revoir » (Trier) et « Regrouper ». */
+ * Retoucher, au choix du groupe. Un lot entièrement validé affiche à la place « Revoir » (Trier) et « Groupes ». */
 function resume(lot: LotSummary): Route {
   if (lot.todo > 0 && lot.checked === 0) return { name: "atelier-lot", id: lot.id };
   if (lot.todo > 0) return { name: "atelier-edit", id: lot.id };
@@ -318,5 +318,5 @@ function resume(lot: LotSummary): Route {
 function resumeTitle(lot: LotSummary): string {
   if (lot.todo > 0 && lot.checked === 0) return "Trier et grouper : sens, ordre, groupes, mise de côté";
   if (lot.todo > 0) return "Retoucher, groupe par groupe";
-  return "Regrouper : toutes les photos sont validées (Trier et Retoucher restent accessibles dans la barre des étapes)";
+  return "Groupes : toutes les photos sont validées (Trier et Retoucher restent accessibles dans la barre des étapes)";
 }

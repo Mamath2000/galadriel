@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from conftest import choose, inst, make_scan, open_lot
+from conftest import choose, inst, make_scan, open_lot, validate
 from PIL import Image, ImageOps
 
 from app.atelier.files import photo_id
@@ -146,7 +146,7 @@ def test_new_photos_join_their_month_at_their_date_without_resorting(paths, clie
     ids = {p["name"]: p["id"] for p in client.get(f"/api/atelier/lots/{lid}").json()["photos"]}
     order = client.put(f"/api/atelier/lots/{lid}/order", json={"ids": [ids[s] for s in "cae"]})  # c et a inversés
     assert order.status_code == 200
-    assert client.post(f"/api/atelier/lots/{lid}/check").json()["updated"] == 3
+    assert validate(client, lid) == 3
     phone_jpeg(inbox / "d.jpg", "2026:11:20 12:00:00")
     phone_jpeg(inbox / "f.jpg", "2026:11:20 14:00:00")
     phone_jpeg(inbox / "b.jpg", "2026:11:20 10:00:00")
@@ -186,8 +186,8 @@ def test_untouched_phone_jpeg_is_copied_with_its_exif(paths, client, settings, l
     before = exif(src, "-Make", "-Model", "-FNumber", "-ISO", "-DateTimeOriginal", "-GPSLatitude", "-GPSLongitude")
     pixels = np.asarray(Image.open(src))
     set_kind(client)
-    check(paths, "a", "b")
     make_group(client, ["a", "b"], tags=[{"category": "theme", "name": "week-end"}], place="Quiberon")
+    check(paths, "a", "b")
     run(client)
     out = exported(paths)
     assert len(out) == 2
@@ -201,8 +201,8 @@ def test_untouched_phone_jpeg_is_copied_with_its_exif(paths, client, settings, l
 
 def test_photo_gps_prevails_over_the_group_place(paths, client, settings, lot):
     set_kind(client)
-    check(paths, "a", "b")
     make_group(client, ["a", "b"], place="Paris", geo={"lat": 48.85, "lon": 2.35, "id": 2988507})
+    check(paths, "a", "b")
     run(client)
     files = exported(paths)
     a, b = (files[n] for n in sorted(files))
@@ -216,8 +216,8 @@ def test_photo_gps_prevails_over_the_group_place(paths, client, settings, lot):
 def test_coordinates_typed_for_the_photo_replace_its_gps(paths, client, settings, lot):
     """« Modifier » (homelab#477) : ce qui est saisi pour la photo remplace son EXIF ; le lieu du groupe, lui, non."""
     set_kind(client)
-    check(paths, "a", place="Lyon", geo={"lat": 45.76, "lon": 4.84})
     make_group(client, ["a"], place="Paris", geo={"lat": 48.85, "lon": 2.35, "id": 2988507})
+    check(paths, "a", place="Lyon", geo={"lat": 45.76, "lon": 4.84})
     run(client)
     (f,) = exported(paths).values()
     g = exif(f, "-GPSLatitude", "-GPSLongitude")
@@ -227,8 +227,8 @@ def test_coordinates_typed_for_the_photo_replace_its_gps(paths, client, settings
 
 def test_exif_date_is_kept_but_a_photo_without_one_gets_the_group_date(paths, client, settings, lot):
     set_kind(client)
-    check(paths, "a", "z")
     make_group(client, ["a", "z"])
+    check(paths, "a", "z")
     run(client)
     a, z = (exported(paths)[n] for n in sorted(exported(paths)))
     assert exif(a, "-DateTimeOriginal")["DateTimeOriginal"] == "2026:11:20 10:15:00"
@@ -237,17 +237,17 @@ def test_exif_date_is_kept_but_a_photo_without_one_gets_the_group_date(paths, cl
 
 def test_a_photo_with_its_own_date_overrides_the_exif_date(paths, client, settings, lot):
     set_kind(client)
-    check(paths, "a", date={"year": 1987, "month": 7, "day": 14})
     make_group(client, ["a"], date="1987-07-xx")
+    check(paths, "a", date={"year": 1987, "month": 7, "day": 14})
     run(client)
     (f,) = (paths.library / "1987").rglob("*.jpg")
     assert str(exif(f, "-DateTimeOriginal")["DateTimeOriginal"]).startswith("1987:07:14")
 
 
 def test_scan_lots_still_lose_their_exif(paths, client, settings, lot):
-    check(paths, "a")
     set_kind(client, "scans")
     make_group(client, ["a"])
+    check(paths, "a")
     run(client)
     (f,) = exported(paths).values()
     assert "Make" not in exif(f, "-Make")
@@ -260,8 +260,8 @@ def test_rotation_only_changes_the_orientation_not_the_pixels(paths, client, set
     src = lot / "a.jpg"
     pixels = np.asarray(Image.open(src))
     set_kind(client)
-    check(paths, "a", rotate=90)
     make_group(client, ["a"])
+    check(paths, "a", rotate=90)
     run(client)
     (f,) = exported(paths).values()
     assert np.array_equal(np.asarray(Image.open(f)), pixels)  # pixels intacts
@@ -290,8 +290,8 @@ def test_rotation_follows_an_existing_exif_orientation(paths, client, settings):
     src = phone_jpeg(d / "p.jpg", "2026:11:20 10:00:00", orientation=6)  # prise en portrait, stockée couchée
     expected = ImageOps.exif_transpose(Image.open(src)).transpose(Image.Transpose.ROTATE_180)  # avant l'archivage
     set_kind(client)
-    check(paths, "p", rotate=180)
     make_group(client, ["p"])
+    check(paths, "p", rotate=180)
     run(client)
     (f,) = exported(paths).values()
     # affichage final = affichage d'origine tourné de 180°
@@ -300,8 +300,8 @@ def test_rotation_follows_an_existing_exif_orientation(paths, client, settings):
 
 def test_cropped_phone_photo_is_reencoded_but_keeps_its_exif(paths, client, settings, lot):
     set_kind(client)
-    check(paths, "a", corners=CORNERS)
     make_group(client, ["a"])
+    check(paths, "a", corners=CORNERS)
     run(client)
     (f,) = exported(paths).values()
     e = exif(f, "-Make", "-Model", "-DateTimeOriginal", "-GPSLatitude", "-Orientation", "-ExifImageWidth")
@@ -313,8 +313,8 @@ def test_cropped_phone_photo_is_reencoded_but_keeps_its_exif(paths, client, sett
 
 def test_black_and_white_phone_photo_is_reencoded(paths, client, settings, lot):
     set_kind(client)
-    check(paths, "a", bw=True)
     make_group(client, ["a"])
+    check(paths, "a", bw=True)
     run(client)
     (f,) = exported(paths).values()
     assert Image.open(f).mode == "L" and exif(f, "-Make")["Make"] == "Samsung"
@@ -322,9 +322,9 @@ def test_black_and_white_phone_photo_is_reencoded(paths, client, settings, lot):
 
 def test_export_summary_tells_what_is_kept(paths, client, settings, lot):
     set_kind(client)
+    g = make_group(client, ["a", "b"])
     check(paths, "a", "b", corners=None)
     check(paths, "b", corners=CORNERS)
-    g = make_group(client, ["a", "b"])
     files = {
         f["name"]: f for f in client.get(f"/api/atelier/execute/preview?group={g['id']}").json()["groups"][0]["files"]
     }

@@ -1,16 +1,16 @@
 import { useEffect, useState } from "react";
 import { fmt } from "../library/api";
 import { href, type Route } from "../router";
-import { atelier } from "./api";
+import { atelier, isDone } from "./api";
 import { rememberedLot } from "./Mosaic";
 
-export type Step = "lots" | "sort" | "edit" | "group" | "export";
+export type Step = "lots" | "sort" | "edit" | "group";
 
-/** Étapes de l'atelier : 1 Lots, 2 Trier et grouper, 3 Retoucher, 4 Regrouper, 5 Exporter. `lotId` : lot en cours (étapes 2 et 3) ;
+/** Étapes de l'atelier : 1 Lots, 2 Trier et grouper, 3 Retoucher, 4 Groupes. `lotId` : lot en cours (étapes 2 et 3) ;
  * `version` : recharger les compteurs. */
 export function Steps({ current, lotId, version = 0 }: { current: Step; lotId?: string; version?: number }) {
-  const [c, setC] = useState<{ lots: number; todo: number; ungrouped: number; groups: number; ready: number } | null>(null);
-  // Hors d'un lot (Regrouper, Exporter…) : Trier et Retoucher mènent au dernier lot traité, s'il est encore là.
+  const [c, setC] = useState<{ lots: number; todo: number; done: number } | null>(null);
+  // Hors d'un lot (Groupes) : Trier et Retoucher mènent au dernier lot traité, s'il est encore là.
   const [lot, setLot] = useState<{ id: string; name: string } | null>(null);
   useEffect(() => {
     let live = true;
@@ -23,9 +23,7 @@ export function Steps({ current, lotId, version = 0 }: { current: Step; lotId?: 
         setC({
           lots: l.lots.length,
           todo: l.lots.reduce((n, x) => n + x.todo, 0),
-          ungrouped: l.lots.reduce((n, x) => n + x.ungrouped, 0),
-          groups: p.groups.length,
-          ready: p.groups.filter((g) => g.photos.length > 0 && g.unchecked === 0 && g.blocked.length === 0).length,
+          done: p.groups.filter(isDone).length,
         });
       })
       .catch(() => {});
@@ -40,8 +38,7 @@ export function Steps({ current, lotId, version = 0 }: { current: Step; lotId?: 
     { key: "lots", label: "Lots", route: { name: "atelier" }, meta: c ? (c.lots ? `${fmt(c.lots)} en cours` : "aucun lot") : undefined },
     { key: "sort", label: "Trier et grouper", route: target ? { name: "atelier-lot", id: target } : undefined, title: `Sens, ordre, groupes, mise de côté${other}` },
     { key: "edit", label: "Retoucher", route: target ? { name: "atelier-edit", id: target } : undefined, meta: c?.todo ? `${fmt(c.todo)} à valider` : undefined, title: `Cadre, couleurs, tags${other}` },
-    { key: "group", label: "Regrouper", route: { name: "atelier-group" }, meta: c ? (c.ungrouped ? `${fmt(c.ungrouped)} au groupe de départ` : "tout est regroupé") : undefined },
-    { key: "export", label: "Exporter", route: { name: "atelier-export" }, meta: c ? (c.ready ? `${fmt(c.ready)} groupe(s) prêt(s)` : "aucun groupe prêt") : undefined },
+    { key: "group", label: "Groupes", route: { name: "atelier-group" }, meta: c ? (c.done ? `${fmt(c.done)} validé${c.done > 1 ? "s" : ""}` : "aucun validé") : undefined, title: "Compléter, fusionner et exporter les groupes validés" },
   ];
 
   return (

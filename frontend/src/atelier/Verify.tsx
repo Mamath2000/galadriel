@@ -4,12 +4,11 @@ import "../library/editor.css";
 import { mirrorH, mirrorV, turn, type Orient, type Turn } from "../library/orient";
 import { useKnownTags, withUsedTags } from "../library/tags";
 import { href, type Route } from "../router";
-import { atelier, optionsText, PRESETS, sharedMeta, STATE_LABEL, type AtelierPhoto, type CropRatio, type PhotoPatch, type Point, type RawWb } from "./api";
+import { atelier, optionsText, PRESETS, sharedMeta, shortDay, STATE_LABEL, type AtelierPhoto, type CropRatio, type PhotoPatch, type Point, type RawWb } from "./api";
 import "./atelier.css";
 import { CropTool } from "./CropTool";
 import { fixedFrame, framePortrait, hasRatio, INSET, startFrame, startNeedsSize, straighten, tilt } from "./crop";
 import { Result, TileImage, useGroup } from "./Mosaic";
-import { shortDay } from "./dates";
 import { Properties, type Draft } from "./Properties";
 import { ResetDialog } from "./ResetDialog";
 import { useSaver } from "./saver";
@@ -252,6 +251,18 @@ export function Verify({ id, group: gid, n }: { id: string; group: string; n?: n
     await saver.flush();
     location.hash = href(route);
   };
+  /** Valide les photos restantes sans les ouvrir, puis revient aux groupes du lot. */
+  const checkAll = async (left: number) => {
+    if (!commitDraft() || !confirm(checkAllText(left))) return;
+    await saver.flush();
+    try {
+      const { failed } = await atelier.checkGroup(gid);
+      if (failed.length) setError(`${failed.length} photo(s) non validée(s) : ${failed[0].error}`);
+      else location.hash = href({ name: "atelier-edit", id });
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  };
   const reset = async () => {
     setResetting({ busy: true, error: null });
     try {
@@ -305,6 +316,7 @@ export function Verify({ id, group: gid, n }: { id: string; group: string; n?: n
           </div>
           <div className="at-grow" />
           {saver.label && <span className={`at-save${saver.status === "error" ? " error" : ""}`} role="status">{saver.label}</span>}
+          {!allDone && <button className="btn small" title="Pour les photos qu'on ne retouche pas" onClick={() => checkAll(kept.length - checked)}>Valider tout le groupe</button>}
           <button className="btn small" onClick={() => setResetting({ busy: false, error: null })}>Annuler la retouche…</button>
         </header>
 
@@ -513,12 +525,16 @@ export function Verify({ id, group: gid, n }: { id: string; group: string; n?: n
         </div>
       </div>
       {resetting && (
-        <ResetDialog name={group.name} checked={checked} busy={resetting.busy} error={resetting.error} onClose={() => setResetting(null)} onConfirm={reset} />
+        <ResetDialog name={group.name} checked={checked} lots={group.lots} busy={resetting.busy} error={resetting.error} onClose={() => setResetting(null)} onConfirm={reset} />
       )}
       {preview !== null && <Result src={atelier.rendered(photo.id, preview)} name={photo.name} onClose={() => setPreview(null)} />}
     </>
   );
 }
+
+/** Confirmation de « Valider tout le groupe ». */
+export const checkAllText = (n: number) =>
+  `Valider ${n > 1 ? `les ${n} photos restantes` : "la photo restante"} sans ${n > 1 ? "les" : "l'"} ouvrir ? Une photo jamais recadrée reste entière.`;
 
 /** Tags de `from` que `to` n'a pas encore, ni par elle-même ni par son groupe. */
 function newTags(from: AtelierPhoto, to: AtelierPhoto): TagRef[] {

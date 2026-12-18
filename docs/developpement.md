@@ -69,7 +69,7 @@ L'API écoute sur le port 8000 et l'interface sur le 5173 (voir [Configuration](
 | `frontend/src/App.tsx`, `router.ts`, `theme.css` | Socle de l'interface : barre du haut, navigation (routage par `#/…`), colonne Bibliothèque, thème sombre |
 | `frontend/console.html`, `src/console/` | Interface de la console, construite à part (`vite build --mode console`), palette dans `console.css` |
 | `frontend/src/library/` | Consultation : Explorer (décennies, années, mois), chronologie (`Timeline.tsx`), recherche, pages dossier et tag, grille de photos à défilement continu, client de l'API |
-| `frontend/src/atelier/` | Atelier : écrans Lots, Vérifier, Regrouper, Revoir et Exécuter, outil de recadrage (`CropTool.tsx`), client de l'API |
+| `frontend/src/atelier/` | Atelier : écrans Lots, Trier, Retoucher, Groupes et ordre d'un groupe, outil de recadrage (`CropTool.tsx`), client de l'API |
 
 ## Release
 

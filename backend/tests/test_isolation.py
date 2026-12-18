@@ -93,6 +93,7 @@ def fill(app, name: str) -> dict:
     inst.inbox.stable_seconds = 0
     jpeg(paths.inbox / "lot" / "x.jpg", name)
     jpeg(paths.inbox / "lot" / "y.jpg", name, 9)
+    jpeg(paths.inbox / "lot" / "z.jpg", name, 18)
     job = open_lot(admin, admin.get("/api/atelier/inbox").json()[0]["id"])
     assert job["phase"] == "done"
     lid = job["atelier_lot"]  # lot du mois de prise de vue (homelab#480)
@@ -101,7 +102,10 @@ def fill(app, name: str) -> dict:
         body = {"description": mark, "place": mark, "geo": {"lat": 47.5, "lon": -3.1}, "state": "checked"}
         ok(admin.patch(f"/api/atelier/photos/{pid}", json=body))
     group = ok(admin.post("/api/atelier/groups", json={"date": "1987", "label": mark, "options": {}}))
-    ok(admin.post(f"/api/atelier/groups/{group['id']}/photos", json={"ids": pids}))
+    ok(admin.post(f"/api/atelier/groups/{group['id']}/photos", json={"ids": pids[:2]}))
+    other = ok(
+        admin.post("/api/atelier/groups", json={"date": "1988", "label": mark, "options": {}, "photos": pids[2:]})
+    )
     jpeg(paths.inbox / "attente" / "z.jpg", name)
     waiting = admin.get("/api/atelier/inbox").json()[0]["id"]
     # synchro du téléphone (homelab#471) : activée, et le téléphone d'un opérateur avec un partage, tels que la console
@@ -125,6 +129,7 @@ def fill(app, name: str) -> dict:
         "reader": viewer,
         "share": share,
         "pids": pids,
+        "other": other["id"],  # second groupe validé
         "users": users,
         "folders": folders,
         "tag": tag,
@@ -235,10 +240,11 @@ def bodies(w: dict) -> dict[tuple[str, str], dict]:
         ("POST", "/api/atelier/execute"): {"groups": None},
         ("POST", "/api/atelier/groups"): {"date": "1990", "label": "intrus"},
         ("PATCH", "/api/atelier/groups/{gid}"): {"label": "intrus"},
-        ("POST", "/api/atelier/groups/{gid}/photos"): {"ids": pids},
+        ("POST", "/api/atelier/groups/{gid}/photos"): {"ids": pids[:2]},
         ("POST", "/api/atelier/groups/{gid}/photos/remove"): {"ids": pids[:1]},
-        ("PUT", "/api/atelier/groups/{gid}/order"): {"ids": pids[1:]},  # après le retrait de la première
+        ("PUT", "/api/atelier/groups/{gid}/order"): {"ids": pids[1:2]},  # après le retrait de la première
         ("PUT", "/api/atelier/lots/{lid}/order"): {"ids": pids[::-1]},
+        ("POST", "/api/atelier/groups/{gid}/merge"): {"groups": [w["other"]]},
         ("POST", "/api/atelier/groups/{gid}/start"): {"options": {}, "label": "retouche", "date": "1991"},
         ("PATCH", "/api/atelier/photos/{uid}"): {"place": "intrus", "geo": {"lat": 1.0, "lon": 1.0}},
         ("POST", "/api/atelier/photos/discard"): {"ids": pids[:1]},
@@ -285,6 +291,8 @@ def test_no_write_reaches_another_instance(twins, ids_of):
     last = {("DELETE", "/api/account/sessions/{session_id}"): 3, ("POST", "/api/atelier/execute"): 1}
     last[("POST", "/api/atelier/photos/discard")] = 1  # après l'exécution, qui archiverait la photo mise de côté
     last[("POST", "/api/atelier/groups/{gid}/reset")] = -1  # avant de choisir les options
+    last[("POST", "/api/atelier/groups/{gid}/check")] = 0.5  # les options choisies
+    last[("POST", "/api/atelier/groups/{gid}/merge")] = 0.6  # le groupe validé
     last[("POST", "/api/atelier/lots/{lid}/archive")] = 1.5  # après l'analyse, et les autres écritures du lot
     writes = sorted(
         (op for op in operations(app, B) - SKIP if op[0] != "GET"),

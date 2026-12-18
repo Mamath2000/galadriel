@@ -84,8 +84,14 @@ def group_dates(groups: Iterable[Group], index: dict[str, PhotoEntry], shots: Sh
 
 
 def resolve(data: PhotoFile, group: Group | None, group_date: PartialDate | None = None) -> Values:
-    """Valeurs de la photo. `group_date` : date effective du groupe (`group_dates`), sinon sa date saisie."""
+    """Valeurs de la photo. `group_date` : date effective du groupe (`group_dates`), sinon sa date saisie.
+
+    L'EXIF gardé attaché à la photo elle-même (`data.exif`, elle vient d'un autre groupe) n'est jamais remplacé par les
+    valeurs du groupe : elles le complètent (homelab#490). Sinon, fusionner des photos du téléphone dans un groupe de
+    numérisations leur donnerait la date des numérisations."""
     options = (group.options if group else None) or RetouchOptions()
+    if data.exif == "keep":
+        options = options.model_copy(update={"write_date": False, "gps": "missing"})
     old = data.inherited
     date_from: Source
     place_from: Source
@@ -136,8 +142,8 @@ def without_group_values(data: PhotoFile, group: Group | None, exif: Exif | None
 
 def moved(data: PhotoFile, source: Group | None, target: Group | None, *, keep: bool = True) -> PhotoFile:
     """Photo qui quitte `source` pour `target` (None : mise de côté, ou retour au groupe de départ). Son option EXIF la
-    suit toujours ; `keep` : elle garde aussi les valeurs saisies de l'ancien groupe, sinon elle prend celles du
-    nouveau."""
+    suit toujours ; `keep` : elle garde aussi les valeurs saisies de l'ancien groupe, et l'EXIF que le nouveau
+    remplacerait (`resolve`) ; sinon elle prend celles du nouveau."""
     old = data.inherited if keep else None
     if keep and source and (source.date or source.place or source.tags):
         options = source.options or RetouchOptions()
@@ -154,33 +160,60 @@ def moved(data: PhotoFile, source: Group | None, target: Group | None, *, keep: 
         old = None
 
     mode = exif_of(data, source)
-    exif = None if target and target.options and target.options.exif == mode else mode
+    same = target and target.options and target.options.exif == mode
+    exif = None if same and not (keep and mode == "keep" and _overwrites(data, source, target)) else mode
     return data.model_copy(update={"inherited": old, "exif": exif})
+
+
+def _overwrites(data: PhotoFile, source: Group | None, target: Group) -> bool:
+    """Les options de `target` remplaceraient dans l'EXIF ce que celles de `source` y laissent."""
+    old = (source.options if source else None) or RetouchOptions()
+    if data.exif == "keep":  # rien n'y était déjà remplacé
+        old = RetouchOptions()
+    new = target.options or RetouchOptions()
+    return (new.write_date and not old.write_date) or (new.gps == "replace" and old.gps != "replace")
+
+
+def without_kept(data: PhotoFile, entered: set[str]) -> PhotoFile:
+    """Photo dont le groupe reçoit de nouvelles valeurs (`entered` : `date`, `place`, `tags`) : elles passent avant
+    celles gardées d'un ancien groupe, dont les tags sont repris sur la photo. Ce qui est saisi sur la photo reste."""
+    if (old := data.inherited) is None:
+        return data
+    update: dict = {}
+    drop: dict = {}
+    if "date" in entered:
+        drop |= {"date": None, "write_date": False}
+    if "place" in entered:
+        drop |= {"place": None, "geo": None, "gps": "missing"}
+    if "tags" in entered:
+        drop["tags"] = []
+        update["tags"] = merge_tags(data.tags, old.tags)
+    old = old.model_copy(update=drop)
+    update["inherited"] = old if old.date or old.place or old.tags else None
+    return data.model_copy(update=update)
+
+
+def regrouped(data: PhotoFile, group: Group, entered: set[str]) -> PhotoFile:
+    """Photo d'un groupe qu'on modifie (homelab#490). `entered` : ce qui a changé (`date`, `place`, `tags`, `options`).
+    Une date, un lieu ou une façon de les écrire choisis pour le groupe valent aussi pour l'EXIF qu'elle protégeait en
+    arrivant, sauf si le groupe efface le sien : là, l'option reste attachée à la photo."""
+    data = without_kept(data, entered)
+    if entered & {"date", "place", "options"} and group.options and data.exif == group.options.exif:
+        data = data.model_copy(update={"exif": None})
+    return data
 
 
 def started(data: PhotoFile, group: Group, entered: set[str]) -> PhotoFile:
     """Photo d'un groupe dont la retouche commence (homelab#487). Les options choisies valent pour tout le groupe :
     l'option EXIF attachée à la photo est levée, sauf si elle est déjà validée. `entered` : valeurs qu'on vient de
-    saisir pour le groupe (`date`, `place`, `tags`) ; elles passent avant celles gardées d'un ancien groupe, dont les
-    tags sont repris sur la photo. Une photo jamais recadrée reprendra le cadre des options (homelab#488)."""
+    saisir pour le groupe (`without_kept`). Une photo jamais recadrée reprendra le cadre des options (homelab#488)."""
     if data.state == PhotoState.CHECKED:
         same = group.options and data.exif == group.options.exif
         return data.model_copy(update={"exif": None}) if same else data
     update: dict = {"exif": None}
     if data.corners is None:
         update["crop_ratio"] = None
-    if old := data.inherited:
-        drop: dict = {}
-        if "date" in entered:
-            drop |= {"date": None, "write_date": False}
-        if "place" in entered:
-            drop |= {"place": None, "geo": None, "gps": "missing"}
-        if "tags" in entered:
-            drop["tags"] = []
-            update["tags"] = merge_tags(data.tags, old.tags)
-        old = old.model_copy(update=drop)
-        update["inherited"] = old if old.date or old.place or old.tags else None
-    return data.model_copy(update=update)
+    return without_kept(data, entered).model_copy(update=update)
 
 
 def unstarted(data: PhotoFile) -> PhotoFile:

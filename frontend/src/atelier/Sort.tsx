@@ -14,7 +14,7 @@ const RIGHT = 90;
 const NEW = "new"; // zone « Nouveau groupe »
 const ASIDE = "aside"; // zone « Mises de côté »
 
-/** Groupe qui contient aussi des photos d'autres lots : montré, mais modifié à l'étape Regrouper. */
+/** Groupe qui contient aussi des photos d'autres lots : montré, mais pas modifiable ici. */
 const shared = (g: Group) => g.lots > 1;
 /** Ne se modifie pas ici : plusieurs lots, ou retouche commencée (homelab#487). */
 const fixed = (g: Group) => shared(g) || g.started;
@@ -361,16 +361,13 @@ export function Sort({ id, group }: { id: string; group?: string }) {
             {cur && <a className="btn primary" href={href({ name: "atelier-edit", id, group: rid(cur.id) })} onClick={goRetouch}>{cur.started ? (cur.unchecked ? "Continuer la retouche →" : "Revoir la retouche →") : "Retoucher ce groupe →"}</a>}
           </header>
           {error && <p className="error at-sort-note">{error}</p>}
-          {cur?.started && !shared(cur) && (
+          {cur && locked && (
             <p className="at-inbox at-sort-note">
-              <span className="at-grow">La retouche de ce groupe a commencé : il ne se modifie plus ici.</span>
+              <span className="at-grow">
+                {cur.started ? "La retouche de ce groupe a commencé" : "Ce groupe contient aussi des photos d'autres lots"} : il ne se modifie plus ici.
+                {shared(cur) && ` Annuler sa retouche en fait un groupe par lot (il en réunit ${cur.lots}).`}
+              </span>
               <button className="btn small" onClick={() => setResetting(true)}>Annuler la retouche…</button>
-            </p>
-          )}
-          {cur && shared(cur) && (
-            <p className="at-inbox at-sort-note">
-              <span className="at-grow">Ce groupe contient aussi des photos d'autres lots : il ne se modifie pas ici.</span>
-              <a className="btn small" href={href({ name: "atelier-group" })}>Regrouper</a>
             </p>
           )}
 
@@ -450,7 +447,7 @@ export function Sort({ id, group }: { id: string; group?: string }) {
                   <button
                     className={`at-gcard${g === cur ? " on" : ""}${over === g.id ? " drop" : ""}${fixed(g) ? "" : " named"}`}
                     aria-pressed={g === cur}
-                    title={shared(g) ? "Contient aussi des photos d'autres lots : se modifie à l'étape Regrouper" : g.started ? "Retouche commencée : ne se modifie plus ici" : undefined}
+                    title={shared(g) ? "Contient aussi des photos d'autres lots : ne se modifie pas ici" : g.started ? "Retouche commencée : ne se modifie plus ici" : undefined}
                     onClick={() => show(g.id)}
                   >
                     {minis}
@@ -506,6 +503,7 @@ export function Sort({ id, group }: { id: string; group?: string }) {
       {resetting && cur && (
         <ResetDialog
           name={cur.name}
+          lots={cur.lots}
           checked={shown.filter((p) => p.state === "checked").length}
           onClose={() => setResetting(false)}
           onConfirm={() => {

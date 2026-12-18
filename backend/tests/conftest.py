@@ -76,11 +76,22 @@ def authed(app, profile: str = "owner", username: str | None = None, instance: s
 
 
 def choose(client: TestClient, lid: str, preset: str = "phone") -> None:
-    """Commence la retouche de tous les groupes d'un lot avec un préréglage (homelab#487)."""
+    """Commence la retouche des groupes d'un lot avec un préréglage (homelab#487), sauf si elle l'est déjà."""
     body = {"options": PRESETS[preset].model_dump(), "preset": preset}
     for g in client.get(f"/api/atelier/lots/{lid}").json()["groups"]:
-        r = client.post(f"/api/atelier/groups/{g['id']}/start", json=body)
-        assert r.status_code == 200, r.text
+        if not g["started"]:
+            r = client.post(f"/api/atelier/groups/{g['id']}/start", json=body)
+            assert r.status_code == 200, r.text
+
+
+def validate(client: TestClient, lid: str) -> int:
+    """Valide toutes les photos des groupes d'un lot (homelab#490) ; rend leur nombre."""
+    n = 0
+    for g in client.get(f"/api/atelier/lots/{lid}").json()["groups"]:
+        r = client.post(f"/api/atelier/groups/{g['id']}/check")
+        assert r.status_code == 200 and not r.json()["failed"], r.text
+        n += r.json()["updated"]
+    return n
 
 
 def open_lot(client: TestClient, lot: str, body: dict | None = None, timeout: float = 30) -> dict:

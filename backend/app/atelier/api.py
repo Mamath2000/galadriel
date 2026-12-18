@@ -26,14 +26,24 @@ from ..errors import first_error
 from ..geo.recent import RecentPlaces
 from ..images import DETECT_MODES, RAW_EXTS, detect_corners, rotate_image, warp_quad
 from ..metadata import exiftool_available
-from .execute import Busy, PlanRun, Prepared, blockers, next_rank
+from .execute import Busy, PlanRun, Prepared, blockers, is_ready, next_rank
 from .files import CropRatio, InvalidFile, PhotoEntry, PhotoFile, PhotoState, PhotoTag, Source, normalize_raw
 from .groups import Geo, Group, PartialDate, Plan, RetouchOptions
 from .inbox import Inbox, lot_id, raw_pairs
 from .jobs import Job, Jobs
 from .previews import Previews, sneak_peek
 from .shots import Shot, source_of
-from .values import GroupDate, Values, exif_mode, group_dates, moved, started, unstarted, without_group_values
+from .values import (
+    GroupDate,
+    Values,
+    exif_mode,
+    group_dates,
+    moved,
+    regrouped,
+    started,
+    unstarted,
+    without_group_values,
+)
 from .values import resolve as values_of
 
 NO_CACHE = {"Cache-Control": "no-cache"}  # revalidé à chaque affichage (ETag) : une source remplacée se voit
@@ -103,6 +113,13 @@ class PhotoIds(BaseModel):
 
 class MoveBody(PhotoIds):
     keep: bool = True  # les photos gardent date, lieu et tags saisis de leur ancien groupe, sinon ceux du nouveau
+
+
+class MergeBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    groups: list[str] = Field(min_length=1, max_length=1000)  # groupes réunis dans celui de l'adresse
+    keep: bool = True  # voir `MoveBody`
 
 
 class RunBody(BaseModel):
@@ -212,7 +229,6 @@ def _lot_out(name: str, photos: list[PhotoEntry], plan: Plan) -> dict:
         "discarded": states[PhotoState.DISCARDED],
         "todo": states[PhotoState.TODO],
         "grouped": len(photos) - len(start),
-        "ungrouped": sum(p.data.state == PhotoState.CHECKED for p in start),  # vérifiées, encore au groupe de départ
         "next": next((i for i, p in enumerate(photos) if p.data.state == PhotoState.TODO), None),
         "errors": sum(p.error is not None for p in photos),
         "cover": [{"id": p.id, "v": p.version} for p in photos[:4]],
@@ -222,6 +238,12 @@ def _lot_out(name: str, photos: list[PhotoEntry], plan: Plan) -> dict:
 def _started(g: Group, photos: list[PhotoEntry]) -> bool:
     """Retouche commencée (homelab#487) : options choisies et au moins une photo validée."""
     return g.options is not None and any(e.data.state == PhotoState.CHECKED for e in photos)
+
+
+def _frame(o: RetouchOptions | None) -> tuple | None:
+    """Options figées dès que la retouche a commencé (homelab#490) : EXIF et cadre. L'écriture de la date et du GPS va
+    avec les valeurs du groupe, qui restent modifiables."""
+    return (o.exif, o.crop, o.ratio, o.detect) if o else None
 
 
 def _group_out(g: Group, entries: dict[str, PhotoEntry], library: Path, when: GroupDate, blocked: list[str]) -> dict:
@@ -549,30 +571,6 @@ def create_router(
             raise HTTPException(409, f"plan.json illisible, à corriger à la main : {e.reason}") from None
         return {"archived": archived, "warnings": warnings}
 
-    @r.post("/lots/{lid}/check")
-    def check_lot(lid: str):
-        """Valide d'un coup les photos du lot encore à vérifier (celles qu'on ne retouche pas) ; une photo en échec
-        (JSON illisible) n'arrête pas les autres. `skipped` : laissées à vérifier, les options de leur groupe restant à
-        choisir."""
-        p = read_plan_or_409()
-        _, photos = lot_or_404(lid, p)
-        updated, skipped, failed = 0, 0, []
-        for e in photos:
-            if e.error:
-                failed.append({"id": e.id, "error": e.error})
-                continue
-            if e.data.state != PhotoState.TODO:
-                continue
-            if (g := p.group_of(e.key)) is None or g.options is None:
-                skipped += 1
-                continue
-            try:
-                atelier.write_photo(e.key, e.data.model_copy(update={"state": PhotoState.CHECKED}))
-                updated += 1
-            except (InvalidFile, ValueError, OSError) as err:
-                failed.append({"id": e.id, "error": getattr(err, "reason", str(err))})
-        return {"updated": updated, "skipped": skipped, "failed": failed}
-
     # --- photos ---
     @r.get("/photos/{uid}")
     def photo(uid: str):
@@ -760,6 +758,29 @@ def create_router(
             raise HTTPException(404, f"photo introuvable : {missing[0]}")
         return [by_id[i] for i in dict.fromkeys(ids)]
 
+    def stage(g: Group, index: dict[str, PhotoEntry]) -> Literal["open", "busy", "done"]:
+        """Retouche du groupe : pas commencée, en cours, ou terminée (groupe validé)."""
+        present = [index[k] for k in g.photos if k in index]
+        if not _started(g, present):
+            return "open"
+        return "done" if is_ready(g, index) else "busy"
+
+    def check_move(pl: Plan, target: Group, photos: list[PhotoEntry], index: dict[str, PhotoEntry]) -> None:
+        """Verrou de la retouche (homelab#490), 409 : une fois commencée, les photos ne quittent leur groupe, ou n'en
+        rejoignent un autre, qu'entre groupes validés. Un groupe vide prend l'état de ce qu'on y met."""
+        coming = [e for e in photos if e.key not in target.photos]
+        around = {g.id: g for e in coming if (g := pl.group_of(e.key))}
+        if target.photos:
+            around[target.id] = target
+        stages = {gid: stage(g, index) for gid, g in around.items()}
+        if busy := next((g for gid, g in around.items() if stages[gid] == "busy"), None):
+            raise HTTPException(409, f"« {busy.name} » est en retouche : terminez-la ou annulez-la d'abord")
+        if done := next((g for gid, g in around.items() if stages[gid] == "done"), None):
+            if "open" in stages.values() or any(e.data.state != PhotoState.CHECKED for e in coming):
+                raise HTTPException(
+                    409, f"« {done.name} » est validé : il n'échange des photos qu'avec d'autres groupes validés"
+                )
+
     def move(pl: Plan, target: Group, photos: list[PhotoEntry], keep: bool) -> None:
         """Met des photos à la fin du groupe, dans l'ordre donné ; celles qui y sont déjà gardent leur place, celles qui
         étaient mises de côté redeviennent à vérifier. `keep` : elles gardent les valeurs saisies de leur ancien groupe
@@ -837,6 +858,7 @@ def create_router(
         photos = resolve(body.photos, index)
 
         def fn(pl: Plan) -> None:
+            check_move(pl, g, photos, index)
             pl.groups.append(g)
             move(pl, g, photos, body.keep)
 
@@ -846,11 +868,21 @@ def create_router(
 
     @r.patch("/groups/{gid}")
     def edit_group(gid: str, body: GroupBody):
-        """Date, label, lieu, tags, options du groupe ; les photos qui ont leurs valeurs les gardent."""
+        """Date, label, lieu, tags, options du groupe. Ce qui change vaut pour toutes ses photos, sauf ce qui est saisi
+        sur l'une d'elles (`values.regrouped`). Retouche commencée : EXIF et cadre ne changent plus (409)."""
+        index = entries()
 
         def fn(pl: Plan) -> None:
             i = pl.groups.index(group_in(pl, gid))
-            pl.groups[i] = build_group(body, pl.groups[i])
+            was, g = pl.groups[i], build_group(body, pl.groups[i])
+            if _frame(g.options) != _frame(was.options) and stage(was, index) != "open":
+                raise HTTPException(409, "retouche commencée : l'EXIF et le cadre ne changent qu'en l'annulant")
+            entered = {f for f in ("date", "tags", "options") if getattr(g, f) != getattr(was, f)}
+            if (g.place, g.geo) != (was.place, was.geo):
+                entered.add("place")
+            replace(pl, i, g)
+            if entered:
+                rewrite(g, index, lambda data: regrouped(data, g, entered))
 
         p = change(fn)
         if body.geo:
@@ -868,9 +900,10 @@ def create_router(
         def fn(pl: Plan) -> None:
             i = pl.groups.index(group_in(pl, gid))
             g = build_group(body, pl.groups[i])
-            Plan.model_validate({"groups": [x.model_dump() for x in (*pl.groups[:i], g, *pl.groups[i + 1 :])]})  # avant
+            if stage(pl.groups[i], index) != "open":
+                raise HTTPException(409, "retouche déjà commencée : annulez-la pour changer ses options")
+            replace(pl, i, g)
             rewrite(g, index, lambda data: started(data, g, entered))
-            pl.groups[i] = g
             if body.preset:
                 pl.presets |= dict.fromkeys(g.lots, body.preset)
 
@@ -880,20 +913,73 @@ def create_router(
             remember(g.place, g.geo)
         return group_out(gid, p, entries(p))
 
+    @r.post("/groups/{gid}/check")
+    def check_group(gid: str):
+        """Valide d'un coup les photos du groupe encore à vérifier (celles qu'on ne retouche pas), une fois ses options
+        choisies ; une photo en échec (JSON illisible) n'arrête pas les autres."""
+        p = read_plan_or_409()
+        g, index = group_in(p, gid), entries(p)
+        if g.options is None:
+            raise HTTPException(409, "options de retouche à choisir d'abord")
+        updated, failed = 0, []
+        for e in (index[k] for k in g.photos if k in index):
+            if e.error:
+                failed.append({"id": e.id, "error": e.error})
+            elif e.data.state == PhotoState.TODO:
+                try:
+                    atelier.write_photo(e.key, e.data.model_copy(update={"state": PhotoState.CHECKED}))
+                    updated += 1
+                except (InvalidFile, ValueError, OSError) as err:
+                    failed.append({"id": e.id, "error": getattr(err, "reason", str(err))})
+        return {"updated": updated, "failed": failed}
+
+    @r.post("/groups/{gid}/merge")
+    def merge_groups(gid: str, body: MergeBody):
+        """Réunit des groupes validés dans celui-ci (homelab#490), qui garde nom, date, lieu, tags et options ; leurs
+        photos viennent à la suite, chacune avec son option EXIF. `keep` : elles gardent aussi les valeurs saisies de
+        leur groupe. Les groupes réunis disparaissent."""
+        index = entries()
+
+        def fn(pl: Plan) -> None:
+            target = group_in(pl, gid)
+            others = [group_in(pl, x) for x in dict.fromkeys(body.groups) if x != gid]
+            if not others:
+                raise HTTPException(422, "choisissez un autre groupe à fusionner")
+            if late := next((g for g in (target, *others) if stage(g, index) != "done"), None):
+                raise HTTPException(409, f"« {late.name} » n'est pas validé : seuls des groupes validés fusionnent")
+            move(pl, target, [index[k] for g in others for k in g.photos if k in index], body.keep)
+            gone = {g.id for g in others}
+            pl.groups[:] = [g for g in pl.groups if g.id not in gone]
+
+        p = change(fn)
+        return group_out(gid, p, entries(p))
+
     @r.post("/groups/{gid}/reset")
     def reset_group(gid: str):
         """Annule la retouche (homelab#487) : le groupe revient à l'étape Trier et grouper, sans nom, date, lieu ni
         options, et ses photos sont à valider de nouveau. Ses tags et l'ordre restent, comme les sens, cadres, tags et
-        descriptions des photos (`values.unstarted`)."""
+        descriptions des photos (`values.unstarted`). Les photos d'autres lots (fusion) forment un groupe par lot :
+        Trier ne modifie que les groupes d'un seul."""
         index = entries()
 
         def fn(pl: Plan) -> None:
             g = group_in(pl, gid)
             rewrite(g, index, unstarted)
             g.label = g.date = g.place = g.geo = g.options = None
+            by_lot: dict[str, list[str]] = {}
+            for k in g.photos:
+                by_lot.setdefault(k.split("/", 1)[0], []).append(k)
+            here = g.start if g.start in by_lot else next(iter(by_lot), None)
+            g.photos[:] = by_lot.pop(here, [])
+            pl.groups += [Group(tags=g.tags, photos=keys) for keys in by_lot.values()]
 
         p = change(fn)
         return group_out(gid, p, entries(p))
+
+    def replace(pl: Plan, i: int, g: Group) -> None:
+        """Remplace un groupe ; la règle du plan (dossier déjà pris) est vérifiée avant de toucher aux photos."""
+        Plan.model_validate({"groups": [x.model_dump() for x in (*pl.groups[:i], g, *pl.groups[i + 1 :])]})
+        pl.groups[i] = g
 
     def rewrite(g: Group, index: dict[str, PhotoEntry], fn: Callable[[PhotoFile], PhotoFile]) -> None:
         """Réécrit le JSON des photos du groupe ; un JSON illisible est laissé tel quel (il reste signalé)."""
@@ -912,11 +998,17 @@ def create_router(
             g = group_in(pl, gid)
             if g.start:
                 raise HTTPException(409, "le groupe de départ d'un lot ne se supprime pas : il disparaît une fois vide")
+            check_open(g, index)
             release(pl, g, [index[k] for k in g.photos if k in index], values=False)
             pl.groups.remove(g)
 
         change(fn)
         return Response(status_code=204)
+
+    def check_open(g: Group, index: dict[str, PhotoEntry]) -> None:
+        """Seul un groupe dont la retouche n'a pas commencé rend des photos au groupe de départ de leur lot."""
+        if stage(g, index) != "open":
+            raise HTTPException(409, f"la retouche de « {g.name} » a commencé : annulez-la d'abord")
 
     def release(pl: Plan, g: Group, photos: list[PhotoEntry], values: bool = True) -> None:
         """Sort des photos du groupe : sans autre groupe, elles reviennent à celui de départ de leur lot."""
@@ -934,7 +1026,13 @@ def create_router(
         elles étaient mises de côté."""
         index = entries()
         photos = resolve(req.ids, index)
-        p = change(lambda pl: move(pl, group_in(pl, gid), photos, req.keep))
+
+        def fn(pl: Plan) -> None:
+            g = group_in(pl, gid)
+            check_move(pl, g, photos, index)
+            move(pl, g, photos, req.keep)
+
+        p = change(fn)
         return group_out(gid, p, entries(p))
 
     @r.post("/groups/{gid}/photos/remove")
@@ -948,6 +1046,7 @@ def create_router(
             g = group_in(pl, gid)
             if g.start:
                 raise HTTPException(409, "déjà dans le groupe de départ : déplacez-les dans un autre groupe")
+            check_open(g, index)
             release(pl, g, [e for e in photos if e.key in g.photos])
 
         p = change(fn)

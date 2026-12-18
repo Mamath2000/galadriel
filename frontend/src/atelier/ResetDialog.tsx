@@ -1,8 +1,8 @@
 import { useEffect, useRef } from "react";
 
 /** Confirmation avant d'annuler la retouche d'un groupe (homelab#487). « Continuer » a le focus ; Échap ou un clic à côté
- * ferment. `checked` : photos validées, à valider de nouveau. */
-export function ResetDialog(p: { name: string; checked: number; busy?: boolean; error?: string | null; onClose: () => void; onConfirm: () => void }) {
+ * ferment. `checked` : photos validées, à valider de nouveau ; `lots` : lots dont viennent les photos. */
+export function ResetDialog(p: { name: string; checked: number; lots: number; busy?: boolean; error?: string | null; onClose: () => void; onConfirm: () => void }) {
   const stay = useRef<HTMLButtonElement>(null);
   const close = useRef(p.onClose);
   close.current = () => !p.busy && p.onClose();
@@ -16,7 +16,7 @@ export function ResetDialog(p: { name: string; checked: number; busy?: boolean; 
     <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && close.current()}>
       <div className="dialog at-reset" role="dialog" aria-modal="true" aria-labelledby="at-reset-title" aria-describedby="at-reset-sub">
         <h2 id="at-reset-title">Annuler la retouche de « {p.name} » ?</h2>
-        <p className="dialog-sub" id="at-reset-sub">Le groupe retourne à l'étape Trier et grouper. Les options seront redemandées.</p>
+        <p className="dialog-sub" id="at-reset-sub">Le groupe retourne à l'étape Trier et grouper. Les options seront redemandées.{p.lots > 1 && ` Ses photos viennent de ${p.lots} lots : il y aura un groupe par lot.`}</p>
         <div className="at-reset-cols">
           <div>
             <h3>Conservé</h3>
