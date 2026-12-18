@@ -36,13 +36,13 @@ def test_create_and_list(paths, client, photos, settings):
     (paths.library / g["path"]).mkdir(parents=True, exist_ok=True)
     new_group(client, date="1965", label="Mariage")
     body = client.get("/api/atelier/plan").json()
-    assert [x["path"] for x in body["groups"]] == ["1965/1965-xx-xx - Mariage", "1987/1987-12-24 - Noël"]
+    assert [x["path"] for x in body["groups"]] == ["1965/1965-xx-xx - Mariage", "1987/1987-12-24 - Noël", None, None]
     assert body["groups"][1]["exists"] is True
 
 
 @pytest.mark.parametrize(
     ("body", "status"),
-    [({"date": "1987"}, 422), ({"date": "87", "label": "x"}, 422), ({"date": "1987", "label": "a/b"}, 422)],
+    [({"date": "87", "label": "x"}, 422), ({"date": "1987", "label": "a/b"}, 422)],
 )
 def test_create_invalid(client, photos, body, status):
     assert client.post("/api/atelier/groups", json=body).status_code == status
@@ -61,9 +61,12 @@ def test_add_move_remove_order(client, photos):
     # Affectée à un autre groupe : retirée du premier.
     client.post(f"/api/atelier/groups/{g2['id']}/photos", json={"ids": [photos["a1"]]})
     assert client.get(f"/api/atelier/groups/{g1['id']}").json()["group"]["photos"] == [photos["b1"]]
-    # Seules les vérifiées.
+    # Une photo pas encore retouchée se groupe aussi ; pas une photo mise de côté.
+    r = client.post(f"/api/atelier/groups/{g2['id']}/photos", json={"ids": [photos["a3"]]})
+    assert r.status_code == 200 and r.json()["unchecked"] == 1
+    client.patch(f"/api/atelier/photos/{photos['a3']}", json={"state": "discarded"})
     r = client.post(f"/api/atelier/groups/{g1['id']}/photos", json={"ids": [photos["a3"]]})
-    assert r.status_code == 409
+    assert r.status_code == 409 and "mises de côté" in r.json()["detail"]
     # Ordre : exactement les photos du groupe.
     client.post(f"/api/atelier/groups/{g1['id']}/photos", json={"ids": [photos["a2"]]})
     r = client.put(f"/api/atelier/groups/{g1['id']}/order", json={"ids": [photos["a2"], photos["b1"]]})
@@ -90,9 +93,10 @@ def test_edit_and_delete(paths, client, photos, settings):
     client.post(f"/api/atelier/groups/{g['id']}/photos", json={"ids": [photos["a1"]]})
     r = client.patch(f"/api/atelier/groups/{g['id']}", json={"date": "1987-12-xx", "place": "Tours"})
     assert r.status_code == 200 and r.json()["name"] == "1987-12-xx - Noël" and r.json()["place"] == "Tours"
-    assert client.patch(f"/api/atelier/groups/{g['id']}", json={"label": ""}).status_code == 422
+    r = client.patch(f"/api/atelier/groups/{g['id']}", json={"label": ""}).json()
+    assert (r["label"], r["name"], r["path"], r["blocked"]) == (None, "Groupe 1", None, ["nom manquant"])
     assert client.delete(f"/api/atelier/groups/{g['id']}").status_code == 204
-    assert Atelier(paths.atelier).read_plan().groups == []
+    assert all(x.start for x in Atelier(paths.atelier).read_plan().groups)
     assert client.delete(f"/api/atelier/groups/{g['id']}").status_code == 404
 
 

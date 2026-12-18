@@ -22,7 +22,7 @@ groupes. La base reste un index reconstructible de la bibliothèque.
 
 ```
 instances/<id>/atelier/
-  plan.json                     # les groupes (communs à tous les lots) et l'ordre de leurs photos
+  plan.json                     # les groupes, leurs options et l'ordre de leurs photos
   2026-11 - Pixel/              # un lot : photos de novembre 2026 du dossier « Pixel » de la boîte d'arrivée
     20261128_140512.jpg
     20261128_140512.dng         # RAW de même nom de base : même photo
@@ -95,7 +95,7 @@ jamais par un chemin fourni par le client.
 
 | Route | Rôle |
 |---|---|
-| `GET /api/atelier/lots` | Lots de l'atelier, photos dans l'ordre choisi à l'étape Trier : `total`, `checked`, `discarded`, `todo`, `grouped`, `ungrouped`, `next` (rang de la première photo à valider), `errors` (JSON illisibles), `cover` (4 photos) ; `plan_error` si `plan.json` est illisible |
+| `GET /api/atelier/lots` | Lots de l'atelier, photos dans l'ordre choisi à l'étape Trier : `total`, `checked`, `discarded`, `todo`, `grouped` (dans un autre groupe que celui de départ), `ungrouped` (validées, encore au groupe de départ), `next` (rang de la première photo à valider), `errors` (JSON illisibles), `cover` (4 photos) ; `plan_error` si `plan.json` est illisible |
 | `GET /api/atelier/lots/{id}` | Le lot et ses photos dans l'ordre des noms : fichiers, réglages du JSON, groupe, `error` |
 | `PATCH /api/atelier/photos/{id}` | Modifie les champs envoyés du JSON (les autres restent tels quels) : `422` valeur invalide, `409` JSON ou `plan.json` illisible (jamais écrasés) |
 | `GET /api/atelier/photos/{id}/thumb` | Vignette WebP 320 px (aperçu intégré pour un RAW seul) |
@@ -105,7 +105,13 @@ jamais par un chemin fourni par le client.
 | `PUT /api/atelier/lots/{id}/order` | Ordre des photos du lot (`ids` : exactement toutes ses photos) ; `409` liste incomplète |
 | `POST /api/atelier/lots/{id}/check` | Valide d'un coup les photos à vérifier du lot : `updated`, `failed` |
 
-- **Écarter** une photo la retire de son groupe. Une date ou un lieu égal à celui du groupe n'est pas répété dans le JSON.
+| `GET /api/atelier/plan` | Groupes : `name` (provisoire sans label), `label`, `start` (groupe de départ d'un lot), `date` et `date_origin` (`group` saisie, `photo` ou `exif` héritée), `options`, `path` (`null` sans nom ou sans date), `blocked` (ce qui empêche l'export), photos |
+| `POST /api/atelier/groups` | Crée un groupe, tout est facultatif : `label`, `date`, `place`, `geo`, `tags`, `options`, `photos` (identifiants), `keep` |
+| `PATCH /api/atelier/groups/{id}` | Modifie les champs envoyés ; `date` ou `label` à `null` : date héritée, nom provisoire |
+| `DELETE /api/atelier/groups/{id}` | Ses photos reviennent au groupe de départ de leur lot ; `409` pour un groupe de départ |
+| `POST /api/atelier/groups/{id}/photos` | Ajoute des photos (`ids`), retirées de leur groupe ; `keep` (vrai par défaut) : elles gardent les valeurs de l'ancien. `…/photos/remove` les renvoie au groupe de départ, `PUT …/order` règle leur ordre |
+
+- **Écarter** une photo la retire de son groupe ; la reprendre la remet au groupe de départ de son lot. Une date ou un lieu égal à celui du groupe n'est pas répété dans le JSON.
 - Vignettes et aperçus sont générés à la demande et gardés dans `GALADRIEL_DATA/atelier-previews/` (régénérés quand
   la source change) ; ce cache peut être supprimé.
 
@@ -150,7 +156,7 @@ l'archive.
 | Entrée, Espace | Agrandir |
 
 **3. Retoucher** (`#/atelier/retoucher/<id>?n=<rang>`) : photo par photo, dans l'ordre du lot (sans les photos mises
-de côté). **Valider, suivante** rend la photo **vérifiée** : seules les vérifiées se regroupent et s'exportent.
+de côté). **Valider, suivante** rend la photo **vérifiée** : seules les vérifiées s'exportent.
 
 **Disposition** (la même que l'éditeur de photo de la bibliothèque, [maquette 13](interface.md#visionneuse)) : à gauche une
 barre d'outils (quarts de tour, demi-tour, miroirs, cadre, détection des bords, support, noir et blanc), l'image, les
@@ -159,7 +165,7 @@ description, tags, fichier et développement du RAW), avec **Mettre de côté** 
 
 - **Date, lieu et position** : ceux du groupe tant qu'on n'en donne pas d'autres ; **Enregistrer pour cette photo** leur
   donne les siens (date à l'année, au mois ou au jour ; latitude et longitude, reprises du lieu choisi dans GeoNames ou
-  saisies), **Reprendre ceux du groupe** les efface.
+  saisies), **Reprendre ceux du groupe** les efface. L'année laissée vide, le lieu s'enregistre seul.
 - **Cadre** : à proportion fixe par défaut, **Origine** (la proportion du fichier lui-même, homelab#478 ; puis 3:2,
   4:3, 1:1, 16:9), ou **Libre** (4 coins déplaçables à la
   souris, au doigt ou au clavier ; flèches, Maj : pas plus grand). Cadre fixe : glisser pour le déplacer, un coin pour
@@ -198,10 +204,12 @@ description, tags, fichier et développement du RAW), avec **Mettre de côté** 
 Les raccourcis sont ignorés pendant une saisie (Échap quitte le champ).
 
 **4. Regrouper** (`#/atelier/regrouper`) : photos vérifiées de tous les lots à gauche (dans l'ordre de leur lot),
-groupes à droite. Un groupe porte une date, un label, et un **lieu** et des **tags appliqués à toutes ses photos** à
-l'export (y compris celles ajoutées plus tard) : à la création, ou avec **Ajouter un lieu, des tags** sur un groupe
-existant. Un lot qui a encore des photos non validées est signalé, avec **Retoucher** et **Valider tout le lot** (pour
-les photos qu'on ne retouche pas). **Revoir un groupe** (`#/atelier/groupe/<id>`) : date, label, lieu et tags du
+groupes à droite. Toute photo est déjà dans un groupe : au départ, celui de son lot (filtre **Groupe de départ**), qu'on
+découpe en d'autres groupes ou qu'on **nomme** tel quel. Un groupe porte un nom, une date, un **lieu** et des **tags
+appliqués à toutes ses photos** à l'export (y compris celles ajoutées plus tard), tous facultatifs jusqu'à l'export (voir
+[Groupes](#groupes)). Déplacer une photo d'un groupe où une date, un lieu ou des tags sont saisis : elle les **garde**,
+sauf si on décoche la case. Un lot qui a encore des photos non validées est signalé, avec **Retoucher** et **Valider tout le lot** (pour
+les photos qu'on ne retouche pas). **Revoir un groupe** (`#/atelier/groupe/<id>`) : date, nom, lieu et tags du
 groupe, ordre de ses photos ; à droite, **Cette photo seulement** : une autre date ou un autre lieu, des tags en plus.
 **Retoucher** y rouvre la photo à l'étape 3.
 
@@ -219,7 +227,8 @@ depuis la barre des étapes, qui mène au dernier lot traité. Sens, cadre et ta
 l'export ; une photo mise de côté quitte son groupe. L'ordre des photos d'un groupe reste le sien (Revoir un groupe) :
 retrier le lot ne le change pas.
 
-**5. Exporter** (`#/atelier/exporter[/<id>]`) : tous les groupes prêts (toutes leurs photos validées) ou un groupe.
+**5. Exporter** (`#/atelier/exporter[/<id>]`) : tous les groupes prêts (un nom, une année, toutes leurs photos
+validées) ou un groupe. Un groupe sans nom ou sans année n'est pas exporté : la raison est affichée.
 Le récapitulatif montre, par groupe, le dossier, les noms des fichiers, la date, le lieu et les tags communs, et les
 photos numérotées (survol : détail de la photo) ; les photos laissées dans l'atelier et les mises de côté à archiver
 sont signalées.
@@ -228,13 +237,37 @@ L'exécution produit les JPEG dans `library/<YYYY>/<YYYY-MM-DD - Label>/`, effac
 écrit puis relit les métadonnées XMP, met à jour l'index et les miniatures sans rescan, et déplace les originaux
 (RAW compris) et JSON vers `archive/<lot>/`. Le suivi montre les fichiers réussis, les échecs et les
 avertissements. Une photo en échec reste dans l'atelier avec son original. Les exports ne remplacent jamais un
-fichier existant ; la numérotation continue après le plus grand rang du dossier.
+fichier existant ; la numérotation continue après le plus grand rang du dossier. Une date héritée est inscrite dans le
+groupe au début de son export : les photos qui restent dans l'atelier garderont le même dossier.
+
+## Groupes
+
+On **groupe avant de retoucher** (homelab#485) : toute photo de l'atelier est dans un groupe ou mise de côté.
+
+- **Groupe de départ** : chaque lot en a un, avec les photos qui ne sont dans aucun autre. Il porte le nom du lot en
+  attendant, suit l'ordre choisi à l'étape Trier et disparaît une fois vide. Les photos qui arrivent ensuite s'y
+  insèrent à leur date ; si une de ses photos est déjà validée, elles forment un nouveau groupe. Une photo retirée d'un
+  groupe, ou reprise après une mise de côté, y revient. Nommé, il devient un groupe comme les autres.
+- **Nom et date facultatifs** : sans nom, « Groupe N » (numéro propre au lot). Sans date saisie, celle de la **première
+  photo** : sa date propre, sinon son EXIF ; elle suit l'ordre du groupe. Rien si l'EXIF doit être effacé : celui d'un
+  scan donne le jour de la numérisation. Un groupe vidé où rien n'a été saisi disparaît.
+- **Options de retouche**, portées par le groupe : EXIF gardé ou effacé, écriture de la date et du GPS, cadre, détection.
+  En attendant leur écran (homelab#487), elles viennent du profil choisi pour le lot. L'option EXIF **reste attachée à
+  chaque photo** qui change de groupe : un scan mis dans un groupe de photos du téléphone perd toujours son EXIF.
+
+**D'où vient une valeur** (date, lieu et coordonnées, tags) :
+
+1. ce qui est saisi **sur la photo** ;
+2. ce qu'elle a **gardé du groupe quitté** (`inherited`), figé au moment où elle en sort ;
+3. les valeurs **de son groupe**, lues en direct ;
+4. l'**EXIF**, s'il est gardé. La date et le GPS de l'EXIF passent avant ceux d'un groupe, sauf si ses options demandent
+   de les remplacer (`write_date`, `gps: replace`) ; le groupe complète alors seulement ce qui manque.
 
 ## Photos du téléphone
 
-Un lot a une **nature** : `scans` (numérisations, par défaut) ou `phone` (photos prises avec le téléphone). On la choisit
-**à l'ouverture** du lot (Lots › boîte d'arrivée : deux cartes qui disent ce que chaque nature change) et on peut la **changer** ensuite (liste des lots de l'atelier). Elle est
-gardée dans `plan.json` (`kinds`, `scans` si absente) ; elle ne touche à aucune photo : elle joue à l'ordre et à l'export.
+Un lot a un **profil** : `scans` (numérisations, par défaut) ou `phone` (photos prises avec le téléphone). On le choisit
+**à l'ouverture** du lot (Lots › boîte d'arrivée : deux cartes qui disent ce que chaque profil change) et on peut le **changer** ensuite (liste des lots de l'atelier). Il est
+gardé dans `plan.json` (`presets`) et donne les options de ses groupes (voir [Groupes](#groupes)).
 
 | | Scans | Photos du téléphone |
 |---|---|---|
@@ -326,6 +359,10 @@ enchaîner sans attendre le développement d'un RAW (une à deux secondes).
 | `tags` | Catégorie `person`, `place` ou `theme`, et nom |
 | `description` | Texte libre |
 | `date`, `place` | **Seulement s'ils diffèrent de ceux du groupe** ; sinon `null`, la photo reprend ceux du groupe |
+| `exif` | `keep` ou `erase` : option attachée à la photo, seulement si elle diffère de celle de son groupe |
+| `inherited` | Valeurs gardées du groupe quitté : `group` (son identifiant), `date`, `write_date`, `place`, `geo`, `gps`, `tags` ; effacé quand la photo y revient |
+
+`exif` et `inherited` sont absents du fichier tant qu'ils ne servent pas.
 
 - **JSON absent** : la photo est à vérifier, avec les réglages par défaut.
 - **JSON illisible** (syntaxe, champ inconnu, valeur hors limites, version non prise en charge) : signalé, **jamais
@@ -337,12 +374,15 @@ enchaîner sans attendre le développement d'un RAW (une à deux secondes).
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "groups": [
     {
       "id": "3f9a1c0b2d4e",
+      "start": null,
+      "number": 1,
       "date": {"year": 1987, "month": 7, "day": null},
       "label": "Vacances",
+      "options": {"exif": "erase", "write_date": true, "gps": "replace", "crop": "fixed", "ratio": null, "detect": true},
       "place": "Carnac",
       "geo": {"lat": 47.58, "lon": -3.08, "id": 3028960, "label": "Carnac — Morbihan"},
       "tags": [{"category": "person", "name": "Paul"}, {"category": "theme", "name": "vacances"}],
@@ -351,23 +391,41 @@ enchaîner sans attendre le développement d'un RAW (une à deux secondes).
   ],
   "lots": {
     "2026-11 - Pixel": ["20261128_140530", "20261128_140512", "20261128_140601"]
-  }
+  },
+  "presets": {"2026-11 - Pixel": "scans"}
 }
 ```
 
-Les groupes sont **communs à tous les lots**, et leurs photos sont **dans l'ordre d'export**. Le lieu (et ses
-coordonnées `geo`, facultatives, jamais sans lieu) et les `tags` d'un groupe valent pour toutes ses photos : à l'export, une photo reçoit les tags du groupe puis les siens (sans
-doublon de nom), et son propre lieu s'il en a un. Règles vérifiées à chaque
-lecture et écriture : une photo appartient à un groupe au plus, deux groupes ne visent pas le même dossier (sans
-tenir compte de la casse), identifiants uniques.
+| Champ d'un groupe | Contenu |
+|---|---|
+| `start` | Nom du lot dont c'est le groupe de départ ; `null` pour les autres |
+| `number` | Numéro du nom provisoire « Groupe N » |
+| `date`, `label` | `null` tant que rien n'est saisi ; une date héritée n'est pas écrite |
+| `options.exif` | `keep` ou `erase` |
+| `options.write_date` | EXIF gardé : la date du groupe remplace celle des photos (sinon, seulement si elle manque) |
+| `options.gps` | EXIF gardé : `missing` (le lieu du groupe complète le GPS) ou `replace` |
+| `options.crop`, `ratio`, `detect` | Cadre `fixed` ou `free`, proportion (`null` : format reconnu ou image entière), détection des bords |
+| `place`, `geo`, `tags` | Valent pour toutes les photos du groupe ; `geo` jamais sans lieu |
+| `photos` | Dans l'ordre d'export |
+
+Règles vérifiées à chaque lecture et écriture : une photo appartient à un groupe au plus, deux groupes nommés et datés ne
+visent pas le même dossier (sans tenir compte de la casse), identifiants uniques. Si le conflit vient d'une date
+héritée, il est signalé à l'export.
 
 `lots` garde l'ordre des photos de chaque lot choisi à l'étape Trier (noms de base) ; les photos qui n'y figurent pas
 (arrivées ensuite) viennent après, par nom. Une photo exportée ou archivée en est retirée, comme le lot quand il quitte
-l'atelier.
+l'atelier. `presets` : dernier préréglage choisi dans le lot (`scans` ou `phone`).
+
+Consulter l'atelier n'écrit rien : les groupes de départ sont inscrits à l'analyse ou à la première modification.
+
+**Plan de version 1** (avant homelab#485) : repris sans perte à la lecture (groupes, ordre, profils des lots), puis copié
+dans `plan.v1.json` avant d'être réécrit. Pour revenir à une version antérieure de Galadriel, remettre cette copie à la
+place de `plan.json` ; les groupes faits depuis sont perdus, et les JSON de photo où figurent `exif` ou `inherited` sont
+signalés illisibles tant qu'on n'en retire pas ces deux champs.
 
 ## Chemin et nom d'un groupe
 
-Un groupe devient un dossier de la bibliothèque, calculé à partir de sa date et de son label :
+Un groupe devient un dossier de la bibliothèque, calculé à partir de sa date (saisie ou héritée) et de son nom (`label`) :
 
 | Date connue | Dossier | Fichiers exportés |
 |---|---|---|
@@ -375,7 +433,7 @@ Un groupe devient un dossier de la bibliothèque, calculé à partir de sa date 
 | au mois | `1987/1987-07-xx - Vacances` | `1987-07-xx - Vacances - 001.jpg` |
 | à l'année | `1987/1987-xx-xx - Vacances` | `1987-xx-xx - Vacances - 001.jpg` |
 
-- L'**année est obligatoire** ; mois et jour inconnus s'écrivent `xx`, et la précision de la date s'en déduit.
+- Le **nom et l'année sont obligatoires à l'export** ; mois et jour inconnus s'écrivent `xx`, et la précision de la date s'en déduit.
 - Le label est nettoyé (espaces) et ne peut contenir ni `/`, ni `\`, ni caractère interdit sous Windows, ni finir par
   un point ; le chemin passe par `safe_group`.
 - Le rang des fichiers a 3 chiffres (4 au-delà de 999 photos).

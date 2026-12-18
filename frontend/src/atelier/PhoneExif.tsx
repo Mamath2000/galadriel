@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { MiniMap } from "../library/MiniMap";
-import { formatGroupDate, type AtelierPhoto } from "./api";
+import { formatGroupDate, sharedMeta, type AtelierPhoto } from "./api";
 import { PhotoMeta } from "./PhotoMeta";
 
 export const fmtTaken = (iso: string) => {
@@ -14,7 +14,7 @@ const coord = (v: number) => v.toLocaleString("fr-FR", { maximumFractionDigits: 
  * Les scans, eux, se saisissent directement (`PhotoMeta`). */
 export function PhoneExif(p: { photo: AtelierPhoto; disabled: boolean; asIs: boolean; onSave: (patch: Pick<AtelierPhoto, "date" | "place" | "geo">) => void }) {
   const { photo } = p;
-  const g = photo.group;
+  const g = sharedMeta(photo); // valeurs du groupe, ou gardées de l'ancien
   const x = photo.exif;
   const own = !!(photo.date || photo.place);
   const [editing, setEditing] = useState(false);
@@ -35,9 +35,9 @@ export function PhoneExif(p: { photo: AtelierPhoto; disabled: boolean; asIs: boo
         </div>
         <dl className="at-exif">
           <dt>Prise de vue</dt>
-          <dd>{photo.taken ? fmtTaken(photo.taken) : g ? `pas de date dans l'EXIF : celle du groupe (${formatGroupDate(g.date)})` : "pas de date dans l'EXIF"}</dd>
+          <dd>{photo.taken ? fmtTaken(photo.taken) : g.date ? `pas de date dans l'EXIF : celle du groupe (${formatGroupDate(g.date)})` : "pas de date dans l'EXIF"}</dd>
           <dt>Position</dt>
-          <dd>{gps ? `${coord(gps.lat)}, ${coord(gps.lon)}` : g?.place ? `pas de GPS : celle du lieu du groupe (${g.place})` : "pas de GPS"}</dd>
+          <dd>{gps ? `${coord(gps.lat)}, ${coord(gps.lon)}` : g.place ? `pas de GPS : celle du lieu du groupe (${g.place})` : "pas de GPS"}</dd>
           <dt>Appareil</dt>
           <dd>{x?.camera ?? "—"}</dd>
           <dt>Dimensions</dt>
@@ -65,10 +65,10 @@ export function PhoneExif(p: { photo: AtelierPhoto; disabled: boolean; asIs: boo
             disabled={p.disabled}
             onSave={p.onSave}
             base={{
-              date: photo.taken ? photo.taken.slice(0, 10) : (g?.date ?? null),
-              place: g?.place ?? null,
-              geo: gps ?? g?.geo ?? null,
-              hint: photo.taken ? `Date de l'EXIF : ${fmtTaken(photo.taken)}.` : g ? `Date du groupe « ${g.name} » : ${formatGroupDate(g.date)}.` : "Pas de date dans l'EXIF.",
+              date: photo.taken ? photo.taken.slice(0, 10) : g.date,
+              place: g.place,
+              geo: gps ?? g.geo,
+              hint: photo.taken ? `Date de l'EXIF : ${fmtTaken(photo.taken)}.` : g.date ? `Date du groupe : ${formatGroupDate(g.date)}.` : "Pas de date dans l'EXIF.",
               restore: "Remettre l'EXIF",
             }}
           />

@@ -25,7 +25,7 @@ export function Steps({ current, lotId, version = 0 }: { current: Step; lotId?: 
           todo: l.lots.reduce((n, x) => n + x.todo, 0),
           ungrouped: l.lots.reduce((n, x) => n + x.ungrouped, 0),
           groups: p.groups.length,
-          ready: p.groups.filter((g) => g.photos.length > 0 && g.unchecked === 0).length,
+          ready: p.groups.filter((g) => g.photos.length > 0 && g.unchecked === 0 && g.blocked.length === 0).length,
         });
       })
       .catch(() => {});
@@ -40,7 +40,7 @@ export function Steps({ current, lotId, version = 0 }: { current: Step; lotId?: 
     { key: "lots", label: "Lots", route: { name: "atelier" }, meta: c ? (c.lots ? `${fmt(c.lots)} en cours` : "aucun lot") : undefined },
     { key: "sort", label: "Trier", route: target ? { name: "atelier-lot", id: target } : undefined, title: `Sens, ordre, mise de côté${other}` },
     { key: "edit", label: "Retoucher", route: target ? { name: "atelier-edit", id: target } : undefined, meta: c?.todo ? `${fmt(c.todo)} à valider` : undefined, title: `Cadre, couleurs, tags${other}` },
-    { key: "group", label: "Regrouper", route: { name: "atelier-group" }, meta: c ? (c.ungrouped ? `${fmt(c.ungrouped)} sans groupe` : "tout est regroupé") : undefined },
+    { key: "group", label: "Regrouper", route: { name: "atelier-group" }, meta: c ? (c.ungrouped ? `${fmt(c.ungrouped)} au groupe de départ` : "tout est regroupé") : undefined },
     { key: "export", label: "Exporter", route: { name: "atelier-export" }, meta: c ? (c.ready ? `${fmt(c.ready)} groupe(s) prêt(s)` : "aucun groupe prêt") : undefined },
   ];
 

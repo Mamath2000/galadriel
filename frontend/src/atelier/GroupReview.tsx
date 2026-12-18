@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { TagRef } from "../library/api";
 import { useKnownTags } from "../library/tags";
 import { href } from "../router";
-import { atelier, dateFields, formatGroupDate, groupDate, STATE_LABEL, type AtelierPhoto, type Geo, type Group } from "./api";
+import { atelier, dateFields, formatGroupDate, groupDate, sharedMeta, STATE_LABEL, type AtelierPhoto, type Geo, type Group } from "./api";
 import "./atelier.css";
 import { DateFields, Thumb } from "./Regroup";
 import { Steps } from "./Steps";
@@ -119,20 +119,21 @@ export function GroupReview({ id }: { id: string }) {
             <a className="btn small primary" href={href({ name: "atelier-export", group: id })}>Exporter ce groupe</a>
           </div>
 
-          <GroupForm key={`${group.id}-${group.date}-${group.label}-${group.place}-${group.geo?.lat}`} group={group} busy={busy} onSave={(body) => run(async () => {
+          <GroupForm key={`${group.id}-${group.date_origin === "group" ? group.date : ""}-${group.label}-${group.place}-${group.geo?.lat}`} group={group} busy={busy} onSave={(body) => run(async () => {
             setGroup(await atelier.editGroup(id, body));
             await reload();
           })} />
 
           <div className="at-meta at-paths">
-            <span>Dossier <code>{group.path}/</code></span>
-            {n > 0 && (
+            {group.path ? <span>Dossier <code>{group.path}/</code></span> : <span>Pas encore de dossier : {group.blocked.join(" ; ")}.</span>}
+            {group.path && n > 0 && (
               <span>
                 Fichiers <code>{group.name} - {num(0, n, group.first)}.jpg</code>{n > 1 && <> à <code>- {num(n - 1, n, group.first)}.jpg</code></>}
               </span>
             )}
             {group.lots > 1 && <span>Photos de {group.lots} lots</span>}
           </div>
+          {group.path && group.blocked.map((b) => <p key={b} className="at-warn">Pas exportable : {b}.</p>)}
           {group.exists && <p className="at-warn">Ce dossier existe déjà dans la bibliothèque : la numérotation y continue à partir de {num(0, n, group.first)}.</p>}
           {group.missing.length > 0 && <p className="error">Absentes de l'atelier (fichiers retirés à la main) : {group.missing.join(", ")}.</p>}
 
@@ -205,6 +206,9 @@ export function GroupReview({ id }: { id: string }) {
                       {p.date && p.place ? "date et lieu propres" : p.date ? "date propre" : "lieu propre"}
                     </span>
                   )}
+                  {!p.date && !p.place && p.inherited && (
+                    <span className="at-own" title="Date, lieu ou tags gardés du groupe que la photo a quitté">ancien groupe</span>
+                  )}
                   {p.state !== "checked" && <span className="at-own warn">{STATE_LABEL[p.state].toLowerCase()}</span>}
                 </div>
               ))}
@@ -227,20 +231,22 @@ export function GroupReview({ id }: { id: string }) {
                 <span className="at-label">Cette photo seulement</span>
                 <span className="at-meta">Le groupe donne la date, le lieu et les tags de toutes ses photos ; ici, ce qui ne vaut que pour celle-ci.</span>
               </div>
-              <PhotoDate key={`${photo.id}-${photo.date}-${photo.place}`} photo={photo} group={group} busy={busy} onSave={editPhoto} />
+              <PhotoDate key={`${photo.id}-${photo.date}-${photo.place}-${group.date}-${group.place}`} photo={photo} busy={busy} onSave={editPhoto} />
               <div className="at-block">
                 <span className="at-label">Tags en plus</span>
-                <TagZone id="photo" value={photo.tags} inherited={group.tags} known={known} disabled={busy} onChange={(tags) => editPhoto({ tags })} />
+                <TagZone id="photo" value={photo.tags} inherited={sharedMeta(photo).tags} known={known} disabled={busy} onChange={(tags) => editPhoto({ tags })} />
               </div>
               <div className="at-grow" />
               <div className="at-row">
                 <a className="btn at-grow-btn" href={href({ name: "atelier-edit", id: photo.lot, n: photo.rank })}>Retoucher</a>
-                <button className="btn at-grow-btn" disabled={busy} onClick={() => run(async () => {
-                  setGroup(await atelier.removeFromGroup(id, [photo.id]));
-                  await reload();
-                })}>
-                  Retirer du groupe
-                </button>
+                {!group.start && (
+                  <button className="btn at-grow-btn" disabled={busy} title="Elle revient au groupe de départ de son lot" onClick={() => run(async () => {
+                    setGroup(await atelier.removeFromGroup(id, [photo.id]));
+                    await reload();
+                  })}>
+                    Retirer du groupe
+                  </button>
+                )}
               </div>
             </>
           ) : (
@@ -253,53 +259,64 @@ export function GroupReview({ id }: { id: string }) {
   );
 }
 
-function GroupForm(p: { group: Group; busy: boolean; onSave: (body: { date?: string; label?: string; place?: string | null; geo?: Geo | null }) => Promise<boolean> }) {
-  const [date, setDate] = useState(dateFields(p.group.date));
-  const [label, setLabel] = useState(p.group.label);
+function GroupForm(p: { group: Group; busy: boolean; onSave: (body: { date?: string | null; label?: string | null; place?: string | null; geo?: Geo | null }) => Promise<boolean> }) {
+  const typed = p.group.date_origin === "group" ? p.group.date : null; // héritée : montrée à part, jamais figée
+  const [date, setDate] = useState(dateFields(typed));
+  const [label, setLabel] = useState(p.group.label ?? "");
   const [place, setPlace] = useState<PlaceValue>({ place: p.group.place ?? "", geo: p.group.geo });
   const iso = groupDate(...date);
   const name = label.trim().replace(/\s+/g, " ");
   const pl = place.place.trim() || null;
-  const changed = iso !== p.group.date || name !== p.group.label || pl !== p.group.place || (place.geo?.lat ?? null) !== (p.group.geo?.lat ?? null);
-  const valid = !!iso && !!name && !/[/\\]/.test(name);
+  const undated = date.every((x) => !x);
+  const changed = iso !== typed || name !== (p.group.label ?? "") || pl !== p.group.place || (place.geo?.lat ?? null) !== (p.group.geo?.lat ?? null);
+  const valid = (!!iso || undated) && !/[/\\]/.test(name);
   const save = () => {
-    if (changed && valid && !p.busy) p.onSave({ date: iso!, label: name, place: pl, geo: pl ? place.geo : null });
+    if (changed && valid && !p.busy) p.onSave({ date: iso, label: name || null, place: pl, geo: pl ? place.geo : null });
   };
   const enter = (e: React.KeyboardEvent) => e.key === "Enter" && save();
   return (
     <div className="at-groupform">
       <DateFields value={date} onChange={setDate} onEnter={save} />
       <label className="at-field at-grow">
-        Label
-        <input className="at-input strong" value={label} maxLength={80} onChange={(e) => setLabel(e.target.value)} onKeyDown={enter} />
+        Nom
+        <input className="at-input strong" value={label} maxLength={80} placeholder={p.group.label ? "" : `${p.group.name} (provisoire)`} onChange={(e) => setLabel(e.target.value)} onKeyDown={enter} />
       </label>
       <div className="at-field at-grow">
         Lieu, pour toutes les photos
         <PlaceInput value={place} onChange={setPlace} onEnter={save} disabled={p.busy} />
       </div>
       <button className="btn primary" disabled={!changed || !valid || p.busy} onClick={save}>Enregistrer</button>
-      {!valid && <span className="error">Année (4 chiffres) et label obligatoires, sans « / ».</span>}
+      {!valid && <span className="error">Année sur 4 chiffres (ou rien), nom sans « / ».</span>}
+      {valid && undated && (
+        <span className="at-meta">
+          {p.group.date && !typed
+            ? `Date héritée de la première photo${p.group.date_origin === "exif" ? " (EXIF)" : ""} : ${formatGroupDate(p.group.date)}.`
+            : "Pas de date : l'année est nécessaire pour exporter."}
+        </span>
+      )}
     </div>
   );
 }
 
 /** Date et lieu d'une photo : ceux du groupe, ou les siens. */
-function PhotoDate(p: { photo: AtelierPhoto; group: Group; busy: boolean; onSave: (patch: Partial<AtelierPhoto>) => unknown }) {
+function PhotoDate(p: { photo: AtelierPhoto; busy: boolean; onSave: (patch: Partial<AtelierPhoto>) => unknown }) {
+  const shared = sharedMeta(p.photo);
   const own = !!(p.photo.date || p.photo.place);
   const [open, setOpen] = useState(own);
-  const [date, setDate] = useState(dateFields(p.photo.date ?? p.group.date));
+  const [date, setDate] = useState(dateFields(p.photo.date ?? shared.date));
   const [place, setPlace] = useState<PlaceValue>(
-    p.photo.place ? { place: p.photo.place, geo: p.photo.geo } : { place: p.group.place ?? "", geo: p.group.geo },
+    p.photo.place ? { place: p.photo.place, geo: p.photo.geo } : { place: shared.place ?? "", geo: shared.geo },
   );
   const iso = groupDate(...date);
+  const valid = !!iso || date.every((x) => !x);
   return (
     <div className="at-block">
       <span className="at-label">Date et lieu propres</span>
       {!open ? (
         <>
           <span>
-            {formatGroupDate(p.group.date)}
-            {p.group.place && ` · ${p.group.place}`} <span className="at-meta">(ceux du groupe)</span>
+            {shared.date ? formatGroupDate(shared.date) : "sans date"}
+            {shared.place && ` · ${shared.place}`} <span className="at-meta">({p.photo.inherited ? "gardés de son ancien groupe" : "ceux du groupe"})</span>
           </span>
           <button className="btn small" onClick={() => setOpen(true)}>Une autre date ou un autre lieu pour cette photo</button>
         </>
@@ -312,9 +329,9 @@ function PhotoDate(p: { photo: AtelierPhoto; group: Group; busy: boolean; onSave
               <PlaceInput value={place} onChange={setPlace} disabled={p.busy} />
             </div>
           </div>
-          {!iso && <span className="error">Année (4 chiffres) obligatoire.</span>}
+          {!valid && <span className="error">Année sur 4 chiffres, ou rien.</span>}
           <div className="at-row">
-            <button className="btn small primary" disabled={!iso || p.busy} onClick={() => {
+            <button className="btn small primary" disabled={!valid || p.busy} onClick={() => {
                 const pl = place.place.trim() || null;
                 p.onSave({ date: iso, place: pl, geo: pl ? place.geo : null });
               }}>

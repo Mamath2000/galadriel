@@ -38,6 +38,11 @@ def group(client, ids, **kw):
     return g
 
 
+def named(client):
+    """Groupes du plan, sans ceux de départ."""
+    return [g for g in client.get("/api/atelier/plan").json()["groups"] if not g["start"]]
+
+
 def run(client, groups=None):
     r = client.post("/api/atelier/execute", json={"groups": groups})
     assert r.status_code == 202, r.text
@@ -69,14 +74,11 @@ def test_export_group(paths, client, settings):
     put(paths, LOT, "d")  # hors groupe
     g = group(
         client,
-        [b, a],
+        [b, a, c],
         place="Bretagne",
         geo={"lat": 47.48, "lon": -3.12, "id": 2979683},
         tags=[{"category": "theme", "name": "vacances"}, {"name": "Plage"}],
     )
-    plan = json.loads((paths.atelier / "plan.json").read_text())
-    plan["groups"][0]["photos"].append(f"{LOT}/c")  # repassée à vérifier après le regroupement
-    (paths.atelier / "plan.json").write_text(json.dumps(plan))
 
     pre = client.get("/api/atelier/execute/preview", params={"group": g["id"]}).json()
     assert pre["ready"] == []  # une photo à vérifier : le groupe n'est pas prêt
@@ -127,7 +129,7 @@ def test_export_group(paths, client, settings):
     # Archive : originaux et JSON ; l'atelier garde la photo à vérifier et celle hors groupe.
     assert sorted(p.name for p in (paths.archive / LOT).iterdir()) == ["a.jpg", "a.json", "b.jpg", "b.json"]
     assert sorted(p.name for p in (paths.atelier / LOT).iterdir()) == ["c.jpg", "d.jpg"]
-    plan = client.get("/api/atelier/plan").json()["groups"]
+    plan = named(client)
     assert len(plan) == 1 and plan[0]["photos"] == [c] and plan[0]["first"] == 3
 
 
@@ -191,7 +193,7 @@ def test_ready_groups_and_discarded(paths, client, settings):
         "x.json",
     ]
     assert sorted(p.name for p in (paths.atelier / other).iterdir()) == ["t.jpg", "y.jpg", "y.json"]
-    assert [g["label"] for g in client.get("/api/atelier/plan").json()["groups"]] == ["Vide"]
+    assert [g["label"] for g in named(client)] == ["Vide"]
     assert LOT not in json.loads((paths.atelier / "plan.json").read_text())["lots"]  # ordre du lot retiré
 
 

@@ -61,7 +61,8 @@ export function Export({ group, onDone }: { group?: string; onDone: () => void }
   };
 
   const archived = preview?.discarded.reduce((n, d) => n + d.count, 0) ?? 0;
-  const can = !!preview && preview.exiftool && !running && !preview.running && (preview.total > 0 || archived > 0);
+  const blocked = !!preview?.groups.some((g) => g.blocked.length > 0); // groupe choisi sans nom ou sans date
+  const can = !!preview && !blocked && preview.exiftool && !running && !preview.running && (preview.total > 0 || archived > 0);
   const st = run?.status;
 
   return (
@@ -91,8 +92,8 @@ export function Export({ group, onDone }: { group?: string; onDone: () => void }
         <div className="at-row">
           <select className="at-input" aria-label="Groupes à exporter" value={selection} disabled={running} onChange={(e) => setSelection(e.target.value)}>
             <option value="all">Tous les groupes prêts{preview && selection === "all" ? ` (${preview.groups.length})` : ""}</option>
-            {groups.map((g) => (
-              <option key={g.id} value={g.id}>{g.name}{g.unchecked ? " — partiel" : ""}</option>
+            {groups.filter((g) => !g.start || g.id === selection).map((g) => (
+              <option key={g.id} value={g.id}>{g.name}{g.blocked.length ? " — incomplet" : g.unchecked ? " — partiel" : ""}</option>
             ))}
           </select>
           <div className="at-grow" />
@@ -102,7 +103,7 @@ export function Export({ group, onDone }: { group?: string; onDone: () => void }
             </span>
           )}
           <button className="btn primary" disabled={!can || starting} onClick={execute}>
-            {starting ? "Démarrage…" : preview?.total ? `Exporter ${photos(preview.total).toLowerCase()}` : "Archiver les mises de côté"}
+            {starting ? "Démarrage…" : preview?.total ? `Exporter ${photos(preview.total).toLowerCase()}` : blocked ? "Exporter" : "Archiver les mises de côté"}
           </button>
         </div>
         {preview && !preview.exiftool && <p className="error">exiftool est absent : l'exportation est impossible.</p>}
@@ -110,7 +111,7 @@ export function Export({ group, onDone }: { group?: string; onDone: () => void }
 
         {preview && preview.groups.length === 0 && (
           <div className="at-empty">
-            {selection === "all" ? "Aucun groupe prêt (toutes ses photos validées)." : "Ce groupe n'a aucune photo validée."}{" "}
+            {selection === "all" ? "Aucun groupe prêt (un nom, une date, toutes ses photos validées)." : "Ce groupe n'a aucune photo validée."}{" "}
             <a href={href({ name: "atelier-group" })}>Regrouper</a>
           </div>
         )}
@@ -136,19 +137,24 @@ function GroupCard({ group: g, ready }: { group: ExportGroup; ready: boolean }) 
         <div className="at-grow">
           <span className="at-name">{g.name}</span>
           <span className="at-meta">
-            <code>{g.path}/</code>
+            {g.path ? <code>{g.path}/</code> : "Pas encore de dossier"}
             {g.files.length > 0 && <> · <code>{g.files[0].file}</code>{last && last !== g.files[0].file && <> à <code>{last.split(" - ").pop()}</code></>}</>}
           </span>
           <span className="at-meta">
-            {formatGroupDate(g.date)}
+            {g.date ? formatGroupDate(g.date) : "sans date"}
             {g.place && ` · ${g.place}`}
             {g.geo && " (GPS)"}
             {tags.length > 0 && ` · tags : ${tags.join(", ")}`}
           </span>
         </div>
         {g.exists && <span className="at-chip">Dossier existant, suite à partir de {g.first}</span>}
-        <span className={`at-chip${ready ? " ok" : ""}`}>{ready ? "Prêt" : "Partiel"}</span>
+        <span className={`at-chip${ready ? " ok" : ""}`}>{ready ? "Prêt" : g.blocked.length ? "Incomplet" : "Partiel"}</span>
       </div>
+      {g.blocked.length > 0 && (
+        <p className="error">
+          Ne peut pas être exporté : {g.blocked.join(" ; ")}. <a href={href({ name: "atelier-review", id: g.id })}>Compléter le groupe</a>
+        </p>
+      )}
       <div className="at-xfiles">
         {g.files.map((f) => (
           <figure key={f.id} className="at-xfile" title={details(f, tags)}>

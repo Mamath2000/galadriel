@@ -1,24 +1,31 @@
-"""Groupes de l'atelier : date partielle, chemin dans la bibliothèque, plan.
+"""Groupes de l'atelier : date partielle, options de retouche, chemin dans la bibliothèque, plan.
 
-Un groupe devient un dossier de la bibliothèque : `<YYYY>/<YYYY-MM-DD - Label>`, `xx` pour un mois ou un jour
-inconnu (`1987/1987-07-xx - Vacances`). L'année est toujours connue. Les fichiers exportés prennent le nom du groupe
-suivi de leur rang : `1987-07-xx - Vacances - 001.jpg`.
+**On groupe avant de retoucher** (homelab#485) : une photo de l'atelier est toujours dans un groupe ou mise de côté.
+Chaque lot a un groupe de départ (`Group.start`) où vont les photos sans autre groupe (`Plan.settle`) ; il porte le nom
+du lot tant qu'on ne lui en donne pas un, et disparaît une fois vide. Nom et date sont facultatifs jusqu'à l'export.
+
+Un groupe nommé et daté devient un dossier de la bibliothèque : `<YYYY>/<YYYY-MM-DD - Label>`, `xx` pour un mois ou
+un jour inconnu (`1987/1987-07-xx - Vacances`). L'année est toujours connue. Les fichiers exportés prennent le nom du
+groupe suivi de leur rang : `1987-07-xx - Vacances - 001.jpg`.
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
 import secrets
 from datetime import date
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from ..db.models import DatePrecision, TagCategory
 from ..service import safe_group
 
-PLAN_VERSION = 1
-LOT_KINDS = ("scans", "phone")  # nature d'un lot : numérisations (EXIF effacé) ou photos du téléphone (EXIF gardé)
+PLAN_VERSION = 2  # 1 : date et label obligatoires, profil par lot (`kinds`) ; repris à la lecture (`Plan._upgrade`)
+CropRatio = Literal["orig", "1:1", "4:3", "3:2", "16:9"]  # `orig` : proportion du fichier (homelab#478)
+Exif = Literal["keep", "erase"]  # EXIF d'origine gardé ou effacé à l'export
 _NAME_DATE = re.compile(r"^(\d{4})-(\d{2}|xx)-(\d{2}|xx)$")
 _ISO_DATE = re.compile(r"^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?$")
 _KEY_PART_BAD = re.compile(r"[\\/\x00-\x1f]")
@@ -113,8 +120,36 @@ def merge_tags(*lists: list[PhotoTag]) -> list[PhotoTag]:
     return out
 
 
+class RetouchOptions(BaseModel):
+    """Options de retouche d'un groupe : elles valent pour toutes ses photos (sauf `exif`, attaché à chaque photo quand
+    elle change de groupe : `PhotoFile.exif`)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    exif: Exif = "keep"
+    # EXIF gardé : la date et le GPS du groupe ne font que compléter ce qui manque, sauf `write_date` et `replace`.
+    write_date: bool = False
+    gps: Literal["missing", "replace"] = "missing"
+    crop: Literal["fixed", "free"] = "fixed"  # cadre à proportion conservée, ou quatre coins libres
+    ratio: CropRatio | None = None  # cadre fixe ; None : format reconnu (avec détection) ou image entière
+    detect: bool = False  # détection des bords
+
+
+# Préréglages : photos du téléphone, numérisations.
+PRESETS: dict[str, RetouchOptions] = {
+    "phone": RetouchOptions(),
+    "scans": RetouchOptions(exif="erase", write_date=True, gps="replace", detect=True),
+}
+
+
 def _new_id() -> str:
     return secrets.token_hex(6)
+
+
+def start_id(lot: str, n: int = 0) -> str:
+    """Identifiant du groupe de départ d'un lot : toujours le même, pour qu'il puisse être montré avant d'être écrit.
+    `n` : les précédents sont pris par d'anciens groupes de départ, nommés depuis."""
+    return hashlib.sha1(f"start:{lot}:{n}".encode()).hexdigest()[:12]
 
 
 class Group(BaseModel):
@@ -123,8 +158,11 @@ class Group(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str = Field(default_factory=_new_id, pattern=r"^[0-9a-z]{6,32}$")
-    date: PartialDate
-    label: str = Field(min_length=1, max_length=80)
+    start: str | None = None  # groupe de départ de ce lot ; None dès qu'il a un nom
+    number: int | None = Field(None, ge=1)  # nom provisoire « Groupe N »
+    date: PartialDate | None = None  # None : héritée de la première photo (`values.group_dates`), jamais écrite ici
+    label: str | None = Field(None, max_length=80)
+    options: RetouchOptions | None = None  # None : pas encore choisies
     place: str | None = Field(None, max_length=200)
     geo: Geo | None = None  # coordonnées du lieu (GPS à l'export) ; jamais sans lieu
     tags: list[PhotoTag] = []  # appliqués à toutes les photos du groupe à l'export
@@ -137,9 +175,11 @@ class Group(BaseModel):
 
     @field_validator("label")
     @classmethod
-    def _check_label(cls, v: str) -> str:
-        v = " ".join(v.split())
-        if not v or "/" in v or "\\" in v or v.endswith("."):
+    def _check_label(cls, v: str | None) -> str | None:
+        v = " ".join(v.split()) if v else None
+        if not v:
+            return None
+        if "/" in v or "\\" in v or v.endswith("."):
             raise ValueError(f"label invalide : {v!r}")
         return v
 
@@ -166,18 +206,43 @@ class Group(BaseModel):
 
     @model_validator(mode="after")
     def _check_path(self) -> Group:
-        safe_group(f"{self.date.year:04d}/{self.name}")  # caractères interdits, longueur
+        if self.label:
+            self.start = None  # nommé : un groupe comme les autres
+            day = self.date or PartialDate(year=2000)
+            safe_group(f"{day.year:04d}/{day.label} - {self.label}")  # caractères interdits, longueur
         return self
 
     @property
+    def complete(self) -> bool:
+        """Nom et date connus : le groupe a un dossier."""
+        return self.date is not None and self.label is not None
+
+    @property
+    def bare(self) -> bool:
+        """Rien n'y a été saisi : il disparaît avec sa dernière photo."""
+        return not (self.label or self.date or self.place or self.tags)
+
+    @property
     def name(self) -> str:
-        """Nom du dossier : `1987-07-xx - Vacances`."""
-        return f"{self.date.label} - {self.label}"
+        """Nom du dossier (`1987-07-xx - Vacances`), ou nom provisoire tant qu'il manque le label ou la date."""
+        if self.label:
+            return f"{self.date.label} - {self.label}" if self.date else self.label
+        return self.start or (f"Groupe {self.number}" if self.number else "Groupe sans nom")
 
     @property
     def path(self) -> Path:
-        """Chemin relatif dans la bibliothèque : `1987/1987-07-xx - Vacances`."""
+        """Chemin relatif dans la bibliothèque : `1987/1987-07-xx - Vacances` ; `ValueError` sans nom ou sans date."""
+        if not self.complete:
+            raise ValueError(f"« {self.name} » : nom et année requis")
         return safe_group(f"{self.date.year:04d}/{self.name}")
+
+    @property
+    def lots(self) -> set[str]:
+        return {key.split("/", 1)[0] for key in self.photos}
+
+    def dated(self, when: PartialDate | None) -> Group:
+        """Copie avec sa date effective (héritée si elle n'est pas saisie)."""
+        return self if self.date or when is None else self.model_copy(update={"date": when})
 
     def file_name(self, rank: int, ext: str = ".jpg", last: int | None = None) -> str:
         """Nom du fichier exporté de rang `rank` (1, 2…) : `1987-07-xx - Vacances - 001.jpg`.
@@ -191,14 +256,14 @@ class Group(BaseModel):
 class Plan(BaseModel):
     """`plan.json` : les groupes, communs à tous les lots (une photo appartient à un groupe au plus), et l'ordre des
     photos de chaque lot choisi à l'étape Trier (`lots` : lot → noms de base ; les photos absentes de la liste
-    viennent après, par nom)."""
+    viennent après, par nom). `presets` : dernier préréglage choisi dans chaque lot."""
 
     model_config = ConfigDict(extra="forbid")
 
     version: int = PLAN_VERSION
     groups: list[Group] = []
     lots: dict[str, list[str]] = {}
-    kinds: dict[str, str] = {}  # profil choisi par lot (`scans` tant qu'il ne l'est pas)
+    presets: dict[str, str] = {}
     # Plan figé (`freeze`, homelab#479) : groupe de chaque photo et rang dans son lot, calculés une fois.
     _owners: dict[str, Group] | None = PrivateAttr(None)
     _ranks: dict[str, dict[str, int]] = PrivateAttr(default_factory=dict)
@@ -220,6 +285,29 @@ class Plan(BaseModel):
 
     __hash__ = None  # type: ignore[assignment]
 
+    @model_validator(mode="before")
+    @classmethod
+    def _upgrade(cls, data: object) -> object:
+        """Plan de version 1 : mêmes groupes, même ordre ; le profil d'un lot devient son dernier préréglage et les
+        options de ses groupes. Un groupe à cheval sur des lots de profils différents reste sans options : chaque photo
+        y suit alors le préréglage de son lot (`exif_of`), comme avant."""
+        if not isinstance(data, dict) or data.get("version", 1 if "kinds" in data else PLAN_VERSION) != 1:
+            return data
+        data = {**data, "version": PLAN_VERSION}
+        kinds = data.pop("kinds", None) or {}
+        data["presets"] = kinds
+        if isinstance(kinds, dict) and isinstance(data.get("groups"), list):
+            groups = []
+            for g in data["groups"]:
+                if isinstance(g, dict) and isinstance(g.get("photos"), list):
+                    found = {kinds.get(str(key).split("/", 1)[0]) for key in g["photos"]}
+                    preset = PRESETS.get(next(iter(found)) or "") if len(found) == 1 else None
+                    if preset:
+                        g = {**g, "options": preset.model_dump()}
+                groups.append(g)
+            data["groups"] = groups
+        return data
+
     @field_validator("version")
     @classmethod
     def _check_version(cls, v: int) -> int:
@@ -237,17 +325,23 @@ class Plan(BaseModel):
                 raise ValueError(f"photo en double dans l'ordre du lot {lot}")
         return v
 
-    @field_validator("kinds")
+    @field_validator("presets")
     @classmethod
-    def _check_kinds(cls, v: dict[str, str]) -> dict[str, str]:
-        for lot, kind in v.items():
+    def _check_presets(cls, v: dict[str, str]) -> dict[str, str]:
+        for lot, preset in v.items():
             check_photo_key(f"{lot}/x")
-            if kind not in LOT_KINDS:
-                raise ValueError(f"nature de lot inconnue : {kind}")
+            if preset not in PRESETS:
+                raise ValueError(f"préréglage inconnu : {preset}")
         return v
 
-    def kind_of(self, lot: str) -> str:
-        return self.kinds.get(lot, "scans")
+    def exif_of(self, lot: str, own: Exif | None, group: Group | None) -> Exif | None:
+        """EXIF gardé ou effacé : l'option attachée à la photo, sinon celle de son groupe, sinon le préréglage de son
+        lot ; None si rien n'a encore été choisi."""
+        if own:
+            return own
+        if group and group.options:
+            return group.options.exif
+        return PRESETS[self.presets[lot]].exif if lot in self.presets else None
 
     @model_validator(mode="after")
     def _check(self) -> Plan:
@@ -258,15 +352,18 @@ class Plan(BaseModel):
             if g.id in ids:
                 raise ValueError(f"identifiant de groupe en double : {g.id}")
             ids.add(g.id)
-            # Insensible à la casse : la bibliothèque peut être servie par un système de fichiers qui l'ignore.
-            p = g.path.as_posix().casefold()
-            if p in paths:
-                raise ValueError(f"deux groupes pour le même dossier : {g.path.as_posix()}")
-            paths.add(p)
             for key in g.photos:
                 if key in owner:
                     raise ValueError(f"photo dans deux groupes : {key}")
                 owner[key] = g.id
+            # Seulement si la date est saisie : une date héritée change avec la première photo, le conflit est alors
+            # vérifié à l'export. Insensible à la casse : la bibliothèque peut être servie par un système de fichiers
+            # qui l'ignore.
+            if g.complete:
+                p = g.path.as_posix().casefold()
+                if p in paths:
+                    raise ValueError(f"deux groupes pour le même dossier : {g.path.as_posix()}")
+                paths.add(p)
         return self
 
     def group(self, group_id: str) -> Group | None:
@@ -298,3 +395,76 @@ class Plan(BaseModel):
         if self._owners is not None:
             return self._owners.get(key)
         return next((g for g in self.groups if key in g.photos), None)
+
+    # --- groupe de départ (homelab#485) ---
+    def is_settled(self, kept: dict[str, list[str]]) -> bool:
+        """Vrai si `settle` n'aurait rien à changer. `kept` : photos non écartées de chaque lot (noms de base)."""
+        if any(self.group_of(f"{lot}/{s}") is None for lot, stems in kept.items() for s in stems):
+            return False
+        return not any(self._stale(g, kept) or _unnumbered(g) for g in self.groups)
+
+    def settle(self, kept: dict[str, list[str]]) -> None:
+        """Toute photo non écartée a un groupe : celles qui n'en ont pas (arrivées, reprises, retirées d'un groupe)
+        vont au groupe de départ de leur lot, à leur place dans l'ordre du lot. Un groupe de départ vide disparaît ; un
+        groupe sans nom reçoit son numéro."""
+        owned = {key for g in self.groups for key in g.photos}
+        for lot, stems in kept.items():
+            orphans = [s for s in self.ordered(lot, stems) if f"{lot}/{s}" not in owned]
+            if orphans:
+                self.insert(self.start_group(lot), lot, orphans, stems)
+        for g in self.groups:
+            if stale := self._stale(g, kept):
+                g.photos[:] = [k for k in g.photos if k not in stale]
+        self.groups[:] = [g for g in self.groups if g.photos or not g.start]
+        for g in self.groups:
+            if _unnumbered(g):
+                g.number = self._next_number(g)
+
+    @staticmethod
+    def _stale(g: Group, kept: dict[str, list[str]]) -> set[str]:
+        """Photos d'un groupe de départ qui n'y ont plus leur place : écartées ou retirées du disque. Dans un groupe
+        saisi, elles restent et sont signalées (`missing`)."""
+        if not g.start or g.start not in kept:
+            return set()
+        return {k for k in g.photos if k.startswith(f"{g.start}/")} - {f"{g.start}/{s}" for s in kept[g.start]}
+
+    def _next_number(self, group: Group) -> int:
+        """Numéro suivant parmi les groupes des mêmes lots (groupe vide : parmi tous)."""
+        lots = group.lots
+        return 1 + max((g.number or 0 for g in self.groups if not lots or g.lots & lots), default=0)
+
+    def start_group(self, lot: str) -> Group:
+        """Groupe de départ du lot, créé s'il n'existe pas."""
+        found = next((g for g in self.groups if g.start == lot), None)
+        if found:
+            return found
+        n = 0
+        while self.group(start_id(lot, n)):
+            n += 1
+        g = Group(id=start_id(lot, n), start=lot, options=PRESETS.get(self.presets.get(lot, "")))
+        self.groups.append(g)
+        return g
+
+    def insert(self, group: Group, lot: str, stems: list[str], all_stems: list[str]) -> None:
+        """Ajoute au groupe des photos d'un lot, chacune avant la première photo qui la suit dans l'ordre du lot : un
+        ordre réglé à la main dans le groupe est gardé."""
+        rank = {f"{lot}/{s}": i for i, s in enumerate(self.ordered(lot, list({*all_stems, *stems})))}
+        new = sorted((f"{lot}/{s}" for s in stems), key=rank.__getitem__, reverse=True)
+        out: list[str] = []
+        for k in group.photos:
+            while new and rank.get(k, -1) > rank[new[-1]]:
+                out.append(new.pop())
+            out.append(k)
+        group.photos[:] = out + new[::-1]
+
+    def set_lot_order(self, lot: str, stems: list[str]) -> None:
+        """Ordre du lot (étape Trier) ; son groupe de départ le suit, les groupes saisis gardent le leur."""
+        self.lots[lot] = stems
+        rank = {f"{lot}/{s}": i for i, s in enumerate(stems)}
+        for g in self.groups:
+            if g.start == lot:
+                g.photos.sort(key=lambda k: rank.get(k, len(rank)))
+
+
+def _unnumbered(g: Group) -> bool:
+    return not (g.label or g.start or g.number)

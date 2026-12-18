@@ -91,8 +91,8 @@ export interface LotSummary {
   checked: number;
   discarded: number;
   todo: number;
-  grouped: number;
-  ungrouped: number; // vérifiées sans groupe
+  grouped: number; // dans un autre groupe que celui de départ
+  ungrouped: number; // vérifiées, encore au groupe de départ du lot
   next: number | null; // rang de la première photo à vérifier
   errors: number;
   cover: { id: string; v: string }[]; // 4 premières photos et la version de leur vignette
@@ -115,10 +115,10 @@ export interface AtelierPhoto {
   files: string[];
   has_raw: boolean;
   has_jpeg: boolean;
-  kind: LotKind; // nature du lot de la photo
-  taken: string | null; // date et heure de prise de vue lues dans l'EXIF (lots « téléphone »), `2026-11-20T10:15`
-  gps: boolean | null; // la photo porte ses coordonnées : elles priment sur le lieu du groupe (lots « téléphone »)
-  exif: PhoneExif | null; // EXIF affiché en lecture seule (lots « téléphone », homelab#477)
+  kind: LotKind; // `phone` : EXIF gardé à l'export ; `scans` : effacé (option de la photo, de son groupe ou de son lot)
+  taken: string | null; // date et heure de prise de vue lues dans l'EXIF gardé, `2026-11-20T10:15`
+  gps: boolean | null; // la photo porte ses coordonnées : elles priment sur le lieu du groupe (EXIF gardé)
+  exif: PhoneExif | null; // EXIF gardé, affiché en lecture seule (homelab#477)
   state: PhotoState;
   corners: Point[] | null; // repère de l'original, HG HD BD BG ; null = image entière
   crop_ratio: CropRatio | null; // null = coins libres
@@ -133,7 +133,10 @@ export interface AtelierPhoto {
   date: string | null;
   place: string | null;
   geo: Geo | null; // coordonnées du lieu propre à la photo
-  group: { id: string; name: string; date: string; place: string | null; geo: Geo | null; tags: TagRef[] } | null;
+  /** Gardé du groupe que la photo a quitté (homelab#485) : prime sur le groupe, pas sur les saisies de la photo. */
+  inherited: { date: string | null; place: string | null; geo: Geo | null; tags: TagRef[] } | null;
+  /** Null : photo mise de côté. `start` : groupe de départ du lot ; `date` : saisie ou héritée de la première photo. */
+  group: { id: string; name: string; start: boolean; date: string | null; place: string | null; geo: Geo | null; tags: TagRef[] } | null;
   error: string | null; // JSON illisible
 }
 
@@ -141,12 +144,25 @@ export type PhotoPatch = Partial<
   Pick<AtelierPhoto, "state" | "corners" | "crop_ratio" | "rotate" | "flip" | "detect_mode" | "bw" | "source" | "raw" | "tags" | "description" | "date" | "place" | "geo">
 >;
 
+/** Options de retouche d'un groupe (homelab#485), choisies avant de retoucher. */
+export interface RetouchOptions {
+  exif: "keep" | "erase";
+  write_date: boolean; // EXIF gardé : la date du groupe remplace celle des photos
+  gps: "missing" | "replace"; // EXIF gardé : le lieu du groupe complète ou remplace leur GPS
+  crop: "fixed" | "free";
+  ratio: CropRatio | null; // null : format reconnu (avec détection) ou image entière
+  detect: boolean;
+}
+
 export interface Group {
   id: string;
-  name: string; // `1987-07-xx - Vacances`
-  path: string; // `1987/1987-07-xx - Vacances`
-  date: string; // `1987-07-xx`
-  label: string;
+  name: string; // `1987-07-xx - Vacances`, ou nom provisoire (celui du lot, « Groupe 2 »)
+  path: string | null; // `1987/1987-07-xx - Vacances` ; null sans nom ou sans date
+  start: boolean; // groupe de départ du lot
+  date: string | null; // `1987-07-xx`, saisie ou héritée
+  date_origin: "group" | "photo" | "exif" | null; // `photo`, `exif` : héritée de la première photo
+  label: string | null; // null : nom provisoire
+  options: RetouchOptions | null; // null : pas encore choisies
   place: string | null;
   geo: Geo | null; // coordonnées du lieu : GPS des photos à l'export
   tags: TagRef[]; // appliqués à toutes les photos du groupe à l'export
@@ -156,6 +172,7 @@ export interface Group {
   lots: number;
   exists: boolean; // dossier déjà dans la bibliothèque
   first: number; // premier numéro de fichier à l'export (la numérotation continue dans un dossier existant)
+  blocked: string[]; // ce qui empêche l'export (nom ou date manquants…) ; vide : exportable
 }
 
 /** Récapitulatif de l'exécution du plan : ce qui sera écrit dans la bibliothèque. */
@@ -177,18 +194,19 @@ export interface ExportFile {
   rotate: number;
   flip: boolean;
   bw: boolean;
-  phone: boolean; // lot « téléphone » : EXIF d'origine gardé
+  phone: boolean; // EXIF d'origine gardé
   copied: boolean; // exporté sans ré-encodage
 }
 
 export interface ExportGroup {
   id: string;
   name: string;
-  path: string;
-  date: string;
+  path: string | null; // null : groupe sans nom ou sans date
+  date: string | null;
   place: string | null;
   geo: Geo | null;
   tags: TagRef[];
+  blocked: string[]; // ce qui empêche l'export du groupe
   exists: boolean;
   first: number;
   files: ExportFile[];
@@ -228,11 +246,18 @@ export interface RunStatus {
 }
 
 export interface GroupBody {
-  date?: string;
-  label?: string;
+  date?: string | null; // null : héritée de la première photo
+  label?: string | null; // null : nom provisoire
   place?: string | null;
   geo?: Geo | null;
   tags?: TagRef[];
+  options?: RetouchOptions | null;
+}
+
+/** Photos déplacées : `keep` (par défaut) : elles gardent date, lieu et tags saisis de leur ancien groupe. */
+export interface NewGroupBody extends GroupBody {
+  photos?: string[];
+  keep?: boolean;
 }
 
 export interface AtelierTag extends TagRef {
@@ -266,13 +291,13 @@ export const atelier = {
   photos: (state?: PhotoState) =>
     call<{ photos: AtelierPhoto[]; plan_error: string | null }>(`${base}/photos${state ? `?state=${state}` : ""}`),
   group: (id: string) => call<{ group: Group; photos: AtelierPhoto[] }>(`${base}/groups/${id}`),
-  createGroup: (body: GroupBody) => call<Group>(`${base}/groups`, json("POST", body)),
+  createGroup: (body: NewGroupBody) => call<Group>(`${base}/groups`, json("POST", body)),
   editGroup: (id: string, body: GroupBody) => call<Group>(`${base}/groups/${id}`, json("PATCH", body)),
   deleteGroup: async (id: string) => {
     const r = await fetch(`${base}/groups/${id}`, { method: "DELETE" });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail ?? r.statusText);
   },
-  addToGroup: (id: string, ids: string[]) => call<Group>(`${base}/groups/${id}/photos`, json("POST", { ids })),
+  addToGroup: (id: string, ids: string[], keep = true) => call<Group>(`${base}/groups/${id}/photos`, json("POST", { ids, keep })),
   removeFromGroup: (id: string, ids: string[]) => call<Group>(`${base}/groups/${id}/photos/remove`, json("POST", { ids })),
   reorder: (id: string, ids: string[]) => call<Group>(`${base}/groups/${id}/order`, json("PUT", { ids })),
   exportPreview: (groups?: string[]) =>
@@ -319,6 +344,17 @@ export function formatGroupDate(date: string): string {
   if (m === "xx") return y;
   const month = new Date(2000, Number(m) - 1, 1).toLocaleDateString("fr-FR", { month: "short" });
   return d === "xx" ? `${month} ${y}` : `${Number(d)} ${month} ${y}`;
+}
+
+/** Date, lieu et tags qu'une photo a sans saisie propre : ceux gardés de son ancien groupe, sinon ceux de son groupe. */
+export function sharedMeta(p: AtelierPhoto): { date: string | null; place: string | null; geo: Geo | null; tags: TagRef[] } {
+  const { inherited: old, group: g } = p;
+  return {
+    date: old?.date ?? g?.date ?? null,
+    place: old?.place ?? g?.place ?? null,
+    geo: old?.place ? old.geo : (g?.geo ?? null),
+    tags: old?.tags.length ? old.tags : (g?.tags ?? []),
+  };
 }
 
 /** Transformation CSS d'une image affichée telle qu'elle sera rendue : rotation, puis miroir (appliqués de droite à

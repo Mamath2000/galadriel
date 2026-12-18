@@ -5,7 +5,7 @@ photos sont dans `plan.json` à la racine de l'atelier.
 
 ```
 GALADRIEL_ATELIER/
-  plan.json                 # groupes communs à tous les lots, photos dans l'ordre (`<lot>/<nom de base>`)
+  plan.json                 # groupes et leurs options, photos dans l'ordre (`<lot>/<nom de base>`)
   2026-11-28 14:05/         # un lot (sous-dossier venu de la boîte d'arrivée)
     20261128_140512.jpg
     20261128_140512.dng     # RAW de même nom de base : même photo
@@ -14,15 +14,17 @@ GALADRIEL_ATELIER/
 
 - `groups` : date partielle, groupe, chemin `<YYYY>/<YYYY-MM-DD - Label>` et plan ;
 - `files` : JSON d'une photo, lecture / écriture atomique des fichiers de l'atelier ;
+- `values` : date, lieu, tags et EXIF d'une photo, entre ses saisies, son groupe et l'EXIF d'origine ;
 - `inbox` : ouverture d'un lot (boîte d'arrivée → atelier) ; `api` : routes `/api/atelier`.
 """
 
-from .files import Atelier, InvalidFile, PhotoEntry, PhotoFile, PhotoState, Source, write_json_atomic
-from .groups import Group, PartialDate, PhotoTag, Plan, check_photo_key, merge_tags
+from .files import Atelier, Inherited, InvalidFile, PhotoEntry, PhotoFile, PhotoState, Source, write_json_atomic
+from .groups import Group, PartialDate, PhotoTag, Plan, RetouchOptions, check_photo_key, merge_tags
 
 __all__ = [
     "Atelier",
     "Group",
+    "Inherited",
     "InvalidFile",
     "PartialDate",
     "PhotoEntry",
@@ -30,6 +32,7 @@ __all__ = [
     "PhotoState",
     "PhotoTag",
     "Plan",
+    "RetouchOptions",
     "Source",
     "check_photo_key",
     "merge_tags",

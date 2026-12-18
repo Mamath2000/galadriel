@@ -4,7 +4,7 @@ import "../library/editor.css";
 import { mirrorH, mirrorV, turn, type Orient, type Turn } from "../library/orient";
 import { useKnownTags } from "../library/tags";
 import { href } from "../router";
-import { atelier, formatGroupDate, STATE_LABEL, type AtelierPhoto, type CropRatio, type PhotoPatch, type Point, type RawWb } from "./api";
+import { atelier, formatGroupDate, sharedMeta, STATE_LABEL, type AtelierPhoto, type CropRatio, type PhotoPatch, type Point, type RawWb } from "./api";
 import "./atelier.css";
 import { CropTool } from "./CropTool";
 import { fixedFrame, frameAt, framePortrait, fromView, guessRatio, hasRatio, INSET, orderCorners, straighten, tilt, toView, viewRect, type Rect } from "./crop";
@@ -473,8 +473,12 @@ export function Verify({ id, n }: { id: string; n?: number }) {
                   </button>
                 )}
               </div>
-              <TagZone id="photo" value={photo.tags} onChange={setTags} known={known} inherited={photo.group?.tags} disabled={!editable} input={tagInput} />
-              {photo.group && <span className="at-meta">Tags grisés : ceux du groupe « {photo.group.name} », appliqués à toutes ses photos.</span>}
+              <TagZone id="photo" value={photo.tags} onChange={setTags} known={known} inherited={sharedMeta(photo).tags} disabled={!editable} input={tagInput} />
+              {photo.group && sharedMeta(photo).tags.length > 0 && (
+                <span className="at-meta">
+                  {photo.inherited?.tags.length ? "Tags grisés : gardés de son ancien groupe." : `Tags grisés : ceux du groupe « ${photo.group.name} », appliqués à toutes ses photos.`}
+                </span>
+              )}
             </div>
 
             {photo.has_raw && (
@@ -544,11 +548,10 @@ export function Verify({ id, n }: { id: string; n?: number }) {
 }
 
 /** Date, lieu et position effectifs d'une photo : les siens, sinon ceux de son groupe. */
-const effMeta = (p: AtelierPhoto) => ({
-  date: p.date ?? p.group?.date ?? null,
-  place: p.place ?? p.group?.place ?? null,
-  geo: p.place ? p.geo : (p.group?.geo ?? null),
-});
+const effMeta = (p: AtelierPhoto) => {
+  const shared = sharedMeta(p);
+  return { date: p.date ?? shared.date, place: p.place ?? shared.place, geo: p.place ? p.geo : shared.geo };
+};
 
 /** Description : brouillon local (le serveur retire les espaces), envoyé au fil de la frappe. */
 function Description(p: { value: string | null; disabled: boolean; onChange: (v: string | null) => void }) {

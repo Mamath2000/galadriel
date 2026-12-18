@@ -46,7 +46,7 @@ def test_lot_photos(client, lot):
     body = client.get(f"/api/atelier/lots/{lot_id(LOT)}").json()
     a, b, c = body["photos"]
     assert a["id"] == pid("a") and a["files"] == ["a.dng", "a.jpg"] and a["has_raw"] and a["has_jpeg"]
-    assert a["state"] == "todo" and a["corners"] is None and a["crop_ratio"] is None and a["group"] is None
+    assert a["state"] == "todo" and a["corners"] is None and a["crop_ratio"] is None and a["group"]["start"]
     assert c["state"] == "checked" and c["tags"] == [{"category": "theme", "name": "noël"}]
     assert client.get("/api/atelier/lots/inconnu").status_code == 404
 

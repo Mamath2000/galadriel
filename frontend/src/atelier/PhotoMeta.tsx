@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { MONTHS } from "../library/api";
 import { MiniMap } from "../library/MiniMap";
-import { dateFields, formatGroupDate, groupDate, type AtelierPhoto, type Geo } from "./api";
+import { dateFields, formatGroupDate, groupDate, sharedMeta, type AtelierPhoto, type Geo } from "./api";
 import { PlaceInput, type PlaceValue } from "./PlaceInput";
 
 type Precision = "year" | "month" | "day";
@@ -29,7 +29,10 @@ export function PhotoMeta(p: {
   base?: { date: string | null; place: string | null; geo: Geo | null; hint: string; restore: string };
 }) {
   const g = p.photo.group;
-  const base = p.base ?? (g ? { date: g.date, place: g.place, geo: g.geo, hint: `Date du groupe « ${g.name} » : ${formatGroupDate(g.date)}.`, restore: "Reprendre ceux du groupe" } : null);
+  const shared = sharedMeta(p.photo);
+  const from = p.photo.inherited?.date ? "gardée de l'ancien groupe" : g ? `du groupe « ${g.name} »` : "";
+  const hint = shared.date ? `Date ${from} : ${formatGroupDate(shared.date)}.` : "Pas de date : facultative, le groupe en donnera une.";
+  const base = p.base ?? (g ? { date: shared.date, place: shared.place, geo: shared.geo, hint, restore: "Reprendre ceux du groupe" } : null);
   const own = !!(p.photo.date || p.photo.place);
   const [y0, m0, d0] = dateFields(p.photo.date ?? base?.date ?? null);
   const [year, setYear] = useState(y0);
@@ -49,7 +52,9 @@ export function PhotoMeta(p: {
   const pl = place.place.trim() || null;
   const was = { date: p.photo.date ?? base?.date ?? null, place: p.photo.place ?? base?.place ?? null, geo: p.photo.geo ?? base?.geo ?? null };
   const changed = iso !== was.date || pl !== was.place || (geo?.lat ?? null) !== (was.geo?.lat ?? null) || (geo?.lon ?? null) !== (was.geo?.lon ?? null);
-  const valid = !!iso && !bad;
+  // Année laissée vide : pas de date propre (celle du groupe, s'il en a une). Le lieu s'enregistre sans date.
+  const undated = !year.trim();
+  const valid = (!!iso || undated) && !bad;
 
   const save = () => {
     if (changed && valid && !p.disabled) p.onSave({ date: iso, place: pl, geo: pl ? geo : null });
@@ -91,7 +96,7 @@ export function PhotoMeta(p: {
           )}
         </div>
         <span className="pe-hint">
-          {own || !base ? "Date propre à cette photo." : base.hint}
+          {p.photo.date || !base ? "Date propre à cette photo." : base.hint}
         </span>
       </div>
 
@@ -124,7 +129,7 @@ export function PhotoMeta(p: {
             ? "Les coordonnées viennent du lieu choisi (GeoNames) ; enregistrées, elles remplacent le GPS de la photo à l'export."
             : "Les coordonnées viennent du lieu choisi (GeoNames) ; une photo qui porte son GPS le garde à l'export."}
         </span>
-        {!valid && <span className="error">{!iso ? "Année : 4 chiffres." : "Latitude et longitude : deux nombres valides, ou aucun."}</span>}
+        {!valid && <span className="error">{!iso && !undated ? "Année : 4 chiffres." : "Latitude et longitude : deux nombres valides, ou aucun."}</span>}
         {(changed || own) && (
           <div className="pe-row">
             <button className="btn small primary" disabled={!changed || !valid || p.disabled} onClick={save}>

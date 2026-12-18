@@ -23,6 +23,7 @@ export function Regroup() {
   const [anchor, setAnchor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [version, setVersion] = useState(0);
+  const [keep, setKeep] = useState(true); // les photos déplacées gardent les valeurs de leur ancien groupe
   const [editing, setEditing] = useState<string | null>(null); // groupe dont on modifie le lieu et les tags
   const known = useKnownTags(true);
 
@@ -49,7 +50,7 @@ export function Regroup() {
 
   const lots = useMemo(() => [...new Set(list?.map((p) => p.lot_name) ?? [])], [list]);
   const visible = useMemo(
-    () => (list ?? []).filter((p) => (!lot || p.lot_name === lot) && (!ungroupedOnly || !p.group)),
+    () => (list ?? []).filter((p) => (!lot || p.lot_name === lot) && (!ungroupedOnly || !p.group || p.group.start)),
     [list, lot, ungroupedOnly],
   );
   const dates = useDateView(); // lots « téléphone » : intertitres par date (homelab#476)
@@ -59,7 +60,13 @@ export function Regroup() {
     return [...out];
   }, [visible]);
   // La sélection suit l'ordre d'affichage (lot puis nom) : c'est l'ordre d'ajout au groupe.
-  const chosen = visible.filter((p) => selected.has(p.id)).map((p) => p.id);
+  const picked = visible.filter((p) => selected.has(p.id));
+  const chosen = picked.map((p) => p.id);
+  // Seulement si la question se pose : des photos choisies ont une date, un lieu ou des tags donnés par un groupe.
+  const typed = new Set(groups.filter((g) => g.date_origin === "group" || g.place || g.tags.length).map((g) => g.id));
+  const asksKeep = picked.some((p) => p.inherited || (p.group && typed.has(p.group.id)));
+  const starts = groups.filter((g) => g.start && g.photos.length > g.unchecked); // où il reste des photos vérifiées
+  const others = groups.filter((g) => !g.start);
 
   const pick = (p: AtelierPhoto, e: React.MouseEvent) => {
     const next = new Set(selected);
@@ -108,7 +115,7 @@ export function Regroup() {
   const assign = (g: Group) => {
     const ids = chosen;
     const moved = new Set(ids);
-    const tag = { id: g.id, name: g.name, date: g.date, place: g.place, geo: g.geo, tags: g.tags };
+    const tag = { id: g.id, name: g.name, start: g.start, date: g.date, place: g.place, geo: g.geo, tags: g.tags };
     setList((l) => l && l.map((p) => (moved.has(p.id) ? { ...p, group: tag } : p)));
     setGroups((gs) =>
       gs.map((x) =>
@@ -118,11 +125,11 @@ export function Regroup() {
       ),
     );
     setSelected(new Set());
-    return run(() => atelier.addToGroup(g.id, ids));
+    return run(() => atelier.addToGroup(g.id, ids, keep));
   };
 
   const remove = (g: Group) => {
-    if (g.photos.length && !confirm(`Supprimer le groupe « ${g.name} » ? Ses ${g.photos.length} photo(s) repassent sans groupe.`)) return;
+    if (g.photos.length && !confirm(`Supprimer le groupe « ${g.name} » ? Ses ${g.photos.length} photo(s) reviennent au groupe de départ de leur lot.`)) return;
     run(() => atelier.deleteGroup(g.id));
   };
 
@@ -137,7 +144,7 @@ export function Regroup() {
             <div className="seg at-seg" role="radiogroup" aria-label="Photos affichées">
               <label className={ungroupedOnly ? "on" : ""}>
                 <input type="radio" name="filter" checked={ungroupedOnly} onChange={() => setUngroupedOnly(true)} />
-                Sans groupe
+                Groupe de départ
               </label>
               <label className={!ungroupedOnly ? "on" : ""}>
                 <input type="radio" name="filter" checked={!ungroupedOnly} onChange={() => setUngroupedOnly(false)} />
@@ -165,7 +172,7 @@ export function Regroup() {
               <div className="at-grow">
                 <span className="at-name">{l.name}</span>
                 <span className="at-meta">
-                  {l.todo > 1 ? `${fmt(l.todo)} photos pas encore validées` : "1 photo pas encore validée"} à l'étape Retoucher : elles ne se regroupent pas.
+                  {l.todo > 1 ? `${fmt(l.todo)} photos pas encore validées` : "1 photo pas encore validée"} à l'étape Retoucher : elles ne sont pas montrées ici.
                 </span>
               </div>
               <a className="btn" href={href({ name: "atelier-edit", id: l.id, n: l.next ?? 0 })}>Retoucher</a>
@@ -177,7 +184,7 @@ export function Regroup() {
           <p className="at-meta">Clic : sélectionner ou désélectionner · Maj+clic : une plage · Ctrl+A : tout · Échap : rien.</p>
           {list && visible.length === 0 && (
             <div className="at-empty">
-              {ungroupedOnly ? "Toutes les photos vérifiées sont dans un groupe." : "Aucune photo vérifiée."}{" "}
+              {ungroupedOnly ? "Toutes les photos vérifiées ont quitté le groupe de départ de leur lot." : "Aucune photo vérifiée."}{" "}
               <a href={href({ name: "atelier" })}>Lots</a>
             </div>
           )}
@@ -220,7 +227,7 @@ export function Regroup() {
                   >
                     <Thumb photo={p} />
                     {selected.has(p.id) && <span className="badge ok" aria-hidden="true">✓</span>}
-                    {p.group && <span className="at-pick-group">{p.group.name}</span>}
+                    {p.group && !p.group.start && <span className="at-pick-group">{p.group.name}</span>}
                   </button>
                   );
                 })}
@@ -230,16 +237,21 @@ export function Regroup() {
         </section>
 
         <aside className="at-right" aria-label="Groupes">
+          {asksKeep && (
+            <label className="at-check" title="Sinon, elles prennent la date, le lieu et les tags du nouveau groupe">
+              <input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} />
+              Garder la date, le lieu et les tags de l'ancien groupe
+            </label>
+          )}
           <NewGroup busy={busy} count={chosen.length} known={known} suggested={commonDate((list ?? []).filter((p) => selected.has(p.id)).map((p) => p.taken))} onCreate={(body) => run(async () => {
-            const g = await atelier.createGroup(body);
-            if (chosen.length) await atelier.addToGroup(g.id, chosen);
+            await atelier.createGroup({ ...body, photos: chosen, keep });
             setSelected(new Set());
           })} />
           <div className="at-section-head">
-            <h2>{groups.length ? `${groups.length} groupe(s)` : "Aucun groupe"}</h2>
-            <span>communs à tous les lots</span>
+            <h2>{others.length ? `${others.length} groupe(s)` : "Aucun groupe"}</h2>
+            <span>en plus des groupes de départ</span>
           </div>
-          {groups.map((g) => (
+          {others.map((g) => (
             <div key={g.id} className="at-group">
               <div className="at-group-head">
                 <div className="at-grow">
@@ -247,7 +259,7 @@ export function Regroup() {
                   <span className="at-meta">
                     {nPhotos(g.photos.length)}
                     {g.lots > 1 && ` · ${g.lots} lots`}
-                    {` · ${formatGroupDate(g.date)}`}
+                    {g.date ? ` · ${formatGroupDate(g.date)}${g.date_origin === "group" ? "" : " (1re photo)"}` : " · sans date"}
                     {g.place && ` · ${g.place}`}
                     {g.geo && <span className="at-gps" title={g.geo.label ?? ""}> GPS</span>}
                   </span>
@@ -261,8 +273,9 @@ export function Regroup() {
                   {g.tags.map((t) => <span key={t.name} className="tag small">{t.name}</span>)}
                 </div>
               )}
+              {g.blocked.map((b) => <span key={b} className="at-warn">Pas exportable : {b}.</span>)}
               {g.exists && <span className="at-warn">Dossier déjà dans la bibliothèque : la numérotation y continuera.</span>}
-              {g.unchecked > 0 && <span className="at-warn">{g.unchecked} photo(s) repassée(s) à vérifier.</span>}
+              {g.unchecked > 0 && <span className="at-warn">{g.unchecked} photo(s) à valider à l'étape Retoucher.</span>}
               {g.missing.length > 0 && <span className="error">{g.missing.length} photo(s) absente(s) de l'atelier.</span>}
               <div className="at-group-actions">
                 <button className="btn small primary" disabled={busy || chosen.length === 0} onClick={() => assign(g)}>
@@ -287,6 +300,27 @@ export function Regroup() {
                   }}
                 />
               )}
+            </div>
+          ))}
+          {starts.length > 0 && (
+            <div className="at-section-head">
+              <h2>Groupes de départ</h2>
+              <span>un par lot, à découper ou à nommer tel quel</span>
+            </div>
+          )}
+          {starts.map((g) => (
+            <div key={g.id} className="at-group">
+              <div className="at-group-head">
+                <div className="at-grow">
+                  <span className="at-name">{g.name}</span>
+                  <span className="at-meta">
+                    {nPhotos(g.photos.length)}
+                    {g.unchecked > 0 && ` · ${fmt(g.unchecked)} à valider`}
+                    {g.date && ` · ${formatGroupDate(g.date)}${g.date_origin === "group" ? "" : " (1re photo)"}`}
+                  </span>
+                </div>
+                <a className="btn small" href={href({ name: "atelier-review", id: g.id })}>Nommer</a>
+              </div>
             </div>
           ))}
         </aside>
@@ -347,7 +381,7 @@ function NewGroup(p: {
   count: number;
   suggested?: [string, string, string] | null; // date commune aux prises de vue (EXIF) des photos choisies
   known: KnownTag[];
-  onCreate: (body: { date: string; label: string; place: string | null; geo: Geo | null; tags: TagRef[] }) => Promise<boolean>;
+  onCreate: (body: { date: string | null; label: string | null; place: string | null; geo: Geo | null; tags: TagRef[] }) => Promise<boolean>;
 }) {
   const [date, setDate] = useState<[string, string, string]>(["", "", ""]);
   const [label, setLabel] = useState("");
@@ -355,12 +389,13 @@ function NewGroup(p: {
   const [tags, setTags] = useState<TagRef[]>([]);
   const iso = groupDate(...date);
   const name = label.trim().replace(/\s+/g, " ");
-  const valid = !!iso && !!name && !/[/\\]/.test(name);
+  const undated = date.every((x) => !x);
+  const valid = (!!iso || undated) && !/[/\\]/.test(name) && (p.count > 0 || !!name);
 
   const submit = async () => {
     if (!valid || p.busy) return;
     const pl = place.place.trim() || null;
-    if (await p.onCreate({ date: iso!, label: name, place: pl, geo: pl ? place.geo : null, tags })) {
+    if (await p.onCreate({ date: iso, label: name || null, place: pl, geo: pl ? place.geo : null, tags })) {
       setLabel("");
       setPlace({ place: "", geo: null });
       setTags([]);
@@ -385,7 +420,7 @@ function NewGroup(p: {
       <div className="at-row">
         <DateFields value={date} onChange={setDate} />
         <label className="at-field at-grow">
-          Label
+          Nom
           <input className="at-input" value={label} maxLength={80} onChange={(e) => setLabel(e.target.value)} />
         </label>
       </div>
@@ -398,8 +433,12 @@ function NewGroup(p: {
         <TagZone id="new" value={tags} onChange={setTags} known={p.known} disabled={p.busy} />
       </div>
       <span className="at-meta">
-        {valid ? <code>{`${iso!.slice(0, 4)}/${iso} - ${name}/`}</code> : "Année obligatoire ; mois et jour inconnus : laisser vide (xx)."}
-        {/[/\\]/.test(name) && <span className="error"> Pas de « / » ni de « \ » dans le label.</span>}
+        {iso && name && valid
+          ? <code>{`${iso.slice(0, 4)}/${iso} - ${name}/`}</code>
+          : !iso && !undated
+            ? "Année sur 4 chiffres ; mois et jour inconnus : laisser vide (xx)."
+            : "Nom et date facultatifs jusqu'à l'export ; sans date, celle de la première photo."}
+        {/[/\\]/.test(name) && <span className="error"> Pas de « / » ni de « \ » dans le nom.</span>}
       </span>
       <button className="btn primary" type="submit" disabled={!valid || p.busy}>
         {p.count ? `Créer avec ${p.count > 1 ? `les ${p.count} photos` : "la photo"}` : "Créer le groupe"}

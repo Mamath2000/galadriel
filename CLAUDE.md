@@ -17,7 +17,9 @@ Back **FastAPI** (`backend/`), front **React + Vite + TypeScript** (`frontend/`)
 - Le nom de groupe vient de l'utilisateur : toujours le passer par `service.safe_group` (pas de `..`).
 - **Atelier d'import = fichiers, pas de tables** (`app/atelier/`, `InstancePaths.atelier`) : un JSON à côté de chaque photo,
   `plan.json` pour les groupes ; un JSON illisible est signalé, jamais écrasé ; écriture atomique. La base reste un index
-  reconstructible de la bibliothèque. Groupe = `<YYYY>/<YYYY-MM-DD - Label>` (`xx` si mois / jour inconnu, année obligatoire).
+  reconstructible de la bibliothèque. Groupe = `<YYYY>/<YYYY-MM-DD - Label>` (`xx` si mois / jour inconnu ; nom et année obligatoires
+  à l'export seulement). **Toute photo est dans un groupe ou mise de côté** (homelab#485) : lire le plan avec
+  `Atelier.settled_plan()`, le modifier avec `arrange()` ; date, lieu, tags et EXIF d'une photo passent par `atelier/values.py`.
 - **Toute route de l'API est classée dans `backend/app/auth/policy.py`** (public, session, shared, reader,
   operator, owner) : une route non classée est refusée à tout le monde, propriétaire compris, et `tests/test_auth_policy.py` échoue. Les droits
   sont vérifiés par le serveur ; l'interface ne fait que masquer. Les tests créent leur client avec `authed(app)` (`conftest.py`).

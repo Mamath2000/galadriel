@@ -4,12 +4,16 @@ Pour chaque photo vérifiée d'un groupe, dans l'ordre du groupe :
 
 1. **rendu** du JPEG final depuis l'image source (JPEG, ou RAW développé) : recadrage (coins dans le repère de
    l'original), rotation, noir et blanc ;
-2. **métadonnées** : tout l'EXIF / XMP est effacé (`-all=`), puis date (précision tirée des `xx`), lieu, description
-   et tags sont écrits, et le fichier est **relu** (`writer.Change.verify`) ;
+2. **métadonnées** : selon l'option EXIF de la photo (`values.exif_mode`, « effacé » si rien n'a été choisi), l'EXIF
+   d'origine est gardé, ou tout est effacé (`-all=`) ; puis date (précision tirée des `xx`), lieu, description et tags
+   sont écrits, et le fichier est **relu** (`writer.Change.verify`) ;
 3. fichier mis en place **sans jamais écraser** : `<YYYY>/<YYYY-MM-DD - Label>/<YYYY-MM-DD - Label> - 001.jpg`, la
    numérotation continue après le plus grand numéro déjà présent dans le dossier ;
 4. **index** mis à jour directement (comme le ferait un scan), miniatures comprises ;
 5. **archive** : images d'origine (RAW compris) et JSON déplacés dans `GALADRIEL_ARCHIVE/<lot>/`, photo retirée du plan.
+
+Un groupe sans nom ou sans année n'est pas exporté (`blockers`). Sa date peut être héritée de sa première photo : elle
+est alors inscrite dans le plan avant l'export, pour que les photos restées dans l'atelier gardent le même dossier.
 
 Une photo en échec aux étapes 1 à 3 reste dans l'atelier et dans son groupe, original en place. Après les groupes, les
 photos écartées des lots sans photo à vérifier sont archivées, et un lot vidé de ses photos est retiré de l'atelier.
@@ -40,10 +44,11 @@ from ..library.scanner import Entry, Scanner
 from ..library.writer import UNSET, Change, WriteError, write_lock
 from ..service import photo_id as library_photo_id
 from .files import Atelier, InvalidFile, PhotoEntry, PhotoState
-from .groups import Geo, Group, PartialDate, PhotoTag, Plan, merge_tags
+from .groups import Geo, Group, PartialDate, PhotoTag, Plan
 from .inbox import _move, _plan_names, _remove_if_empty
 from .previews import Previews
 from .shots import Shot, Shots, source_of
+from .values import GroupDate, exif_mode, group_dates, resolve
 
 log = logging.getLogger("galadriel.atelier")
 
@@ -67,25 +72,26 @@ class Item:
     tags: list[PhotoTag]  # ceux du groupe, puis ceux de la photo
     geo: Geo | None  # coordonnées du lieu retenu
     change: Change
-    phone: bool = False  # photo d'un lot « téléphone » : EXIF d'origine gardé
+    keep_exif: bool = False  # EXIF d'origine gardé
     shot: Shot = field(default_factory=Shot)  # prise de vue lue dans l'EXIF de la source
 
     @property
     def copies(self) -> bool:
-        """Export sans ré-encodage : photo du téléphone, JPEG ni recadré ni en noir et blanc (la rotation et le miroir
+        """Export sans ré-encodage : EXIF gardé, JPEG ni recadré ni en noir et blanc (la rotation et le miroir
         passent par l'orientation EXIF)."""
         d = self.entry.data
         src = self.entry.source_file
-        return self.phone and src.suffix.lower() in (".jpg", ".jpeg") and d.corners is None and not d.bw
+        return self.keep_exif and src.suffix.lower() in (".jpg", ".jpeg") and d.corners is None and not d.bw
 
 
 @dataclass
 class Prepared:
-    group: Group
+    group: Group  # avec sa date effective
     items: list[Item]
     skipped: list[dict]  # photos du groupe laissées dans l'atelier, et pourquoi
     first: int  # premier numéro de fichier
     exists: bool  # dossier déjà présent dans la bibliothèque
+    blocked: list[str] = field(default_factory=list)  # ce qui empêche tout export du groupe
 
     def file_name(self, i: int) -> str:
         return self.group.file_name(self.first + i, last=self.first + len(self.items) - 1)
@@ -101,42 +107,60 @@ def next_rank(folder: Path, name: str) -> int:
     return max((int(m.group(1)) for n in names if (m := pattern.match(n))), default=0) + 1
 
 
+def blockers(plan: Plan, dates: dict[str, GroupDate]) -> dict[str, list[str]]:
+    """Ce qui empêche l'export de chaque groupe : nom ou date manquants, dossier visé aussi par un autre groupe."""
+    out: dict[str, list[str]] = {g.id: [] for g in plan.groups}
+    folders: dict[str, list[Group]] = {}
+    for g in plan.groups:
+        g = g.dated(dates[g.id].date)
+        if not g.label:
+            out[g.id].append("nom manquant")
+        if not g.date:
+            out[g.id].append("date manquante (l'année au moins)")
+        if g.complete:
+            folders.setdefault(g.path.as_posix().casefold(), []).append(g)
+    for same in folders.values():
+        if len(same) > 1:
+            for g in same:
+                out[g.id].append("un autre groupe vise le même dossier : changez un nom ou une date, ou réunissez-les")
+    return out
+
+
 def change_for(
     entry: PhotoEntry, group: Group, shot: Shot | None = None
 ) -> tuple[PartialDate, str | None, list[PhotoTag], Geo | None, Change]:
     """Date, lieu, tags (du groupe puis de la photo), coordonnées et métadonnées à écrire ; `WriteError` si un tag ou un
     texte est refusé.
 
-    `shot` : prise de vue d'une photo du téléphone, dont l'EXIF est gardé : sa date et heure ne sont pas remplacées par
-    celle du groupe (sauf date propre à la photo), et son GPS prime sur celui du lieu du groupe (sauf coordonnées
-    propres à la photo, saisies avec « Modifier » : homelab#477).
+    `group` : avec sa date effective. `shot` : prise de vue d'une photo dont l'EXIF est gardé : sa date et heure et son
+    GPS ne sont remplacés que par une saisie sur la photo ou si l'option du groupe le demande (`values.resolve`).
     """
     d = entry.data
-    when, place = d.effective(group)
-    assert when is not None  # la date du groupe est toujours renseignée
-    tags = merge_tags(group.tags, d.tags)
-    geo = d.effective_geo(group)
-    keep_date = shot is not None and shot.taken is not None and d.date is None
-    keep_gps = shot is not None and shot.has_gps and d.geo is None
+    v = resolve(d, group)
+    assert v.date is not None  # un groupe sans date n'est pas exporté
+    keep_date = shot is not None and shot.taken is not None and not v.write_date
+    keep_gps = shot is not None and shot.has_gps and not v.write_gps
     change = Change(
-        add=[(t.category, t.name) for t in tags],
-        date=UNSET if keep_date else when.iso,
-        place=place if place else UNSET,
+        add=[(t.category, t.name) for t in v.tags],
+        date=UNSET if keep_date else v.date.iso,
+        place=v.place if v.place else UNSET,
         description=d.description if d.description else UNSET,
-        gps=(geo.lat, geo.lon) if geo and not keep_gps else UNSET,
+        gps=(v.geo.lat, v.geo.lon) if v.geo and not keep_gps else UNSET,
     ).normalized()
-    return when, place, tags, geo, change
+    return v.date, v.place, v.tags, v.geo, change
 
 
 def prepare(
     group: Group,
     index: dict[str, PhotoEntry],
     library: Path,
-    phone_lots: frozenset[str] = frozenset(),
-    shots: dict[str, Shot] | None = None,
+    kept_exif: dict[str, Shot],
+    blocked: list[str],
 ) -> Prepared:
-    """`phone_lots` : lots de photos du téléphone ; `shots` : leur prise de vue par identifiant de photo."""
-    shots = shots or {}
+    """`group` : avec sa date effective ; `kept_exif` : prise de vue des photos dont l'EXIF est gardé, par identifiant ;
+    `blocked` : ce qui empêche l'export du groupe (`blockers`)."""
+    if blocked:
+        return Prepared(group, [], [], 1, False, blocked)
     items: list[Item] = []
     skipped: list[dict] = []
     for key in group.photos:
@@ -150,21 +174,20 @@ def prepare(
         if e.data.state != PhotoState.CHECKED:
             skipped.append({"id": e.id, "name": e.stem, "reason": "à vérifier"})
             continue
-        phone = e.lot in phone_lots
-        shot = shots.get(e.id, Shot()) if phone else Shot()
+        shot = kept_exif.get(e.id)
         try:
-            when, place, tags, geo, change = change_for(e, group, shot if phone else None)
+            when, place, tags, geo, change = change_for(e, group, shot)
         except WriteError as err:
             skipped.append({"id": e.id, "name": e.stem, "reason": str(err)})
             continue
-        items.append(Item(e, when, place, tags, geo, change, phone, shot))
+        items.append(Item(e, when, place, tags, geo, change, shot is not None, shot or Shot()))
     folder = library / group.path
     first = next_rank(folder, group.name)
     return Prepared(group, items, skipped, first, folder.is_dir())
 
 
 def is_ready(group: Group, index: dict[str, PhotoEntry]) -> bool:
-    """Groupe prêt : au moins une photo, et toutes ses photos présentes vérifiées."""
+    """Au moins une photo, et toutes ses photos présentes vérifiées (il reste à voir `blockers`)."""
     present = [index[k] for k in group.photos if k in index]
     return bool(present) and all(e.data.state == PhotoState.CHECKED and not e.error for e in present)
 
@@ -221,9 +244,9 @@ def place_file(tmp: Path, dest: Path) -> None:
 def write_photo(item: Item, dest: Path, et: ExifTool) -> dict:
     """Fichier final, métadonnées (relues) et mise en place de `dest` ; rend les métadonnées relues.
 
-    Scan : image rendue, tout l'EXIF effacé, puis seules les métadonnées saisies. Photo du téléphone : l'EXIF d'origine
-    est gardé ; JPEG ni recadré ni en noir et blanc : le fichier est copié tel quel (rotation par l'orientation EXIF) ;
-    sinon l'image est rendue puis l'EXIF d'origine lui est recopié (orientation remise à 1).
+    EXIF effacé : image rendue, puis seules les métadonnées saisies. EXIF gardé : JPEG ni recadré ni en noir et blanc,
+    le fichier est copié tel quel (rotation par l'orientation EXIF) ; sinon l'image est rendue puis l'EXIF d'origine lui
+    est recopié (orientation remise à 1).
     """
     fd, name = tempfile.mkstemp(dir=dest.parent, prefix=".galadriel-", suffix=".jpg")
     os.close(fd)
@@ -238,7 +261,7 @@ def write_photo(item: Item, dest: Path, et: ExifTool) -> dict:
             et.run(["-overwrite_original", *item.change.args(in_file=True), *exif, str(tmp)])
         else:
             render(item.entry).save(tmp, "JPEG", quality=JPEG_QUALITY, subsampling=0)
-            if item.phone:
+            if item.keep_exif:
                 keep = [
                     "-tagsFromFile",
                     str(source_of(item.entry)),
@@ -349,10 +372,10 @@ class PlanRun:
                 continue
         return out
 
-    def select(self, plan: Plan, group_ids: list[str] | None, index: dict[str, PhotoEntry]) -> list[Group]:
-        """Groupes demandés (dans l'ordre des chemins) ; `None` = tous les groupes prêts ; `KeyError` si inconnu."""
+    def select(self, plan: Plan, group_ids: list[str] | None, ready: set[str]) -> list[Group]:
+        """Groupes demandés (dans l'ordre des noms) ; `None` = tous les groupes prêts ; `KeyError` si inconnu."""
         if group_ids is None:
-            groups = [g for g in plan.groups if is_ready(g, index)]
+            groups = [g for g in plan.groups if g.id in ready]
         else:
             groups = []
             for gid in dict.fromkeys(group_ids):
@@ -360,18 +383,20 @@ class PlanRun:
                 if g is None:
                     raise KeyError(gid)
                 groups.append(g)
-        return sorted(groups, key=lambda g: g.path.as_posix().casefold())
+        return groups
 
     def preview(self, group_ids: list[str] | None) -> tuple[list[Prepared], dict[str, list[PhotoEntry]], list[str]]:
         """Ce que ferait l'exécution : groupes préparés, écartées archivées, identifiants des groupes prêts."""
-        plan = self.atelier.read_plan()  # InvalidFile si illisible
+        plan = self.atelier.settled_plan()  # InvalidFile si illisible
         index = self.index()
-        groups = self.select(plan, group_ids, index)
-        phone = frozenset(lot for lot in plan.kinds if plan.kind_of(lot) == "phone")
-        wanted = [index[k] for g in groups for k in g.photos if k in index and index[k].lot in phone]
-        shots = self.shots.get(wanted) if wanted else {}
-        prepared = [prepare(g, index, self.library, phone, shots) for g in groups]
-        ready = [g.id for g in plan.groups if is_ready(g, index)]
+        dates = group_dates(plan, plan.groups, index, self.shots)
+        blocked = blockers(plan, dates)
+        ready = [g.id for g in plan.groups if not blocked[g.id] and is_ready(g, index)]
+        groups = [g.dated(dates[g.id].date) for g in self.select(plan, group_ids, set(ready))]
+        groups.sort(key=lambda g: g.name.casefold())
+        wanted = [index[k] for g in groups for k in g.photos if k in index]
+        shots = self.shots.get([e for e in wanted if exif_mode(plan, e) == "keep"])
+        prepared = [prepare(g, index, self.library, shots, blocked[g.id]) for g in groups]
         return prepared, discarded_to_archive(self.atelier), ready
 
     # --- archivage d'un lot ---
@@ -423,6 +448,8 @@ class PlanRun:
                 raise Busy("une exécution du plan est déjà en cours")
             prepared, discarded, _ = self.preview(group_ids)
             total = sum(len(p.items) for p in prepared)
+            if stuck := next((p for p in prepared if p.blocked), None):
+                raise ValueError(f"« {stuck.group.name} » ne peut pas être exporté : {', '.join(stuck.blocked)}")
             if total == 0 and not discarded:
                 raise ValueError("rien à exporter : aucune photo vérifiée dans les groupes choisis")
             if not self.write_lock.acquire(blocking=False):
@@ -487,6 +514,7 @@ class PlanRun:
     def _group(self, p: Prepared, result: GroupResult, status: RunStatus, et: ExifTool, touched: set[str]) -> None:
         folder = self.library / p.group.path
         folder.mkdir(parents=True, exist_ok=True)
+        self._fix_date(p.group, status)
         rank = next_rank(folder, p.group.name)  # relu : le dossier a pu changer depuis le récapitulatif
         last = rank + len(p.items) - 1
         for item in p.items:
@@ -513,6 +541,19 @@ class PlanRun:
             self._remove_from_plan(e.key, status)
             status.done += 1
         self._drop_group_if_done(p.group.id, status)
+
+    def _fix_date(self, group: Group, status: RunStatus) -> None:
+        """Inscrit la date effective du groupe dans le plan : la photo dont elle vient va quitter l'atelier."""
+
+        def fn(pl: Plan) -> None:
+            g = pl.group(group.id)
+            if g is not None and g.date is None:
+                g.date = group.date
+
+        try:
+            self.atelier.update_plan(fn)
+        except (InvalidFile, ValueError, OSError) as err:
+            status.warn(f"{group.name} : date non inscrite dans plan.json ({err})")
 
     def _index(self, path: Path, meta: dict, status: RunStatus) -> None:
         """Ajoute le fichier à l'index, comme le ferait un scan ; en échec, le prochain scan le reprendra."""
@@ -600,7 +641,7 @@ class PlanRun:
 
             def fn(pl: Plan) -> None:
                 pl.lots.pop(lot, None)
-                pl.kinds.pop(lot, None)
+                pl.presets.pop(lot, None)
 
             try:
                 self.atelier.update_plan(fn)

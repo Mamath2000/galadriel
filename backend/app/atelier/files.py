@@ -36,12 +36,12 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from ..images import DETECT_MODES, RAW_EV_MAX, RAW_EXTS, RAW_WB, is_supported
-from .groups import Geo, Group, PartialDate, PhotoTag, Plan, check_photo_key
+from .groups import CropRatio, Exif, Geo, PartialDate, PhotoTag, Plan, check_photo_key
 
 PHOTO_VERSION = 1
 PLAN_FILE = "plan.json"
+PLAN_BACKUP = "plan.v1.json"  # plan d'avant homelab#485, copié avant sa première réécriture
 RACY_NS = 100_000_000  # 100 ms : au-delà de la granularité des dates de fichier (tic du noyau, 10 ms au plus)
-CropRatio = Literal["orig", "1:1", "4:3", "3:2", "16:9"]  # `orig` : proportion du fichier (homelab#478)
 
 
 def photo_id(key: str) -> str:
@@ -89,6 +89,22 @@ def normalize_raw(v: dict) -> dict:
     return out
 
 
+class Inherited(BaseModel):
+    """Ce qu'une photo garde du groupe qu'elle a quitté (homelab#485) : ses valeurs saisies, et si elles remplacent
+    l'EXIF. Distinct des saisies de la photo : on peut y renoncer sans perdre celles-ci. Une valeur absente vient du
+    nouveau groupe."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    group: str  # identifiant du groupe quitté : de retour dans ce groupe, la photo le suit à nouveau
+    date: PartialDate | None = None
+    write_date: bool = False
+    place: str | None = None
+    geo: Geo | None = None
+    gps: Literal["missing", "replace"] = "missing"
+    tags: list[PhotoTag] = []
+
+
 class PhotoFile(BaseModel):
     """JSON d'une photo. Date et lieu ne sont renseignés que s'ils diffèrent de ceux du groupe."""
 
@@ -110,6 +126,8 @@ class PhotoFile(BaseModel):
     date: PartialDate | None = None
     place: str | None = Field(None, max_length=200)
     geo: Geo | None = None  # coordonnées du lieu propre à la photo ; jamais sans lieu
+    exif: Exif | None = None  # option attachée à la photo, quand elle diffère de celle de son groupe
+    inherited: Inherited | None = None  # valeurs gardées du groupe quitté
 
     @field_validator("version")
     @classmethod
@@ -162,27 +180,11 @@ class PhotoFile(BaseModel):
             raise ValueError("coordonnées sans lieu")
         return self
 
-    def effective(self, group: Group | None) -> tuple[PartialDate | None, str | None]:
-        """Date et lieu de la photo : les siens s'ils sont renseignés, sinon ceux du groupe."""
-        return (self.date or (group.date if group else None), self.place or (group.place if group else None))
-
-    def effective_geo(self, group: Group | None) -> Geo | None:
-        """Coordonnées du lieu retenu : celles du lieu propre à la photo, sinon celles du lieu du groupe."""
-        if self.place:
-            return self.geo
-        return group.geo if group else None
-
-    def without_group_values(self, group: Group | None) -> PhotoFile:
-        """Copie sans la date ni le lieu qui reprennent ceux du groupe (à appliquer avant écriture)."""
-        if group is None:
-            return self
-        return self.model_copy(
-            update={
-                "date": None if self.date == group.date else self.date,
-                "place": None if self.place == group.place and self.geo == group.geo else self.place,
-                "geo": None if self.place == group.place and self.geo == group.geo else self.geo,
-            }
-        )
+    def to_json(self) -> dict:
+        """Contenu du fichier. `exif` et `inherited` n'y sont que renseignés : une version antérieure, qui refuse les
+        champs inconnus, lit toujours les autres photos."""
+        out = self.model_dump(mode="json")
+        return {k: v for k, v in out.items() if v is not None or k not in ("exif", "inherited")}
 
 
 @dataclass
@@ -300,6 +302,7 @@ class Atelier:
         self._lots: dict[str, _Lot] = {}
         self._ids: dict[str, str] = {}  # identifiant de photo → clé
         self._plan: tuple[tuple[int, int, int], Plan] | None = None
+        self._plan_kept = False  # `plan.json` n'est pas (ou plus) d'une version antérieure
 
     def invalidate(self, lot: str | None = None) -> None:
         """Oublie ce que l'index sait d'un lot (ou de tout l'atelier) : relu au prochain appel. Pour les écritures
@@ -442,7 +445,7 @@ class Atelier:
             data = PhotoFile.model_validate(data.model_dump())  # revalide une instance modifiée
             d = entry.json_path.parent
             before, _ = _mtime(d)
-            write_json_atomic(entry.json_path, data.model_dump(mode="json"))
+            write_json_atomic(entry.json_path, data.to_json())
             sig, (after, _) = _signature(entry.json_path.stat()), _mtime(d)
             new = replace(entry, data=data, error=None)
             with self._lock:
@@ -484,8 +487,54 @@ class Atelier:
             plan = _load(self.plan_file, Plan) or Plan()
             return self._write_plan(change(plan) or plan)
 
+    def kept(self) -> dict[str, list[str]]:
+        """Photos non écartées de chaque lot lisible (noms de base) : celles qui doivent avoir un groupe."""
+        out: dict[str, list[str]] = {}
+        for lot in self.lots():
+            try:
+                out[lot] = [e.stem for e in self.photos(lot) if e.data.state != PhotoState.DISCARDED]
+            except (ValueError, FileNotFoundError):  # nom inutilisable, dossier disparu
+                continue
+        return out
+
+    def settled_plan(self) -> Plan:
+        """Plan où chaque photo a un groupe (`Plan.settle`), pour l'affichage : rien n'est écrit, les groupes de départ
+        le seront à la prochaine modification (`arrange`). Partagé, comme `read_plan`."""
+        plan, kept = self.read_plan(), self.kept()
+        if plan.is_settled(kept):
+            return plan
+        draft = Plan.model_validate(plan.model_dump())
+        draft.settle(kept)
+        return draft.freeze()
+
+    def arrange(self, change: Callable[[Plan], None]) -> Plan:
+        """`update_plan` pour les écrans : `change` reçoit un plan où chaque photo a un groupe, et celles qu'il laisse
+        sans groupe reviennent à leur groupe de départ."""
+
+        def fn(plan: Plan) -> None:
+            plan.settle(self.kept())
+            change(plan)
+            plan.settle(self.kept())  # relu : `change` a pu écarter ou reprendre des photos
+
+        return self.update_plan(fn)
+
+    def _keep_old_plan(self) -> None:
+        """Copie un plan de version antérieure avant de le réécrire : un retour à l'ancienne version reste possible."""
+        if self._plan_kept:
+            return
+        backup = self.plan_file.with_name(PLAN_BACKUP)
+        if self.plan_file.is_file() and not backup.exists():
+            try:
+                raw = json.loads(self.plan_file.read_text(encoding="utf-8"))
+            except ValueError:
+                raw = None
+            if isinstance(raw, dict) and raw.get("version") == 1:
+                write_json_atomic(backup, raw)
+        self._plan_kept = True
+
     def _write_plan(self, plan: Plan) -> Plan:
         plan = Plan.model_validate(plan.model_dump()).freeze()  # revalide après modification sur place
+        self._keep_old_plan()
         write_json_atomic(self.plan_file, plan.model_dump(mode="json"))
         with self._lock:
             self._plan = (_signature(self.plan_file.stat()), plan)

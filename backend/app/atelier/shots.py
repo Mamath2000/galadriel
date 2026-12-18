@@ -17,6 +17,7 @@ from ..db.models import DatePrecision
 from ..library import dates
 from ..library.exiftool import ExifTool
 from .files import PhotoEntry
+from .groups import PartialDate
 
 CHUNK = 100  # photos lues par appel à exiftool
 
@@ -35,6 +36,16 @@ class Shot:
     @property
     def has_gps(self) -> bool:
         return self.lat is not None and self.lon is not None
+
+    @property
+    def day(self) -> PartialDate | None:
+        """Date de prise de vue au jour près ; au mois ou à l'année pour l'EXIF d'une date partielle."""
+        t = self.taken
+        if t is None or not 1800 <= t.year <= 2100:
+            return None
+        if self.precise:
+            return PartialDate(year=t.year, month=t.month, day=t.day)
+        return PartialDate(year=t.year, month=t.month if t.month > 1 else None)  # `dates.parse_exif`
 
 
 def parse(meta: dict) -> Shot:

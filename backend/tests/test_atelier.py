@@ -6,6 +6,7 @@ from pydantic import ValidationError
 
 from app.atelier import Atelier, Group, InvalidFile, PartialDate, PhotoFile, PhotoState, Plan, Source, files
 from app.atelier.files import PhotoTag, photo_id, write_json_atomic
+from app.atelier.values import resolve, without_group_values
 from app.db.models import DatePrecision, TagCategory
 
 LOT = "2026-11-28 14:05"
@@ -63,9 +64,10 @@ def test_group_path_and_file_names():
 def test_group_label_normalized():
     assert group(label="  Plage   de  Carnac ").label == "Plage de Carnac"
     assert group(place="  ").place is None
+    assert group(label="  ").label is None
 
 
-@pytest.mark.parametrize("label", ["", "  ", "a/b", "a\\b", "..", "Noël.", "a:b", "x" * 81])
+@pytest.mark.parametrize("label", ["a/b", "a\\b", "..", "Noël.", "a:b", "x" * 81])
 def test_group_label_invalid(label):
     with pytest.raises(ValidationError):
         group(label=label)
@@ -89,7 +91,7 @@ def test_plan_rules():
     with pytest.raises(ValidationError, match="double"):
         group(photos=[a, a])
     with pytest.raises(ValidationError, match="version"):
-        Plan(version=2)
+        Plan(version=3)
 
 
 # --- fichiers ---
@@ -173,12 +175,19 @@ def test_photo_lookup_is_confined(atelier, tmp_path):
 
 
 def test_effective_date_and_place():
+    def effective(data):
+        v = resolve(data, g)
+        return v.date, v.place
+
     g = group(place="Carnac")
-    assert PhotoFile().effective(g) == (g.date, "Carnac")
+    assert effective(PhotoFile()) == (g.date, "Carnac")
     own = PhotoFile(date=PartialDate(year=1988), place="Vannes")
-    assert own.effective(g) == (PartialDate(year=1988), "Vannes")
-    same = PhotoFile(date=PartialDate(year=1987, month=7), place="Carnac").without_group_values(g)
-    assert same.date is None and same.place is None
+    assert effective(own) == (PartialDate(year=1988), "Vannes")
+    same = PhotoFile(date=PartialDate(year=1987, month=7), place="Carnac")
+    out = without_group_values(same, g, "erase")
+    assert out.date is None and out.place is None
+    # EXIF gardé : la date du groupe n'écraserait pas celle de la photo, la saisie n'est donc pas une répétition.
+    assert without_group_values(same, g, "keep").date == g.date
 
 
 def test_plan_read_write_update(atelier):
@@ -204,7 +213,7 @@ def test_plan_read_write_update(atelier):
 
 
 def test_invalid_plan_is_never_overwritten(atelier):
-    atelier.plan_file.write_text('{"version": 1, "groups": [{"label": "sans date"}]}')
+    atelier.plan_file.write_text('{"version": 1, "groups": [{"label": "sans date", "date": "1987"}]}')
     with pytest.raises(InvalidFile, match="groups.0.date"):
         atelier.read_plan()
     with pytest.raises(InvalidFile):

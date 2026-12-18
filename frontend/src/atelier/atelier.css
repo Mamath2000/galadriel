@@ -151,7 +151,9 @@ kbd { font-family: ui-monospace, Menlo, monospace; font-size: 11px; padding: 1px
   border-left: 1px solid var(--line); background: var(--surface);
   position: sticky; top: 61px; align-self: flex-start; max-height: calc(100vh - 61px); overflow-y: auto;
 }
-.at-seg label { padding: 0 12px; flex: none; }
+.at-seg label { padding: 0 12px; flex: none; white-space: nowrap; }
+.at-check { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; cursor: pointer; }
+.at-check input { flex: none; margin: 1px 0 0; accent-color: var(--accent); }
 .at-field { display: flex; flex-direction: column; gap: 5px; font-size: 11px; color: var(--muted); }
 .at-field .at-input { width: 100%; }
 .at-input.strong { font-weight: 600; }
