@@ -56,13 +56,20 @@ la boîte d'arrivée reste une simple zone de dépôt.
   (DNG, NEF, CR2, ARW) dont toutes les données référencées sont présentes dans le fichier.
 - **Syncthing** : le dossier doit être en « Envoi seul » sur le téléphone et « Réception seule » sur le serveur, sinon
   déplacer les fichiers hors de la boîte d'arrivée les supprimerait du téléphone.
+- **En tâche de fond, avec sa progression** (homelab#475) : vérification des images (celles de ce lot seulement),
+  déplacement, lecture des dates de prise de vue (lot `phone`), puis préparation des **miniatures**, plusieurs à la fois.
+  Le lot est dans l'atelier, et le compte rendu affiché, dès la fin des dates ; les miniatures se font ensuite (une
+  vignette demandée avant est faite à la demande). L'avancement est en mémoire, propre à l'instance : il se retrouve en
+  revenant sur l'écran Lots (30 min après la fin), et un redémarrage ne perd rien (les vignettes manquantes se refont à
+  la demande). Un même lot ne s'ouvre pas deux fois à la fois.
 
 API :
 
 | Route | Rôle |
 |---|---|
 | `GET /api/atelier/inbox` | Lots à ouvrir : `id`, `name` (`null` = racine), `photos`, `files`, `pending` (nom, raison), `unsupported`, `subfolders` |
-| `POST /api/atelier/inbox/{id}/open` | Ouvre le lot : `lot`, `merged`, `moved`, `photos`, `renamed`, et ce qui reste (`pending`…) ; `404` lot introuvable, `409` rien à ouvrir |
+| `POST /api/atelier/inbox/{id}/open` | Lance l'ouverture : `202` et la tâche (ci-dessous) ; `404` lot introuvable, `409` rien à ouvrir ou ouverture déjà en cours |
+| `GET /api/atelier/jobs` | Ouvertures en cours et récentes : `id`, `lot`, `name`, `phase` (`waiting`, `check`, `move`, `dates`, `thumbs`, `done`, `error`), `done` / `total` de l'étape, `result` (compte rendu : `lot`, `merged`, `moved`, `photos`, `renamed`, et ce qui reste, `pending`…), `atelier_lot`, `error`, `failed` (vignettes impossibles), `running` |
 
 ## Lots et photos (API)
 
@@ -94,7 +101,7 @@ Onglet **Atelier** de la barre du haut. Le parcours se fait en cinq étapes, rap
 ```
 
 **1. Lots** (`#/atelier`) : on y choisit le lot à traiter. Les lots arrivés dans la boîte d'arrivée (rafraîchis
-toutes les 15 s) avec **Ouvrir** et le compte rendu de l'ouverture (photos ouvertes, fichiers renommés, laissés ou non
+toutes les 15 s) avec **Ouvrir**, la barre de progression de l'ouverture, et son compte rendu (photos ouvertes, fichiers renommés, laissés ou non
 pris en charge) ; puis les lots de l'atelier avec leur avancement (validées, mises de côté) et un seul bouton,
 **Traiter le lot**, qui reprend là où on s'est arrêté : Trier si aucune photo n'est encore validée, Retoucher à la
 première photo à valider, Regrouper quand tout est validé. Tout est enregistré au fil de l'eau : revenir aux lots
@@ -110,7 +117,8 @@ laisse le lot en l'état, on le reprend plus tard.
   reprendre. Les photos mises de côté ne sont pas exportées ; elles partent à l'archive à l'exécution du plan.
 - **⤢** : agrandir (← → pour naviguer, R / Maj+R pour tourner, X pour mettre de côté, Échap pour fermer), avec
   aussi **⇆** / **⇅** pour retourner la photo (miroir horizontal / vertical).
-- Taille des vignettes réglable (gardée dans le navigateur) ; chaque changement est enregistré aussitôt.
+- Taille des vignettes réglable (gardée dans le navigateur) ; chaque changement est enregistré aussitôt. Tant que les
+  miniatures d'un lot qu'on vient d'ouvrir se préparent, leur barre de progression s'affiche à côté.
 
 | Raccourci (photo sélectionnée) | Action |
 |---|---|
@@ -130,7 +138,8 @@ description, tags, fichier et développement du RAW), avec **Mettre de côté** 
 - **Date, lieu et position** : ceux du groupe tant qu'on n'en donne pas d'autres ; **Enregistrer pour cette photo** leur
   donne les siens (date à l'année, au mois ou au jour ; latitude et longitude, reprises du lieu choisi dans GeoNames ou
   saisies), **Reprendre ceux du groupe** les efface.
-- **Cadre** : à proportion fixe par défaut, **3:2** (puis 4:3, 1:1, 16:9), ou **Libre** (4 coins déplaçables à la
+- **Cadre** : à proportion fixe par défaut, **Origine** (la proportion du fichier lui-même, homelab#478 ; puis 3:2,
+  4:3, 1:1, 16:9), ou **Libre** (4 coins déplaçables à la
   souris, au doigt ou au clavier ; flèches, Maj : pas plus grand). Cadre fixe : glisser pour le déplacer, un coin pour
   le redimensionner depuis le coin opposé, **molette** pour l'agrandir ou le réduire autour de son centre, sans
   déformation. **Maj + molette** fait tourner le cadre (fixe ou libre) autour de son centre, 0,5° par cran, pour
@@ -211,12 +220,22 @@ gardée dans `plan.json` (`kinds`, `scans` si absente) ; elle ne touche à aucun
 | Date écrite | celle du groupe (précision tirée des `xx`) | celle de la prise de vue (EXIF) ; celle du groupe seulement si la photo n'en a pas ; une date propre à la photo prime |
 | GPS écrit | celui du lieu du groupe ou de la photo | **celui de la photo** s'il existe ; sinon celui du lieu du groupe |
 | Ordre du lot | celui qu'on choisit à l'étape Trier | **par date de prise de vue** à l'ouverture (sans date : à la fin, par nom) ; « Ordre par date » le refait |
-| Recadrage | bords détectés, cadre placé dedans | **photo entière** : pas de détection ; on recadre à la main |
+| Recadrage | bords détectés, cadre placé dedans | **photo entière**, cadre **Origine** : pas de détection ; on le réduit et le déplace sans le déformer |
+| Date et lieu à l'étape Retoucher | saisis directement | **EXIF en lecture seule** (prise de vue, GPS, appareil, dimensions) ; **Modifier** ouvre la saisie |
 | Fichier exporté | image rendue (JPEG qualité 95) | JPEG ni recadré ni en noir et blanc : **copié tel quel, sans ré-encodage** ; sinon image rendue, EXIF d'origine recopié |
 
 - **Rotation et miroir sans perte** : sur une photo copiée, le sens corrigé est écrit dans l'**orientation EXIF** (en tenant
   compte de celle de la prise de vue), les pixels ne changent pas. Une photo recadrée, en noir et blanc, ou tirée d'un RAW est
   rendue : son EXIF est recopié avec l'orientation remise à 1 (la taille d'origine, devenue fausse, n'est pas recopiée).
+- **EXIF en lecture seule** (homelab#477) : Retoucher montre la prise de vue, la position GPS (avec sa carte), l'appareil
+  et les dimensions. **Modifier** ouvre la saisie de la date et du lieu, partant de l'EXIF : enregistrées, elles
+  **remplacent l'EXIF à l'export** ; des coordonnées saisies remplacent le GPS de la photo (un lieu sans coordonnées le
+  garde). **Remettre l'EXIF** efface la saisie. « Reprendre de la précédente » n'y reprend que les tags.
+- **Vue par date** (homelab#476) : dans Trier et Regrouper, les photos sont rangées sous des intertitres **année ›
+  mois › jour**, repliables, et « Sans date ». L'intertitre suit l'ordre du lot : une photo déplacée à la main prend son
+  propre intertitre au lieu d'être remise dans son jour. Dans Regrouper, **Sélectionner** sur un intertitre choisit les
+  photos du jour, du mois ou de l'année ; dans le bandeau de Retoucher, des repères marquent le changement de jour.
+  Affichage seulement : rien n'est créé ni regroupé.
 - **Regrouper** propose la **date des prises de vue** des photos choisies (le jour si elles sont du même jour, sinon le
   mois, sinon l'année) : un bouton remplit le groupe.
 - **Récapitulatif d'export** : chaque photo dit si son EXIF est gardé et si le fichier est copié ou ré-encodé.
@@ -228,7 +247,7 @@ gardée dans `plan.json` (`kinds`, `scans` si absente) ; elle ne touche à aucun
 | `POST /api/atelier/inbox/{id}/open` | corps facultatif `{"kind": "scans" \| "phone"}` ; `phone` ordonne le lot par date de prise de vue |
 | `PUT /api/atelier/lots/{id}/kind` | change la nature du lot |
 | `POST /api/atelier/lots/{id}/sort-by-date` | remet le lot dans l'ordre de prise de vue |
-| photos et lots | `kind` ; `taken` (date et heure EXIF) et `gps` pour les lots `phone` |
+| photos et lots | `kind` ; `taken` (date et heure EXIF), `gps`, et `exif` (`lat`, `lon`, `camera`, `width`, `height`) pour les lots `phone` |
 
 ## Développer un RAW
 
@@ -275,7 +294,7 @@ enchaîner sans attendre le développement d'un RAW (une à deux secondes).
 | `version` | Version du format (1) |
 | `state` | `todo` (à vérifier), `checked` (vérifiée), `discarded` (écartée) |
 | `corners` | Coins normalisés (0..1) dans le repère de l'original, HG HD BD BG ; `null` = image entière |
-| `crop_ratio` | `null` = coins libres ; proportion verrouillée parmi `1:1`, `4:3`, `3:2`, `16:9` |
+| `crop_ratio` | `null` = coins libres ; proportion verrouillée parmi `orig` (celle du fichier), `1:1`, `4:3`, `3:2`, `16:9` |
 | `rotate` | 0, 90, 180 ou 270, appliquée après le recadrage |
 | `flip` | Miroir horizontal, appliqué après la rotation ; le miroir vertical est enregistré comme miroir + 180° |
 | `detect_mode` | Détection des bords : `auto`, `paper` (tirage), `slide` (diapositive) |
