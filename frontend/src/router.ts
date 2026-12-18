@@ -23,8 +23,8 @@ export type Route =
   | { name: "account" } // mon compte : mot de passe, sessions
   | { name: "settings"; section: SettingsSection } // paramètres de l'instance (propriétaire)
   | { name: "atelier" }
-  | { name: "atelier-lot"; id: string } // trier : mosaïque du lot (sens, ordre, mise de côté)
-  | { name: "atelier-edit"; id: string; n?: number } // retoucher, n : rang de la photo dans le lot (0, 1…)
+  | { name: "atelier-lot"; id: string; group?: string } // trier et grouper ; group : groupe affiché
+  | { name: "atelier-edit"; id: string; group?: string; n?: number } // retoucher un groupe (à choisir s'il manque) ; n : rang de la photo dans le groupe (0, 1…)
   | { name: "atelier-group" } // regrouper
   | { name: "atelier-review"; id: string } // revoir un groupe
   | { name: "atelier-export"; group?: string }; // exécuter le plan (un groupe, ou tous les groupes prêts)
@@ -38,7 +38,7 @@ const isShareId = (v?: string): v is string => !!v && /^[0-9a-f]{16}$/.test(v);
 
 export function parse(hash: string): Route {
   const [path, query = ""] = hash.replace(/^#\/?/, "").split("?");
-  const [head, a, b] = path.split("/");
+  const [head, a, b, c] = path.split("/");
   const num = (v?: string) => (v && /^\d+$/.test(v) ? Number(v) : undefined);
   switch (head) {
     case "explorer": {
@@ -92,8 +92,11 @@ export function parse(hash: string): Route {
       return id ? { name: "album", id } : { name: "albums" };
     }
     case "atelier": {
-      if (a === "lot" && b && /^[0-9a-f]{16}$/.test(b)) return { name: "atelier-lot", id: b };
-      if (a === "retoucher" && b && /^[0-9a-f]{16}$/.test(b)) return { name: "atelier-edit", id: b, n: num(new URLSearchParams(query).get("n") ?? undefined) };
+      if ((a === "lot" || a === "retoucher") && b && /^[0-9a-f]{16}$/.test(b)) {
+        const group = c && /^[0-9a-z]{6,32}$/.test(c) ? c : undefined;
+        if (a === "lot") return { name: "atelier-lot", id: b, group };
+        return { name: "atelier-edit", id: b, group, n: group ? num(new URLSearchParams(query).get("n") ?? undefined) : undefined };
+      }
       if (a === "regrouper") return { name: "atelier-group" };
       if (a === "groupe" && b && /^[0-9a-z]{6,32}$/.test(b)) return { name: "atelier-review", id: b };
       if (a === "exporter") return { name: "atelier-export", group: b && /^[0-9a-z]{6,32}$/.test(b) ? b : undefined };
@@ -151,9 +154,9 @@ export function href(r: Route): string {
     case "atelier":
       return "#/atelier";
     case "atelier-lot":
-      return `#/atelier/lot/${r.id}`;
+      return `#/atelier/lot/${r.id}${r.group ? `/${r.group}` : ""}`;
     case "atelier-edit":
-      return `#/atelier/retoucher/${r.id}${r.n !== undefined ? `?n=${r.n}` : ""}`;
+      return `#/atelier/retoucher/${r.id}${r.group ? `/${r.group}${r.n !== undefined ? `?n=${r.n}` : ""}` : ""}`;
     case "atelier-group":
       return "#/atelier/regrouper";
     case "atelier-review":

@@ -108,11 +108,14 @@ def next_rank(folder: Path, name: str) -> int:
 
 
 def blockers(plan: Plan, dates: dict[str, GroupDate]) -> dict[str, list[str]]:
-    """Ce qui empêche l'export de chaque groupe : nom ou date manquants, dossier visé aussi par un autre groupe."""
+    """Ce qui empêche l'export de chaque groupe : options jamais choisies (l'EXIF serait effacé sans l'avoir demandé),
+    nom ou date manquants, dossier visé aussi par un autre groupe."""
     out: dict[str, list[str]] = {g.id: [] for g in plan.groups}
     folders: dict[str, list[Group]] = {}
     for g in plan.groups:
         g = g.dated(dates[g.id].date)
+        if not g.options:
+            out[g.id].append("options de retouche à choisir (étape Retoucher)")
         if not g.label:
             out[g.id].append("nom manquant")
         if not g.date:
@@ -389,7 +392,7 @@ class PlanRun:
         """Ce que ferait l'exécution : groupes préparés, écartées archivées, identifiants des groupes prêts."""
         plan = self.atelier.settled_plan()  # InvalidFile si illisible
         index = self.index()
-        dates = group_dates(plan, plan.groups, index, self.shots)
+        dates = group_dates(plan.groups, index, self.shots)
         blocked = blockers(plan, dates)
         ready = [g.id for g in plan.groups if not blocked[g.id] and is_ready(g, index)]
         groups = [g.dated(dates[g.id].date) for g in self.select(plan, group_ids, set(ready))]

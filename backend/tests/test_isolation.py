@@ -100,7 +100,7 @@ def fill(app, name: str) -> dict:
     for pid in pids:
         body = {"description": mark, "place": mark, "geo": {"lat": 47.5, "lon": -3.1}, "state": "checked"}
         ok(admin.patch(f"/api/atelier/photos/{pid}", json=body))
-    group = ok(admin.post("/api/atelier/groups", json={"date": "1987", "label": mark}))
+    group = ok(admin.post("/api/atelier/groups", json={"date": "1987", "label": mark, "options": {}}))
     ok(admin.post(f"/api/atelier/groups/{group['id']}/photos", json={"ids": pids}))
     jpeg(paths.inbox / "attente" / "z.jpg", name)
     waiting = admin.get("/api/atelier/inbox").json()[0]["id"]
@@ -239,7 +239,7 @@ def bodies(w: dict) -> dict[tuple[str, str], dict]:
         ("POST", "/api/atelier/groups/{gid}/photos/remove"): {"ids": pids[:1]},
         ("PUT", "/api/atelier/groups/{gid}/order"): {"ids": pids[1:]},  # après le retrait de la première
         ("PUT", "/api/atelier/lots/{lid}/order"): {"ids": pids[::-1]},
-        ("PUT", "/api/atelier/lots/{lid}/kind"): {"kind": "phone"},
+        ("POST", "/api/atelier/groups/{gid}/start"): {"options": {}, "label": "retouche", "date": "1991"},
         ("PATCH", "/api/atelier/photos/{uid}"): {"place": "intrus", "geo": {"lat": 1.0, "lon": 1.0}},
         ("POST", "/api/atelier/photos/discard"): {"ids": pids[:1]},
         ("POST", "/api/atelier/inbox/analyze"): {},
@@ -284,6 +284,7 @@ def test_no_write_reaches_another_instance(twins, ids_of):
     # à la fin : l'exécution du plan, les suppressions (le lien d'un partage avant le partage), la session
     last = {("DELETE", "/api/account/sessions/{session_id}"): 3, ("POST", "/api/atelier/execute"): 1}
     last[("POST", "/api/atelier/photos/discard")] = 1  # après l'exécution, qui archiverait la photo mise de côté
+    last[("POST", "/api/atelier/groups/{gid}/reset")] = -1  # avant de choisir les options
     last[("POST", "/api/atelier/lots/{lid}/archive")] = 1.5  # après l'analyse, et les autres écritures du lot
     writes = sorted(
         (op for op in operations(app, B) - SKIP if op[0] != "GET"),

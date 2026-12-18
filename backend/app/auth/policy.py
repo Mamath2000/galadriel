@@ -167,6 +167,8 @@ _add(
     "/api/atelier/groups",
     "/api/atelier/groups/{gid}/photos",
     "/api/atelier/groups/{gid}/photos/remove",
+    "/api/atelier/groups/{gid}/reset",
+    "/api/atelier/groups/{gid}/start",
     "/api/atelier/inbox/analyze",
     "/api/atelier/lots/{lid}/archive",
     "/api/atelier/lots/{lid}/check",
@@ -181,7 +183,6 @@ _add(
     "PUT",
     "/api/atelier/groups/{gid}/order",
     "/api/atelier/lots/{lid}/order",
-    "/api/atelier/lots/{lid}/kind",
 )
 
 # Ce qu'un compte au mot de passe temporaire peut faire avant de le remplacer.

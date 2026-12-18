@@ -8,6 +8,7 @@ from sqlalchemy import select
 
 from app.atelier import execute
 from app.atelier.files import photo_id
+from app.atelier.groups import PRESETS
 from app.db import Database
 from app.db.models import DatePrecision, Photo
 from app.library import Scanner
@@ -18,6 +19,7 @@ from app.metadata import exiftool_available
 pytestmark = pytest.mark.skipif(not exiftool_available(), reason="exiftool absent")
 
 LOT = "2026-11-28 14:05"
+SCANS = PRESETS["scans"].model_dump()
 CORNERS = [[0.125, 0.122], [0.875, 0.122], [0.875, 0.878], [0.125, 0.878]]  # cadre de make_slide
 
 
@@ -31,7 +33,9 @@ def put(paths, lot, name, maker=make_scan, **data):
 
 
 def group(client, ids, **kw):
-    g = client.post("/api/atelier/groups", json={"date": "1987-07-xx", "label": "Vacances", **kw}).json()
+    g = client.post(
+        "/api/atelier/groups", json={"date": "1987-07-xx", "label": "Vacances", "options": SCANS, **kw}
+    ).json()
     if ids:
         r = client.post(f"/api/atelier/groups/{g['id']}/photos", json={"ids": ids})
         assert r.status_code == 200, r.text
@@ -177,7 +181,7 @@ def test_ready_groups_and_discarded(paths, client, settings):
     assert client.put(f"/api/atelier/lots/{lot_id(LOT)}/order", json={"ids": ids[::-1]}).status_code == 200
     g1 = group(client, [a])
     g2 = group(client, [b], label="Autre")
-    client.post("/api/atelier/groups", json={"date": "1990", "label": "Vide"})
+    client.post("/api/atelier/groups", json={"date": "1990", "label": "Vide", "options": SCANS})
 
     pre = client.get("/api/atelier/execute/preview").json()
     assert sorted(pre["ready"]) == sorted([g1["id"], g2["id"]])

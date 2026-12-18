@@ -5,6 +5,7 @@ import { atelier, formatGroupDate, type AtelierPhoto, type Group, type LotDetail
 import "./atelier.css";
 import { JobBar, useJobs } from "./jobs";
 import { Lightbox, rememberLot, TileImage, TileSize, useTileSize } from "./Mosaic";
+import { ResetDialog } from "./ResetDialog";
 import { useSaver } from "./saver";
 import { Steps } from "./Steps";
 
@@ -15,18 +16,23 @@ const ASIDE = "aside"; // zone « Mises de côté »
 
 /** Groupe qui contient aussi des photos d'autres lots : montré, mais modifié à l'étape Regrouper. */
 const shared = (g: Group) => g.lots > 1;
+/** Ne se modifie pas ici : plusieurs lots, ou retouche commencée (homelab#487). */
+const fixed = (g: Group) => shared(g) || g.started;
 
 /** Atelier, étape 2 : le lot groupe par groupe (homelab#486). Clic : sélectionner ; clic droit et flèches : tourner ;
- * glisser (ou les boutons du bas) : changer l'ordre, de groupe, créer un groupe, mettre de côté. */
-export function Sort({ id }: { id: string }) {
+ * glisser (ou les boutons du bas) : changer l'ordre, de groupe, créer un groupe, mettre de côté. Un groupe se nomme dans
+ * l'en-tête ou dans sa carte, où le champ s'ouvre dès sa création. */
+export function Sort({ id, group }: { id: string; group?: string }) {
   const [data, setData] = useState<LotDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [open, setOpen] = useState<string | null>(null); // groupe affiché
+  const [open, setOpen] = useState<string | null>(group ?? null); // groupe affiché
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [anchor, setAnchor] = useState<string | null>(null);
   const [drag, setDrag] = useState<string[]>([]);
   const [over, setOver] = useState<string | null>(null); // NEW, ASIDE, identifiant de groupe ou de photo, "end"
   const [zoom, setZoom] = useState<number | null>(null);
+  const [resetting, setResetting] = useState(false); // annuler la retouche du groupe affiché ?
+  const [naming, setNaming] = useState<{ gid: string; at: "head" | "card" } | null>(null); // groupe en train d'être nommé
   const [version, setVersion] = useState(0);
   const [size, setSize] = useTileSize();
   const thumbs = useJobs().find((j) => j.atelier_lots.includes(id) && j.running); // miniatures en préparation (#475)
@@ -46,6 +52,8 @@ export function Sort({ id }: { id: string }) {
   const chain = useRef<Promise<void>>(Promise.resolve());
   const real = useRef(new Map<string, string>()); // groupe créé à l'écran → identifiant donné par le serveur
   const rid = (gid: string) => real.current.get(gid) ?? gid;
+  /** Clé stable d'un groupe : la même avant et après la réponse du serveur, pour ne pas perdre un nom en cours de saisie. */
+  const keyOf = (gid: string) => [...real.current].find(([, v]) => v === gid)?.[0] ?? gid;
 
   const { flush } = saver;
   const sync = useCallback(async () => {
@@ -84,8 +92,8 @@ export function Sort({ id }: { id: string }) {
 
   const byId = useMemo(() => new Map(data?.photos.map((p) => [p.id, p])), [data]);
   const groups = data?.groups ?? [];
-  const cur = groups.find((g) => g.id === open) ?? groups.find((g) => open && g.id === rid(open)) ?? groups.find((g) => !shared(g)) ?? groups[0];
-  const locked = !!cur && shared(cur);
+  const cur = groups.find((g) => g.id === open) ?? groups.find((g) => open && g.id === rid(open)) ?? groups.find((g) => !fixed(g)) ?? groups[0];
+  const locked = !!cur && fixed(cur);
   const shown = (cur?.photos ?? []).map((x) => byId.get(x)).filter((p): p is AtelierPhoto => !!p); // celles du lot
   const aside = data?.photos.filter((p) => p.state === "discarded") ?? [];
   const picked = shown.filter((p) => selected.has(p.id)).map((p) => p.id); // dans l'ordre du groupe
@@ -116,7 +124,7 @@ export function Sort({ id }: { id: string }) {
   const place = (wanted: string[], target: string, before: string | null = null) => {
     const ids = usable(wanted);
     const to = groups.find((g) => g.id === target);
-    if (!data || !ids.length || (to && shared(to)) || (before && ids.includes(before))) return;
+    if (!data || !ids.length || (to && fixed(to)) || (before && ids.includes(before))) return;
     const moving = new Set(ids);
     const rest = to ? to.photos.filter((x) => !moving.has(x)) : [];
     const at = before ? rest.indexOf(before) : -1;
@@ -125,7 +133,10 @@ export function Sort({ id }: { id: string }) {
 
     const fresh = `${NEW}-${seq.current}`;
     let list = groups.map((g) => (g === to ? { ...g, photos: next } : { ...g, photos: g.photos.filter((x) => !moving.has(x)) }));
-    if (target === NEW) list.push({ ...BLANK, id: fresh, photos: ids });
+    if (target === NEW) {
+      list.push({ ...BLANK, id: fresh, photos: ids });
+      setNaming({ gid: fresh, at: "card" });
+    }
     list = list.filter((g) => g.photos.length > 0);
     const state = (p: AtelierPhoto) => (target === ASIDE ? "discarded" : p.state === "discarded" ? "todo" : p.state);
     setData({ ...data, groups: list, photos: data.photos.map((p) => (moving.has(p.id) ? { ...p, state: state(p) } : p)) });
@@ -143,9 +154,23 @@ export function Sort({ id }: { id: string }) {
       });
     }
   };
-  /** Reprend une photo mise de côté dans le groupe affiché ; s'il ne se modifie pas ici, au groupe de départ du lot. */
+  /** Nomme un groupe ; nom vide : nom provisoire. */
+  const rename = (g: Group, text: string) => {
+    setNaming(null);
+    const label = text.trim().replace(/\s+/g, " ") || null;
+    if (label === g.label) return;
+    const name = label ? (g.date ? `${g.date} - ${label}` : label) : g.name; // le serveur donne le nom provisoire
+    setData((d) => d && { ...d, groups: d.groups.map((x) => (x.id === g.id ? { ...x, label, name } : x)) });
+    run(async () => {
+      const gid = rid(g.id);
+      if (!gid.startsWith(NEW)) await atelier.editGroup(gid, { label }); // sinon, sa création a échoué
+    });
+  };
+  const isNaming = (g: Group, at: "head" | "card") => naming?.at === at && keyOf(naming.gid) === keyOf(g.id);
+  /** Reprend une photo mise de côté dans le groupe affiché ; s'il ne se modifie pas ici, au groupe de départ du lot, ou
+   * dans un nouveau groupe si sa retouche a commencé. */
   const takeBack = (pid: string) => {
-    if (cur && !locked) return place([pid], cur.id);
+    if (cur) return place([pid], locked ? (groups.find((g) => g.start && !fixed(g))?.id ?? NEW) : cur.id);
     if (byId.get(pid)?.error) return;
     put(pid, { state: "todo" });
     run(() => atelier.patch(pid, { state: "todo" }));
@@ -188,7 +213,7 @@ export function Sort({ id }: { id: string }) {
   /** Les flèches et X valent pour toute la sélection, ou pour la photo qui a le focus si elle n'en fait pas partie. */
   const onKey = (e: KeyboardEvent) => {
     const el = e.target as HTMLElement;
-    if (zoom !== null || el.closest("input, textarea, select")) return;
+    if (zoom !== null || resetting || el.closest("input, textarea, select")) return;
     const k = e.key;
     if (e.ctrlKey || e.metaKey) {
       if (k.toLowerCase() !== "a" || e.altKey || e.shiftKey || locked) return;
@@ -251,23 +276,13 @@ export function Sort({ id }: { id: string }) {
     },
   });
 
-  /** Retoucher s'ouvre à la première photo à valider du groupe, une fois tout enregistré : son rang est relu. */
-  const retouch = (g: Group, photos: AtelierPhoto[]) => {
-    const mine = g.photos.map((x) => photos.find((p) => p.id === x)).filter((p): p is AtelierPhoto => !!p);
-    return href({ name: "atelier-edit", id, n: (mine.find((p) => p.state === "todo") ?? mine[0])?.rank ?? 0 });
-  };
+  /** Retoucher s'ouvre une fois tout enregistré : le groupe y est relu. */
   const goRetouch = async (e: React.MouseEvent) => {
     if (e.ctrlKey || e.metaKey || e.shiftKey || !cur) return;
     e.preventDefault();
     await chain.current;
     await saver.flush();
-    try {
-      const r = await atelier.lot(id);
-      const g = r.groups.find((x) => x.id === rid(cur.id));
-      location.hash = g ? retouch(g, r.photos) : href({ name: "atelier-edit", id });
-    } catch (err) {
-      setError((err as Error).message);
-    }
+    location.hash = href({ name: "atelier-edit", id, group: rid(cur.id) });
   };
 
   if (!data) return <><Steps current="sort" lotId={id} />{error && <main className="page"><p className="error">{error}</p></main>}</>;
@@ -314,7 +329,7 @@ export function Sort({ id }: { id: string }) {
   };
 
   const total = groups.reduce((n, g) => n + g.photos.filter((x) => byId.has(x)).length, 0);
-  const others = groups.filter((g) => g !== cur && !shared(g));
+  const others = groups.filter((g) => g !== cur && !fixed(g));
   return (
     <>
       <Steps current="sort" lotId={id} version={version} />
@@ -324,8 +339,15 @@ export function Sort({ id }: { id: string }) {
             <a className="btn small" href={href({ name: "atelier" })}>← Lots</a>
             <div className="at-vtitle">
               <span className="at-sort-name">
-                {cur ? cur.name : data.lot.name}
-                {cur && !cur.label && <span className="at-temp">nom provisoire</span>}
+                {cur && isNaming(cur, "head") ? (
+                  <NameField key={keyOf(cur.id)} group={cur} onSave={(v) => rename(cur, v)} onCancel={() => setNaming(null)} />
+                ) : (
+                  <>
+                    {cur ? cur.name : data.lot.name}
+                    {cur && !cur.label && <span className="at-temp">nom provisoire</span>}
+                    {cur && !locked && <button className="btn small" onClick={() => setNaming({ gid: cur.id, at: "head" })}>{cur.label ? "Renommer" : "Nommer"}</button>}
+                  </>
+                )}
               </span>
               <span className="at-meta">
                 {cur
@@ -336,10 +358,16 @@ export function Sort({ id }: { id: string }) {
             {saver.label && <span className={`at-save${saver.status === "error" ? " error" : ""}`} role="status">{saver.label}</span>}
             {thumbs && <JobBar job={thumbs} />}
             <TileSize size={size} onChange={setSize} />
-            {cur && <a className="btn primary" href={retouch(cur, data.photos)} onClick={goRetouch}>Retoucher ce groupe →</a>}
+            {cur && <a className="btn primary" href={href({ name: "atelier-edit", id, group: rid(cur.id) })} onClick={goRetouch}>{cur.started ? (cur.unchecked ? "Continuer la retouche →" : "Revoir la retouche →") : "Retoucher ce groupe →"}</a>}
           </header>
           {error && <p className="error at-sort-note">{error}</p>}
-          {locked && (
+          {cur?.started && !shared(cur) && (
+            <p className="at-inbox at-sort-note">
+              <span className="at-grow">La retouche de ce groupe a commencé : il ne se modifie plus ici.</span>
+              <button className="btn small" onClick={() => setResetting(true)}>Annuler la retouche…</button>
+            </p>
+          )}
+          {cur && shared(cur) && (
             <p className="at-inbox at-sort-note">
               <span className="at-grow">Ce groupe contient aussi des photos d'autres lots : il ne se modifie pas ici.</span>
               <a className="btn small" href={href({ name: "atelier-group" })}>Regrouper</a>
@@ -400,22 +428,46 @@ export function Sort({ id }: { id: string }) {
           {groups.map((g) => {
             const mine = g.photos.map((x) => byId.get(x)).filter((p): p is AtelierPhoto => !!p);
             const done = mine.filter((p) => p.state === "checked").length;
+            const editing = isNaming(g, "card");
+            const minis = <span className="at-gcard-thumbs">{mine.slice(0, 4).map((p) => <span key={p.id}><TileImage photo={p} /></span>)}</span>;
+            const infos = (
+              <>
+                <span className="at-meta">{nPhotos(mine.length)}{g.started && " · en retouche"}{done > 0 && ` · ${fmt(done)} validée(s)`}{shared(g) && ` · ${g.lots} lots`}</span>
+                <span className="at-meta">{g.date ? formatGroupDate(g.date) : "sans date"}</span>
+              </>
+            );
             return (
-              <button
-                key={g.id}
-                className={`at-gcard${g === cur ? " on" : ""}${over === g.id ? " drop" : ""}`}
-                aria-pressed={g === cur}
-                title={shared(g) ? "Contient aussi des photos d'autres lots : se modifie à l'étape Regrouper" : undefined}
-                onClick={() => show(g.id)}
-                {...zone(g.id, (ids) => place(ids, g.id), !shared(g))}
-              >
-                <span className="at-gcard-thumbs">{mine.slice(0, 4).map((p) => <span key={p.id}><TileImage photo={p} /></span>)}</span>
-                <span className="at-gcard-text">
-                  <span className="at-name">{g.name}</span>
-                  <span className="at-meta">{nPhotos(mine.length)}{done > 0 && ` · ${fmt(done)} validée(s)`}{shared(g) && ` · ${g.lots} lots`}</span>
-                  <span className="at-meta">{g.date ? formatGroupDate(g.date) : "sans date"}</span>
-                </span>
-              </button>
+              <div key={keyOf(g.id)} className="at-gcard-box" {...zone(g.id, (ids) => place(ids, g.id), !fixed(g))}>
+                {editing ? (
+                  <div className={`at-gcard${g === cur ? " on" : ""}${over === g.id ? " drop" : ""}`}>
+                    {minis}
+                    <span className="at-gcard-text">
+                      <NameField group={g} onSave={(v) => rename(g, v)} onCancel={() => setNaming(null)} />
+                      {infos}
+                    </span>
+                  </div>
+                ) : (
+                  <button
+                    className={`at-gcard${g === cur ? " on" : ""}${over === g.id ? " drop" : ""}${fixed(g) ? "" : " named"}`}
+                    aria-pressed={g === cur}
+                    title={shared(g) ? "Contient aussi des photos d'autres lots : se modifie à l'étape Regrouper" : g.started ? "Retouche commencée : ne se modifie plus ici" : undefined}
+                    onClick={() => show(g.id)}
+                  >
+                    {minis}
+                    <span className="at-gcard-text">
+                      <span className="at-name" title={g.name}>{g.name}</span>
+                      {infos}
+                    </span>
+                  </button>
+                )}
+                {!editing && !fixed(g) && (
+                  <button className="at-gcard-edit" aria-label={`${g.label ? "Renommer" : "Nommer"} le groupe ${g.name}`} title={g.label ? "Renommer" : "Nommer"} onClick={() => setNaming({ gid: g.id, at: "card" })}>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M4 20l1-4L16.5 4.5l3 3L8 19z" />
+                    </svg>
+                  </button>
+                )}
+              </div>
             );
           })}
           <section className={`at-sort-aside${over === ASIDE ? " drop" : ""}`} aria-label="Photos mises de côté" {...zone(ASIDE, (ids) => place(ids, ASIDE))}>
@@ -451,6 +503,17 @@ export function Sort({ id }: { id: string }) {
         </aside>
       </div>
 
+      {resetting && cur && (
+        <ResetDialog
+          name={cur.name}
+          checked={shown.filter((p) => p.state === "checked").length}
+          onClose={() => setResetting(false)}
+          onConfirm={() => {
+            setResetting(false);
+            run(() => atelier.resetGroup(rid(cur.id)));
+          }}
+        />
+      )}
       {zoom !== null && shown.length > 0 && (
         <Lightbox
           list={shown}
@@ -479,10 +542,40 @@ export function Sort({ id }: { id: string }) {
   );
 }
 
+/** Nom d'un groupe : Entrée ou clic ailleurs enregistre, Échap annule. */
+function NameField(p: { group: Group; onSave: (text: string) => void; onCancel: () => void }) {
+  const [text, setText] = useState(p.group.label ?? "");
+  const closed = useRef(false); // Entrée puis la perte du focus : une seule fois
+  const close = (fn: () => void) => {
+    if (closed.current) return;
+    closed.current = true;
+    fn();
+  };
+  return (
+    <input
+      className="at-input strong at-sort-naming"
+      aria-label="Nom du groupe"
+      placeholder={p.group.label ? "Nom du groupe" : `${p.group.name} (provisoire)`}
+      maxLength={80}
+      autoFocus
+      value={text}
+      onFocus={(e) => e.target.select()}
+      onChange={(e) => setText(e.target.value)}
+      onBlur={() => close(() => p.onSave(text))}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" && !e.nativeEvent.isComposing) close(() => p.onSave(text));
+        else if (e.key === "Escape") close(p.onCancel);
+        else return;
+        e.preventDefault();
+      }}
+    />
+  );
+}
+
 /** Groupe tout juste créé, en attendant la réponse du serveur. */
 const BLANK: Group = {
   id: NEW, name: "Nouveau groupe", path: null, start: false, date: null, date_origin: null, label: null, options: null, place: null, geo: null,
-  tags: [], photos: [], missing: [], unchecked: 0, lots: 1, exists: false, first: 1, blocked: [],
+  tags: [], photos: [], missing: [], started: false, unchecked: 0, lots: 1, exists: false, first: 1, blocked: [],
 };
 
 const dateOf = (g: Group) =>

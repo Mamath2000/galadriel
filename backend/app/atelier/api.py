@@ -28,12 +28,12 @@ from ..images import DETECT_MODES, RAW_EXTS, detect_corners, rotate_image, warp_
 from ..metadata import exiftool_available
 from .execute import Busy, PlanRun, Prepared, blockers, next_rank
 from .files import CropRatio, InvalidFile, PhotoEntry, PhotoFile, PhotoState, PhotoTag, Source, normalize_raw
-from .groups import PRESETS, Geo, Group, PartialDate, Plan, RetouchOptions
+from .groups import Geo, Group, PartialDate, Plan, RetouchOptions
 from .inbox import Inbox, lot_id, raw_pairs
 from .jobs import Job, Jobs
 from .previews import Previews, sneak_peek
 from .shots import Shot, source_of
-from .values import GroupDate, exif_mode, group_dates, moved, without_group_values
+from .values import GroupDate, exif_mode, group_dates, moved, started, unstarted, without_group_values
 
 NO_CACHE = {"Cache-Control": "no-cache"}  # revalidé à chaque affichage (ETag) : une source remplacée se voit
 # URL versionnée (`?v=`, `PhotoEntry.version`) : le navigateur garde la vignette sans redemander (homelab#479).
@@ -67,12 +67,6 @@ class PhotoPatch(BaseModel):
     geo: Geo | None = None  # coordonnées du lieu ; un lieu envoyé sans elles n'en a pas
 
 
-class KindBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    kind: Literal["scans", "phone"]
-
-
 NULLABLE = {"corners", "crop_ratio", "source", "description", "date", "place", "geo"}
 
 
@@ -93,6 +87,13 @@ class GroupBody(BaseModel):
 class NewGroupBody(GroupBody):
     photos: list[str] = Field([], max_length=5000)  # identifiants : le groupe est créé avec elles
     keep: bool = True  # voir `MoveBody`
+
+
+class StartBody(GroupBody):
+    """Début de la retouche d'un groupe : ses options, et les valeurs qu'on lui donne (champs absents : inchangés)."""
+
+    options: RetouchOptions
+    preset: Literal["phone", "scans"] | None = None  # dernier préréglage choisi, proposé aux autres groupes du lot
 
 
 class PhotoIds(BaseModel):
@@ -190,8 +191,7 @@ def _lot_out(name: str, photos: list[PhotoEntry], plan: Plan) -> dict:
     return {
         "id": lot_id(name),
         "name": name,
-        "kind": plan.presets.get(name, "scans"),
-        "kind_chosen": name in plan.presets,  # sinon le profil est demandé à l'ouverture du lot (homelab#481)
+        "preset": plan.presets.get(name),  # dernier préréglage choisi, proposé à la retouche du groupe suivant
         "total": len(photos),
         "checked": states[PhotoState.CHECKED],
         "discarded": states[PhotoState.DISCARDED],
@@ -202,6 +202,11 @@ def _lot_out(name: str, photos: list[PhotoEntry], plan: Plan) -> dict:
         "errors": sum(p.error is not None for p in photos),
         "cover": [{"id": p.id, "v": p.version} for p in photos[:4]],
     }
+
+
+def _started(g: Group, photos: list[PhotoEntry]) -> bool:
+    """Retouche commencée (homelab#487) : options choisies et au moins une photo validée."""
+    return g.options is not None and any(e.data.state == PhotoState.CHECKED for e in photos)
 
 
 def _group_out(g: Group, entries: dict[str, PhotoEntry], library: Path, when: GroupDate, blocked: list[str]) -> dict:
@@ -223,6 +228,7 @@ def _group_out(g: Group, entries: dict[str, PhotoEntry], library: Path, when: Gr
         "tags": _tags(g.tags),
         "photos": [e.id for e in present],  # dans l'ordre d'export
         "missing": [k for k in g.photos if k not in entries],  # clés sans image (fichier retiré à la main)
+        "started": _started(g, present),  # retouche commencée : ne se modifie plus dans Trier
         "unchecked": sum(e.data.state != PhotoState.CHECKED for e in present),
         "lots": len({e.lot for e in present}),
         "exists": folder is not None and folder.is_dir(),  # dossier déjà dans la bibliothèque
@@ -326,7 +332,7 @@ def create_router(
         return shots.get([e for e in entries if exif_mode(p, e) == "keep" and not e.error], progress)
 
     def dates_of(p: Plan, index: dict[str, PhotoEntry], groups: list[Group] | None = None) -> dict[str, GroupDate]:
-        return group_dates(p, p.groups if groups is None else groups, index, shots)
+        return group_dates(p.groups if groups is None else groups, index, shots)
 
     def photo_out(e: PhotoEntry) -> dict:
         """Une photo seule, avec son rang et la date de son groupe, lus dans le plan à jour."""
@@ -342,8 +348,7 @@ def create_router(
     def sort_by_date(name: str, progress: Callable[[int, int], None] | None = None) -> None:
         """Ordre du lot par date de prise de vue ; les photos sans date à la fin, par nom."""
         photos = atelier.photos(name)
-        p = plan()[0]
-        taken = shot_map(photos, p, progress)
+        taken = shots.get([e for e in photos if not e.error], progress)
 
         def key(e: PhotoEntry) -> tuple[bool, datetime, str]:
             when = taken[e.id].taken if e.id in taken else None
@@ -388,7 +393,7 @@ def create_router(
                 stems = [k.split("/", 1)[1] for k in g.photos if k.startswith(f"{name}/")]
                 target = g
                 if any(photos[s].data.state == PhotoState.CHECKED for s in stems if s in photos):
-                    target = Group(options=g.options)
+                    target = Group()
                     pl.groups.append(target)
                 pl.insert(target, name, added, list(photos))
 
@@ -420,7 +425,7 @@ def create_router(
         analyse tourne déjà.
 
         Chaque photo va dans le lot de son mois de prise de vue et de son dossier ; les nouvelles s'insèrent à leur
-        date dans l'ordre du lot, sans le retrier (homelab#480). Le profil d'un nouveau lot reste à choisir.
+        date dans l'ordre du lot, sans le retrier (homelab#480).
         """
         if not any(lot.ready and not lot.error for lot in inbox.lots()):
             raise HTTPException(409, "rien à analyser : fichiers en cours de réception ou boîte d'arrivée vide")
@@ -505,34 +510,6 @@ def create_router(
         change(lambda pl: pl.set_lot_order(name, stems))
         return atelier_lot(lid)
 
-    def set_kind(name: str, kind: str) -> None:
-        """Préréglage du lot, appliqué aux options de ses groupes. Dans un groupe qui contient aussi d'autres lots,
-        l'option EXIF est attachée aux photos de celui-ci."""
-
-        def fn(pl: Plan) -> None:
-            pl.presets[name] = kind  # présent = choisi
-            options = PRESETS[kind]
-            for g in pl.groups:
-                if g.lots == {name}:
-                    g.options = options
-            for e in atelier.photos(name):
-                g = pl.group_of(e.key)
-                own = options.exif if g and g.options and g.options.exif != options.exif else None
-                if e.data.exif != own and not e.error:
-                    atelier.write_photo(e.key, e.data.model_copy(update={"exif": own}))
-
-        change(fn)
-
-    @r.put("/lots/{lid}/kind")
-    def lot_kind(lid: str, req: KindBody):
-        """Préréglage des groupes du lot : `scans` ou `phone` (remplacé par les options de groupe, homelab#487)."""
-        name, _ = lot_or_404(lid)
-        try:
-            set_kind(name, req.kind)
-        except InvalidFile as e:
-            raise HTTPException(409, f"plan.json illisible, à corriger à la main : {e.reason}") from None
-        return atelier_lot(lid)
-
     @r.post("/lots/{lid}/sort-by-date")
     def lot_sort_by_date(lid: str):
         """Remet les photos du lot dans l'ordre de leur date de prise de vue (EXIF), sans date à la fin."""
@@ -560,21 +537,26 @@ def create_router(
     @r.post("/lots/{lid}/check")
     def check_lot(lid: str):
         """Valide d'un coup les photos du lot encore à vérifier (celles qu'on ne retouche pas) ; une photo en échec
-        (JSON illisible) n'arrête pas les autres."""
-        _, photos = lot_or_404(lid)
-        updated, failed = 0, []
+        (JSON illisible) n'arrête pas les autres. `skipped` : laissées à vérifier, les options de leur groupe restant à
+        choisir."""
+        p = read_plan_or_409()
+        _, photos = lot_or_404(lid, p)
+        updated, skipped, failed = 0, 0, []
         for e in photos:
             if e.error:
                 failed.append({"id": e.id, "error": e.error})
                 continue
             if e.data.state != PhotoState.TODO:
                 continue
+            if (g := p.group_of(e.key)) is None or g.options is None:
+                skipped += 1
+                continue
             try:
                 atelier.write_photo(e.key, e.data.model_copy(update={"state": PhotoState.CHECKED}))
                 updated += 1
             except (InvalidFile, ValueError, OSError) as err:
                 failed.append({"id": e.id, "error": getattr(err, "reason", str(err))})
-        return {"updated": updated, "failed": failed}
+        return {"updated": updated, "skipped": skipped, "failed": failed}
 
     # --- photos ---
     @r.get("/photos/{uid}")
@@ -606,7 +588,7 @@ def create_router(
             data = PhotoFile.model_validate({**e.data.model_dump(), **update})
             data = without_group_values(data, group, exif_mode(p, e))
             if group and data.state == PhotoState.DISCARDED:
-                data = moved(data, p, e.lot, group, None)
+                data = moved(data, group, None)
             e = atelier.write_photo(e.key, data)
         except InvalidFile as err:
             raise HTTPException(409, f"JSON illisible, à corriger à la main : {err.reason}") from None
@@ -633,7 +615,7 @@ def create_router(
             for e in photos:
                 data = e.data.model_copy(update={"state": PhotoState.DISCARDED})
                 if g := pl.group_of(e.key):
-                    data = moved(data, pl, e.lot, g, None)
+                    data = moved(data, g, None)
                 atelier.write_photo(e.key, data)
             for e in photos:
                 _remove(pl, e.key)
@@ -743,7 +725,7 @@ def create_router(
 
     def build_group(body: GroupBody, base: Group | None = None) -> Group:
         """Groupe validé (date, label, chemin) ; valeur invalide : 422."""
-        fields = body.model_dump(exclude_unset=True, exclude={"photos", "keep"})
+        fields = body.model_dump(exclude_unset=True, exclude={"photos", "keep", "preset"})
         try:
             if "date" in fields:
                 fields["date"] = PartialDate.parse(fields["date"]) if fields["date"] else None
@@ -774,7 +756,7 @@ def create_router(
         if target.options is None:
             target.options = next((g.options for g in sources.values() if g and g.options), None)
         for e in photos:
-            data = moved(e.data, pl, e.lot, sources[e.key], target, keep=keep)
+            data = moved(e.data, sources[e.key], target, keep=keep)
             if data.state == PhotoState.DISCARDED:
                 data = data.model_copy(update={"state": PhotoState.TODO})
             if data != e.data:
@@ -861,6 +843,50 @@ def create_router(
             remember(g.place, g.geo)
         return group_out(gid, p, entries(p))
 
+    @r.post("/groups/{gid}/start")
+    def start_group(gid: str, body: StartBody):
+        """Début de la retouche (homelab#487) : options du groupe, et nom, date, lieu ou tags s'ils sont donnés. Elles
+        valent pour toutes ses photos (`values.started`) ; le préréglage est retenu pour les autres groupes du lot."""
+        index = entries()
+        entered = {f for f in ("date", "place", "tags") if getattr(body, f)}
+
+        def fn(pl: Plan) -> None:
+            i = pl.groups.index(group_in(pl, gid))
+            g = build_group(body, pl.groups[i])
+            Plan.model_validate({"groups": [x.model_dump() for x in (*pl.groups[:i], g, *pl.groups[i + 1 :])]})  # avant
+            rewrite(g, index, lambda data: started(data, g, entered))
+            pl.groups[i] = g
+            if body.preset:
+                pl.presets |= dict.fromkeys(g.lots, body.preset)
+
+        p = change(fn)
+        if body.geo:
+            g = group_in(p, gid)
+            remember(g.place, g.geo)
+        return group_out(gid, p, entries(p))
+
+    @r.post("/groups/{gid}/reset")
+    def reset_group(gid: str):
+        """Annule la retouche (homelab#487) : le groupe revient à l'étape Trier et grouper, sans nom, date, lieu ni
+        options, et ses photos sont à valider de nouveau. Ses tags et l'ordre restent, comme les sens, cadres, tags et
+        descriptions des photos (`values.unstarted`)."""
+        index = entries()
+
+        def fn(pl: Plan) -> None:
+            g = group_in(pl, gid)
+            rewrite(g, index, unstarted)
+            g.label = g.date = g.place = g.geo = g.options = None
+
+        p = change(fn)
+        return group_out(gid, p, entries(p))
+
+    def rewrite(g: Group, index: dict[str, PhotoEntry], fn: Callable[[PhotoFile], PhotoFile]) -> None:
+        """Réécrit le JSON des photos du groupe ; un JSON illisible est laissé tel quel (il reste signalé)."""
+        for e in (index[k] for k in g.photos if k in index and not index[k].error):
+            data = fn(e.data)
+            if data != e.data:
+                atelier.write_photo(e.key, data)
+
     @r.delete("/groups/{gid}", status_code=204)
     def delete_group(gid: str):
         """Supprime le groupe et ses valeurs : ses photos reviennent au groupe de départ de leur lot, avec leur option
@@ -881,7 +907,7 @@ def create_router(
         """Sort des photos du groupe : sans autre groupe, elles reviennent à celui de départ de leur lot."""
         source = g if values else Group(id=g.id, options=g.options)
         for e in photos:
-            data = moved(e.data, pl, e.lot, source, None)
+            data = moved(e.data, source, None)
             if data != e.data:
                 atelier.write_photo(e.key, data)
         keys = {e.key for e in photos}

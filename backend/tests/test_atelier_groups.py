@@ -4,10 +4,10 @@ groupe, valeurs gardées par une photo qui change de groupe, reprise des plans a
 import json
 
 import pytest
-from conftest import inst, make_scan, open_lot
+from conftest import choose, inst, make_scan, open_lot
 from test_atelier_phone import exif, exported, phone_jpeg, run
 
-from app.atelier import Atelier, Group, PartialDate, PhotoFile, Plan
+from app.atelier import Atelier, Group, PartialDate, PhotoFile
 from app.atelier.files import photo_id
 from app.atelier.groups import PRESETS
 from app.atelier.inbox import lot_id
@@ -175,7 +175,7 @@ def test_the_date_comes_from_the_first_photo_unless_its_exif_is_erased(paths, cl
     assert (r["date"], r["date_origin"]) == ("1987-xx-xx", "photo")
     client.patch(f"/api/atelier/photos/{pid(f'{A}/b')}", json={"date": None})
     # Numérisation : l'EXIF donne le jour du scan.
-    client.put(f"/api/atelier/lots/{lot_id(A)}/kind", json={"kind": "scans"})
+    choose(client, lot_id(A), "scans")
     r = client.get(url).json()["group"]
     assert (
         r["date"] is None and r["options"]["exif"] == "erase" and r["blocked"] == ["date manquante (l'année au moins)"]
@@ -188,6 +188,7 @@ def test_the_date_comes_from_the_first_photo_unless_its_exif_is_erased(paths, cl
 
 def test_a_group_without_a_name_or_a_year_is_not_exported(paths, client):
     put(paths, A, "a", "b", state="checked")
+    choose(client, lot_id(A), "scans")
     g = create(client, label="Vacances", photos=ids(A, "a"))
     pre = client.get("/api/atelier/execute/preview").json()
     assert pre["ready"] == [] and pre["total"] == 0
@@ -206,7 +207,7 @@ def test_a_group_without_a_name_or_a_year_is_not_exported(paths, client):
 def test_an_inherited_date_can_block_two_groups_for_the_same_folder(paths, client):
     for n in "ab":
         phone_jpeg(paths.atelier / A / f"{n}.jpg", "2026:11:20 10:15:00")
-    client.put(f"/api/atelier/lots/{lot_id(A)}/kind", json={"kind": "phone"})
+    choose(client, lot_id(A), "phone")
     client.post(f"/api/atelier/lots/{lot_id(A)}/check")
     g1 = create(client, label="Noël", photos=ids(A, "a"))
     g2 = create(client, label="noël", photos=ids(A, "b"))
@@ -222,7 +223,7 @@ def test_the_inherited_date_is_fixed_when_the_export_starts(paths, client, monke
 
     phone_jpeg(paths.atelier / A / "a.jpg", "2026:11:20 10:15:00")
     phone_jpeg(paths.atelier / A / "b.jpg", "2026:11:22 10:15:00")
-    client.put(f"/api/atelier/lots/{lot_id(A)}/kind", json={"kind": "phone"})
+    choose(client, lot_id(A), "phone")
     client.post(f"/api/atelier/lots/{lot_id(A)}/check")
     g = create(client, label="Week-end", photos=ids(A, "ab"))
     real = execute.write_photo
@@ -245,7 +246,7 @@ def test_the_inherited_date_is_fixed_when_the_export_starts(paths, client, monke
 def test_group_options_decide_what_replaces_the_exif(paths, client):
     phone_jpeg(paths.atelier / A / "a.jpg", "2026:11:20 10:15:00")
     put_geo = {"place": "Paris", "geo": {"lat": 48.85, "lon": 2.35}}
-    client.post(f"/api/atelier/lots/{lot_id(A)}/check")
+    client.patch(f"/api/atelier/photos/{pid(f'{A}/a')}", json={"state": "checked"})
     options = {"exif": "keep", "write_date": True, "gps": "replace"}
     g = create(client, label="X", date="2026-12-24", photos=ids(A, "a"), options=options, **put_geo)
     assert g["options"] == {**PRESETS["phone"].model_dump(), **options}
@@ -261,17 +262,17 @@ def test_the_exif_option_follows_each_photo(paths, client):
     """Un scan mis dans un groupe à EXIF gardé garde « EXIF effacé », et inversement."""
     for lot, n in ((A, "a"), (B, "x")):
         phone_jpeg(paths.atelier / lot / f"{n}.jpg", "2026:11:20 10:15:00")
+        choose(client, lot_id(lot), "phone" if lot == A else "scans")
         client.post(f"/api/atelier/lots/{lot_id(lot)}/check")
-    client.put(f"/api/atelier/lots/{lot_id(A)}/kind", json={"kind": "phone"})
-    client.put(f"/api/atelier/lots/{lot_id(B)}/kind", json={"kind": "scans"})
     g = create(client, label="Mélange", date="2026-11", photos=ids(A, "a"))
     assert g["options"]["exif"] == "keep"  # un groupe sans options prend celles du groupe d'origine
     client.post(f"/api/atelier/groups/{g['id']}/photos", json={"ids": ids(B, "x"), "keep": False})
     assert "exif" not in stored(paths, f"{A}/a") and stored(paths, f"{B}/x")["exif"] == "erase"
     assert [p["kind"] for p in client.get(f"/api/atelier/groups/{g['id']}").json()["photos"]] == ["phone", "scans"]
-    client.delete(f"/api/atelier/groups/{g['id']}")  # de retour chacune dans son lot : plus rien à attacher
+    client.delete(f"/api/atelier/groups/{g['id']}")  # de retour chacune dans son lot, avec son option
     assert photo(client, f"{B}/x")["kind"] == "scans" and photo(client, f"{A}/a")["kind"] == "phone"
-    g = create(client, label="Mélange", date="2026-11", photos=ids(A, "a") + ids(B, "x"))
+    keep = PRESETS["phone"].model_dump()
+    g = create(client, label="Mélange", date="2026-11", photos=ids(A, "a") + ids(B, "x"), options=keep)
     run(client)
     made = sorted(exported(paths).values())
     assert [("Make" in exif(f, "-Make")) for f in made] == [True, False]
@@ -316,13 +317,13 @@ def test_a_photo_keeps_the_values_of_the_group_it_leaves(paths, client):
 def test_value_priorities():
     old = Group(id="aaaaaa", date=PartialDate(year=1987), place="Bourges", options=PRESETS["phone"], label="A")
     new = Group(id="bbbbbb", date=PartialDate(year=1990), place="Carnac", options=PRESETS["scans"], label="B")
-    data = moved(PhotoFile(), Plan(groups=[old, new]), "lot", old, new)
+    data = moved(PhotoFile(), old, new)
     v = resolve(data, new)
     assert (v.date.year, v.write_date, v.place, v.write_gps) == (1987, False, "Bourges", False) and data.exif == "keep"
     v = resolve(data.model_copy(update={"date": PartialDate(year=1970)}), new)
     assert (v.date.year, v.write_date, v.place) == (1970, True, "Bourges")
     # Ce que l'ancien groupe ne disait pas vient du nouveau.
-    bare = moved(PhotoFile(), Plan(), "lot", old.model_copy(update={"date": None}), new)
+    bare = moved(PhotoFile(), old.model_copy(update={"date": None}), new)
     v = resolve(bare, new)
     assert (v.date.year, v.write_date, v.place) == (1990, True, "Bourges")
 
@@ -365,14 +366,12 @@ def test_a_version_1_plan_is_taken_over_without_loss(paths, client):
     g = found["1987-07-xx - Vacances"]
     assert (g["id"], g["place"], g["tags"], g["photos"]) == ("3f9a1c0b2d4e", "Carnac", [tag], ids(A, "ba"))
     assert g["options"] == PRESETS["phone"].model_dump()
-    # Lots de profils différents : sans options, chaque photo suit le préréglage de son lot, comme avant.
+    # Lots de profils différents, et photos encore au groupe de départ : options à choisir.
     mixed = found["1990-xx-xx - Mélange"]
-    kinds = [p["kind"] for p in client.get(f"/api/atelier/groups/{mixed['id']}").json()["photos"]]
-    assert mixed["options"] is None and kinds == ["scans", "phone"]
-    assert names(client, found[B]) == "y" and found[B]["options"]["exif"] == "erase"
-    assert found["autre"]["options"] is None  # profil jamais choisi
-    lots = {x["name"]: (x["kind"], x["kind_chosen"]) for x in client.get("/api/atelier/lots").json()["lots"]}
-    assert lots == {A: ("phone", True), B: ("scans", True), "autre": ("scans", False)}
+    assert mixed["options"] is None and "options" in mixed["blocked"][0]
+    assert names(client, found[B]) == "y" and found[B]["options"] is None
+    lots = {x["name"]: x["preset"] for x in client.get("/api/atelier/lots").json()["lots"]}
+    assert lots == {A: "phone", B: "scans", "autre": None}
     assert json.loads((paths.atelier / "plan.json").read_text()) == old  # rien d'écrit en consultation
 
     create(client, label="Noël", date="1987-12")
@@ -453,3 +452,89 @@ def test_nothing_is_put_aside_when_one_json_is_unreadable(paths, client):
     (paths.atelier / A / "b.json").write_text("{")
     r = client.post("/api/atelier/photos/discard", json={"ids": ids(A, "ab")})
     assert r.status_code == 409 and photo(client, f"{A}/a")["state"] == "todo"
+
+
+# --- début et annulation de la retouche (homelab#487) -----------------------------------------------------------------
+
+
+def begin(client, group, options=None, **body):
+    return client.post(f"/api/atelier/groups/{group['id']}/start", json={"options": options or {}, **body})
+
+
+def test_starting_a_group_sets_its_options_for_all_its_photos(paths, client):
+    put(paths, A, "a", "b", "c", "d")
+    tags = [{"category": "theme", "name": "fête"}]
+    old = create(client, label="Noël", date="1987", place="Bourges", tags=tags, options=PRESETS["phone"].model_dump())
+    g = create(client, photos=ids(A, "a"), options=PRESETS["scans"].model_dump())
+    client.post(f"/api/atelier/groups/{old['id']}/photos", json={"ids": ids(A, "bcd")})
+    client.post(f"/api/atelier/groups/{g['id']}/photos", json={"ids": ids(A, "bc")})
+    client.patch(f"/api/atelier/photos/{pid(f'{A}/c')}", json={"state": "checked"})
+    assert stored(paths, f"{A}/b")["exif"] == "keep" and stored(paths, f"{A}/b")["inherited"]["place"] == "Bourges"
+
+    r = begin(client, g, PRESETS["scans"].model_dump(), preset="scans", place="Royan", tags=[{"name": "plage"}])
+    assert r.status_code == 200 and r.json()["options"]["exif"] == "erase" and r.json()["place"] == "Royan"
+    b, c = photo(client, f"{A}/b"), photo(client, f"{A}/c")
+    assert b["kind"] == "scans"  # l'option du groupe remplace celle attachée à la photo
+    # Le lieu saisi passe avant celui de l'ancien groupe, sa date reste ; ses tags sont repris sur la photo.
+    assert (b["inherited"]["date"], b["inherited"]["place"], b["inherited"]["tags"]) == ("1987-xx-xx", None, [])
+    assert b["tags"] == tags
+    assert c["kind"] == "phone" and c["inherited"]["place"] == "Bourges"  # déjà validée : inchangée
+    assert lot(client, A)["lot"]["preset"] == "scans"  # proposé au groupe suivant
+
+
+def test_starting_a_group_is_refused_before_anything_is_written(paths, client):
+    put(paths, A, "a", "b")
+    create(client, label="Noël", date="1987", photos=ids(A, "a"))
+    g = create(client, photos=ids(A, "b"))
+    assert begin(client, g, label="noël", date="1987").status_code == 409  # dossier déjà pris
+    assert begin(client, g, {"crop": "rond"}).status_code == 422
+    assert begin(client, g, preset="autre").status_code == 422
+    assert client.post(f"/api/atelier/groups/{g['id']}/start", json={"label": "X"}).status_code == 422  # sans options
+    assert begin(client, {"id": "0" * 12}).status_code == 404
+    assert client.get(f"/api/atelier/groups/{g['id']}").json()["group"]["options"] is None
+
+
+def test_a_group_is_started_once_a_photo_is_validated(paths, client):
+    put(paths, A, "a", "b")
+    g = groups(client)[A]
+    assert g["started"] is False and begin(client, g).json()["started"] is False
+    client.patch(f"/api/atelier/photos/{pid(f'{A}/a')}", json={"state": "checked"})
+    assert groups(client)[A]["started"] is True
+
+
+def test_cancelling_the_retouch_keeps_the_work_on_the_images(paths, client):
+    put(paths, A, "a", "b", "c")
+    corners = [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]
+    tag = {"category": "person", "name": "Paul"}
+    old = create(client, date="1987", tags=[tag], photos=ids(A, "a"), options=PRESETS["scans"].model_dump())
+    g = create(client, photos=ids(A, "b"))
+    begin(client, g, label="Plage", date="2026-07", place="Royan", tags=[{"name": "été"}])
+    client.post(f"/api/atelier/groups/{g['id']}/photos", json={"ids": ids(A, "a")})
+    assert old["options"]["exif"] == "erase" and stored(paths, f"{A}/a")["exif"] == "erase"
+    patch = {"state": "checked", "corners": corners, "rotate": 90, "flip": True, "description": "Paul", "date": "1990"}
+    for n in "ab":
+        client.patch(f"/api/atelier/photos/{pid(f'{A}/{n}')}", json={**patch, "place": "Vannes"})
+
+    r = client.post(f"/api/atelier/groups/{g['id']}/reset")
+    assert r.status_code == 200
+    body = r.json()
+    assert (body["label"], body["date"], body["place"], body["options"]) == (None, None, None, None)
+    assert body["started"] is False and body["unchecked"] == 2 and body["name"].startswith("Groupe ")
+    assert [t["name"] for t in body["tags"]] == ["été"] and names(client, g) == "ba"
+    for n in "ab":
+        p = photo(client, f"{A}/{n}")
+        assert (p["state"], p["date"], p["place"], p["inherited"]) == ("todo", None, None, None)
+        assert (p["corners"], p["rotate"], p["flip"], p["description"]) == (corners, 90, True, "Paul")
+        assert "exif" not in stored(paths, f"{A}/{n}")
+    assert photo(client, f"{A}/a")["tags"] == [tag]  # ceux de l'ancien groupe ne sont pas perdus
+    assert client.post("/api/atelier/groups/000000000000/reset").status_code == 404
+
+
+@needs_exiftool
+def test_a_group_without_options_is_not_exported(paths, client):
+    """Sans ce blocage, l'EXIF serait effacé sans l'avoir demandé."""
+    put(paths, A, "a", state="checked")
+    g = create(client, label="Noël", date="1987", photos=ids(A, "a"))
+    assert g["blocked"] == ["options de retouche à choisir (étape Retoucher)"]
+    assert client.post("/api/atelier/execute", json={"groups": [g["id"]]}).status_code == 422
+    assert begin(client, g).json()["blocked"] == []

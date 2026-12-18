@@ -3,15 +3,16 @@ import type { TagRef } from "../library/api";
 import "../library/editor.css";
 import { mirrorH, mirrorV, turn, type Orient, type Turn } from "../library/orient";
 import { useKnownTags } from "../library/tags";
-import { href } from "../router";
-import { atelier, formatGroupDate, sharedMeta, STATE_LABEL, type AtelierPhoto, type CropRatio, type PhotoPatch, type Point, type RawWb } from "./api";
+import { href, type Route } from "../router";
+import { atelier, formatGroupDate, optionsText, sharedMeta, STATE_LABEL, type AtelierPhoto, type CropRatio, type PhotoPatch, type Point, type RawWb } from "./api";
 import "./atelier.css";
 import { CropTool } from "./CropTool";
 import { fixedFrame, frameAt, framePortrait, fromView, guessRatio, hasRatio, INSET, orderCorners, straighten, tilt, toView, viewRect, type Rect } from "./crop";
-import { LotHead, Result, TileImage, useLot } from "./Mosaic";
+import { Result, TileImage, useGroup } from "./Mosaic";
 import { shortDay } from "./dates";
 import { PhoneExif } from "./PhoneExif";
 import { PhotoMeta } from "./PhotoMeta";
+import { ResetDialog } from "./ResetDialog";
 import { useSaver } from "./saver";
 import { Steps } from "./Steps";
 import { TagZone } from "./TagZone";
@@ -49,7 +50,7 @@ interface Carry {
 function savedRatio(): CropRatio | null {
   try {
     const v = localStorage.getItem(FRAME_KEY);
-    return v === "free" ? null : FRAMES.some((f) => f.value === v) ? (v as CropRatio) : DEFAULT_RATIO;
+    return v === "free" ? null : v && FRAMES.some((f) => f.value === v) ? (v as CropRatio) : DEFAULT_RATIO;
   } catch {
     return DEFAULT_RATIO;
   }
@@ -62,12 +63,13 @@ function saveRatio(r: CropRatio | null) {
   }
 }
 
-/** Atelier, étape 3 : photo par photo, dans l'ordre du lot (étape Trier) — cadre, couleurs, description, tags.
- * « Valider, suivante » rend la photo vérifiée : seules les vérifiées se regroupent. Une photo jamais recadrée reprend
+/** Atelier, étape 3 : un groupe photo par photo, dans son ordre — cadre, couleurs, description, tags.
+ * « Valider, suivante » rend la photo vérifiée : seules les vérifiées s'exportent. Une photo jamais recadrée reprend
  * tels quels les réglages de la précédente : cadre (place, taille, forme), support, noir et blanc. */
-export function Verify({ id, n }: { id: string; n?: number }) {
-  const { lot, list, error, setError, put } = useLot(id);
-  const [idx, setIdx] = useState<number | null>(null); // rang dans le lot
+export function Verify({ id, group: gid, n }: { id: string; group: string; n?: number }) {
+  const { group, list, error, setError, put } = useGroup(gid);
+  const [idx, setIdx] = useState<number | null>(null); // rang dans le groupe
+  const [resetting, setResetting] = useState<{ busy: boolean; error: string | null } | null>(null); // annuler la retouche ?
   const [natural, setNatural] = useState<{ id: string; size: [number, number] } | null>(null);
   const detected = useRef(new Map<string, Point[] | null>()); // bords détectés (cette session)
   const carry = useRef<Carry>({ ratio: savedRatio(), bw: false });
@@ -122,9 +124,9 @@ export function Verify({ id, n }: { id: string; n?: number }) {
       remember();
       saver.flush();
       setIdx(i);
-      history.replaceState(null, "", href({ name: "atelier-edit", id, n: i }));
+      history.replaceState(null, "", href({ name: "atelier-edit", id, group: gid, n: i }));
     },
-    [list, saver, id, remember],
+    [list, saver, id, gid, remember],
   );
   const step = (d: -1 | 1) => go(keptIdx[pos + d]);
 
@@ -278,6 +280,7 @@ export function Verify({ id, n }: { id: string; n?: number }) {
   // Raccourcis : ignorés dans un champ de saisie et avec Ctrl / Alt / Cmd.
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
+      if (resetting) return;
       const t = e.target as HTMLElement;
       if (e.ctrlKey || e.metaKey || e.altKey || t.closest("input, textarea, select, button, [contenteditable]")) return;
       const k = e.key;
@@ -295,15 +298,33 @@ export function Verify({ id, n }: { id: string; n?: number }) {
     return () => removeEventListener("keydown", on);
   });
 
+  /** Change d'écran une fois tout enregistré : l'écran suivant relit l'atelier. */
+  const leave = (route: Route) => async (e: React.MouseEvent) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    await saver.flush();
+    location.hash = href(route);
+  };
+  const reset = async () => {
+    setResetting({ busy: true, error: null });
+    try {
+      await saver.flush();
+      await atelier.resetGroup(gid);
+      location.hash = href({ name: "atelier-lot", id, group: gid });
+    } catch (e) {
+      setResetting({ busy: false, error: (e as Error).message });
+    }
+  };
+
   if (error && !list) return <><Steps current="edit" lotId={id} /><main className="page"><p className="error">{error}</p></main></>;
-  if (!list || !lot) return <Steps current="edit" lotId={id} />;
+  if (!list || !group) return <Steps current="edit" lotId={id} />;
   if (!photo || photo.state === "discarded")
     return (
       <>
         <Steps current="edit" lotId={id} />
         <main className="page">
           <div className="notice">
-            Aucune photo à retoucher dans ce lot. <a href={href({ name: "atelier-lot", id })}>Trier le lot</a>
+            Plus aucune photo à retoucher dans ce groupe. <a href={href({ name: "atelier-edit", id })}>Groupes du lot</a>
           </div>
         </main>
       </>
@@ -311,7 +332,8 @@ export function Verify({ id, n }: { id: string; n?: number }) {
 
   const source = photo.source ?? (photo.has_jpeg ? "jpeg" : "raw"); // fichier effectivement utilisé
   const kept = keptIdx.map((i) => list[i]);
-  const allDone = kept.every((p) => p.state === "checked");
+  const checked = kept.filter((p) => p.state === "checked").length;
+  const allDone = checked === kept.length;
   const strip = kept.slice(Math.max(0, pos - STRIP), pos + STRIP + 1);
   const prevNew = prev?.tags.filter((t) => !photo.tags.some((x) => x.name.toLowerCase() === t.name.toLowerCase())) ?? [];
   const metaNew = prevMeta();
@@ -327,9 +349,21 @@ export function Verify({ id, n }: { id: string; n?: number }) {
 
   return (
     <>
-      <Steps current="edit" lotId={id} version={kept.filter((p) => p.state === "checked").length} />
+      <Steps current="edit" lotId={id} version={checked} />
       <div className="at-verify">
-        <LotHead lot={lot} meta={photo.files.join(" + ")} save={saver.label} />
+        <header className="at-mhead">
+          <a className="btn small" href={href({ name: "atelier-edit", id })} onClick={leave({ name: "atelier-edit", id })}>← Groupes du lot</a>
+          <div className="at-vtitle">
+            <span>{group.name}</span>
+            <span className="at-meta">
+              Photo {pos + 1} sur {kept.length} · {checked > 1 ? `${checked} validées` : `${checked} validée`}
+              {group.options && ` · ${optionsText(group.options)}`} · {photo.files.join(" + ")}
+            </span>
+          </div>
+          <div className="at-grow" />
+          {saver.label && <span className={`at-save${saver.status === "error" ? " error" : ""}`} role="status">{saver.label}</span>}
+          <button className="btn small" onClick={() => setResetting({ busy: false, error: null })}>Annuler la retouche…</button>
+        </header>
 
         <div className="at-vbody">
           <section className="at-vmain" aria-label="Recadrage">
@@ -383,8 +417,8 @@ export function Verify({ id, n }: { id: string; n?: number }) {
                 </span>
               )}
               {allDone && (
-                <a className="btn at-tb-btn at-tb-end" href={href({ name: "atelier-group" })} title="Toutes les photos du lot sont validées" onClick={() => void saver.flush()}>
-                  Regrouper →
+                <a className="btn at-tb-btn at-tb-end" href={href({ name: "atelier-edit", id })} title="Toutes les photos du groupe sont validées" onClick={leave({ name: "atelier-edit", id })}>
+                  Groupe validé : groupes du lot →
                 </a>
               )}
             </div>
@@ -542,6 +576,9 @@ export function Verify({ id, n }: { id: string; n?: number }) {
           </aside>
         </div>
       </div>
+      {resetting && (
+        <ResetDialog name={group.name} checked={checked} busy={resetting.busy} error={resetting.error} onClose={() => setResetting(null)} onConfirm={reset} />
+      )}
       {preview !== null && <Result src={atelier.rendered(photo.id, preview)} name={photo.name} onClose={() => setPreview(null)} />}
     </>
   );

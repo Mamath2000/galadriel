@@ -7,7 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from conftest import inst, make_scan, open_lot
+from conftest import choose, inst, make_scan, open_lot
 from PIL import Image, ImageOps
 
 from app.atelier.files import photo_id
@@ -59,7 +59,7 @@ def lot(paths, settings):
 
 
 def set_kind(client, kind="phone"):
-    return client.put(f"/api/atelier/lots/{lot_id(LOT)}/kind", json={"kind": kind})
+    choose(client, lot_id(LOT), kind)
 
 
 def check(paths, *stems, **extra):
@@ -91,14 +91,15 @@ def exported(paths) -> dict[str, Path]:
 # --- nature du lot, ordre par date de prise de vue ------------------------------------------------------------------
 
 
-def test_lot_kind_defaults_to_scans_and_can_change(client, lot):
-    assert client.get(f"/api/atelier/lots/{lot_id(LOT)}").json()["lot"]["kind"] == "scans"
-    r = set_kind(client)
-    assert r.status_code == 200 and r.json()["lot"]["kind"] == "phone"
-    assert all(p["kind"] == "phone" for p in r.json()["photos"])
-    assert set_kind(client, "scans").json()["lot"]["kind"] == "scans"
-    assert client.put(f"/api/atelier/lots/{lot_id(LOT)}/kind", json={"kind": "autre"}).status_code == 422
-    assert client.put("/api/atelier/lots/inconnu/kind", json={"kind": "phone"}).status_code == 404
+def test_the_options_of_a_group_tell_if_the_exif_is_kept(client, lot):
+    def read() -> tuple[str | None, set[str]]:
+        body = client.get(f"/api/atelier/lots/{lot_id(LOT)}").json()
+        return body["lot"]["preset"], {p["kind"] for p in body["photos"]}
+
+    assert read()[0] is None
+    for preset in ("phone", "scans"):
+        set_kind(client, preset)
+        assert read() == (preset, {preset})
 
 
 def test_photos_report_their_shot_in_phone_lots_only(client, lot):
@@ -129,7 +130,7 @@ def test_opening_a_phone_lot_orders_it_by_date(paths, client, settings):
     job = open_lot(client, lid, {"kind": "phone"})
     assert job["phase"] == "done" and job["result"]["photos"] == 2 and job["total"] == 2  # vignettes faites
     body = client.get(f"/api/atelier/lots/{lot_id('2026-11 - vacances')}").json()
-    assert body["lot"]["kind"] == "phone" and [p["name"] for p in body["photos"]] == ["y", "x"]
+    assert body["lot"]["preset"] == "phone" and [p["name"] for p in body["photos"]] == ["y", "x"]
 
 
 def test_new_photos_join_their_month_at_their_date_without_resorting(paths, client, settings):
@@ -162,10 +163,10 @@ def test_new_photos_join_their_month_at_their_date_without_resorting(paths, clie
     assert {p["name"]: p["state"] for p in photos} == {
         "a": "checked", "b": "todo", "c": "checked", "d": "todo", "e": "checked", "f": "todo"
     }  # fmt: skip
-    assert client.get(f"/api/atelier/lots/{lot_id('2026-12 - tel')}").json()["lot"]["kind"] == "phone"
+    assert client.get(f"/api/atelier/lots/{lot_id('2026-12 - tel')}").json()["lot"]["preset"] == "phone"
 
 
-def test_a_new_lot_has_no_kind_until_it_is_chosen(paths, client, settings):
+def test_the_options_of_a_new_lot_are_still_to_choose(paths, client, settings):
     inbox = paths.inbox / "scans"
     inbox.mkdir(parents=True)
     make_scan(inbox / "s.jpg", size=(300, 200))
@@ -173,9 +174,8 @@ def test_a_new_lot_has_no_kind_until_it_is_chosen(paths, client, settings):
     lid = next(lot["id"] for lot in client.get("/api/atelier/inbox").json())
     job = open_lot(client, lid)
     assert job["phase"] == "done"
-    url = f"/api/atelier/lots/{job['atelier_lot']}"
-    assert client.get(url).json()["lot"]["kind_chosen"] is False
-    assert client.put(f"{url}/kind", json={"kind": "scans"}).json()["lot"]["kind_chosen"] is True
+    body = client.get(f"/api/atelier/lots/{job['atelier_lot']}").json()
+    assert body["lot"]["preset"] is None and body["groups"][0]["options"] is None
 
 
 # --- export : EXIF gardé, sans ré-encodage --------------------------------------------------------------------------
@@ -245,7 +245,8 @@ def test_a_photo_with_its_own_date_overrides_the_exif_date(paths, client, settin
 
 
 def test_scan_lots_still_lose_their_exif(paths, client, settings, lot):
-    check(paths, "a")  # lot non marqué « téléphone »
+    check(paths, "a")
+    set_kind(client, "scans")
     make_group(client, ["a"])
     run(client)
     (f,) = exported(paths).values()

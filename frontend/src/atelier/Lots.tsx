@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { fmt, photos } from "../library/api";
 import { Tile } from "../library/Tile";
 import { href, type Route } from "../router";
-import { atelier, KIND_LABEL, type InboxLot, type LotKind, type LotSummary, type OpenJob, type OpenResult } from "./api";
+import { atelier, type InboxLot, type LotSummary, type OpenJob, type OpenResult } from "./api";
 import "./atelier.css";
 import { rememberLot } from "./Mosaic";
 import { JobBar, useJobs } from "./jobs";
@@ -198,21 +198,7 @@ function OpenReport({ result, onClose }: { result: OpenResult; onClose: () => vo
   );
 }
 
-const KIND_TITLE: Record<LotKind, string> = {
-  scans: "Numérisations : l'EXIF d'origine est effacé à l'export, la date vient du groupe",
-  phone: "Photos du téléphone : l'EXIF d'origine est gardé (date et heure, GPS, appareil), le lot est ordonné par date de prise de vue",
-};
-
 function LotRow({ lot, fresh, job, onChanged, onNote }: { lot: LotSummary; fresh: boolean; job?: OpenJob; onChanged: () => void; onNote: (t: string | null) => void }) {
-  const change = async (kind: LotKind) => {
-    try {
-      await atelier.setLotKind(lot.id, kind);
-      onNote(kind === "phone" ? `« ${lot.name} » : photos du téléphone, EXIF gardé à l'export.` : `« ${lot.name} » : scans, EXIF effacé à l'export.`);
-      onChanged();
-    } catch (e) {
-      onNote((e as Error).message);
-    }
-  };
   const sortByDate = async () => {
     try {
       await atelier.sortLotByDate(lot.id);
@@ -252,17 +238,9 @@ function LotRow({ lot, fresh, job, onChanged, onNote }: { lot: LotSummary; fresh
             {photos(lot.total)}
             {lot.grouped > 0 && ` · ${fmt(lot.grouped)} dans un groupe`}
           </span>
-          <select className="at-input at-kind" aria-label={`Nature du lot ${lot.name}`} title={KIND_TITLE[lot.kind]} value={lot.kind_chosen ? lot.kind : ""} onChange={(e) => change(e.target.value as LotKind)}>
-            {!lot.kind_chosen && <option value="" disabled>Profil à choisir</option>}
-            {(Object.keys(KIND_LABEL) as LotKind[]).map((k) => (
-              <option key={k} value={k}>{KIND_LABEL[k]}</option>
-            ))}
-          </select>
-          {lot.kind_chosen && lot.kind === "phone" && (
-            <button className="btn small" onClick={sortByDate} title="Remet les photos dans l'ordre de leur date de prise de vue (EXIF)">
-              Ordre par date
-            </button>
-          )}
+          <button className="btn small" onClick={sortByDate} title="Remet les photos dans l'ordre de leur date de prise de vue (EXIF)">
+            Ordre par date
+          </button>
         </div>
         <div className="at-bar" role="img" aria-label={`${lot.checked} validées, ${lot.discarded} mises de côté, ${lot.todo} à retoucher`}>
           <div style={{ width: `${pct(lot.checked)}%` }} />
@@ -330,15 +308,15 @@ function ArchiveDialog({ lot, busy, onClose, onConfirm }: { lot: LotSummary; bus
 }
 
 /** « Traiter le lot » (lot avec des photos à valider) reprend là où on s'est arrêté : rien de validé → Trier ; sinon →
- * Retoucher, à la première. Un lot entièrement validé affiche à la place « Revoir » (Trier) et « Regrouper ». */
+ * Retoucher, au choix du groupe. Un lot entièrement validé affiche à la place « Revoir » (Trier) et « Regrouper ». */
 function resume(lot: LotSummary): Route {
   if (lot.todo > 0 && lot.checked === 0) return { name: "atelier-lot", id: lot.id };
-  if (lot.todo > 0) return { name: "atelier-edit", id: lot.id, n: lot.next ?? 0 };
+  if (lot.todo > 0) return { name: "atelier-edit", id: lot.id };
   return { name: "atelier-group" };
 }
 
 function resumeTitle(lot: LotSummary): string {
   if (lot.todo > 0 && lot.checked === 0) return "Trier et grouper : sens, ordre, groupes, mise de côté";
-  if (lot.todo > 0) return `Retoucher, à partir de la photo ${(lot.next ?? 0) + 1}`;
+  if (lot.todo > 0) return "Retoucher, groupe par groupe";
   return "Regrouper : toutes les photos sont validées (Trier et Retoucher restent accessibles dans la barre des étapes)";
 }

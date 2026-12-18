@@ -111,6 +111,12 @@ export function Regroup() {
     }
   };
 
+  const checkLot = async (l: LotSummary) => {
+    let skipped = 0;
+    if ((await run(async () => void ({ skipped } = await atelier.checkLot(l.id)))) && skipped)
+      setError(`« ${l.name} » : ${nPhotos(skipped)} à valider dans des groupes dont les options restent à choisir (Retoucher).`);
+  };
+
   /** Ajout au groupe affiché tout de suite : photos rattachées au groupe, retirées de leur ancien groupe. */
   const assign = (g: Group) => {
     const ids = chosen;
@@ -175,8 +181,8 @@ export function Regroup() {
                   {l.todo > 1 ? `${fmt(l.todo)} photos pas encore validées` : "1 photo pas encore validée"} à l'étape Retoucher : elles ne sont pas montrées ici.
                 </span>
               </div>
-              <a className="btn" href={href({ name: "atelier-edit", id: l.id, n: l.next ?? 0 })}>Retoucher</a>
-              <button className="btn primary" disabled={busy} onClick={() => run(() => atelier.checkLot(l.id))}>
+              <a className="btn" href={href({ name: "atelier-edit", id: l.id })}>Retoucher</a>
+              <button className="btn primary" disabled={busy} onClick={() => checkLot(l)}>
                 Valider tout le lot
               </button>
             </div>

@@ -39,7 +39,7 @@ réception. **Analyser** (homelab#481) traite d'un coup tous les dossiers : les 
 l'atelier, la boîte d'arrivée reste une simple zone de dépôt.
 
 **Un lot de l'atelier par mois de prise de vue** (homelab#480) : chaque photo va dans `atelier/<YYYY-MM> - <dossier>/`
-(`<YYYY-MM>` seul pour les fichiers de la racine), quel que soit le profil du lot. Le mois vient de l'EXIF
+(`<YYYY-MM>` seul pour les fichiers de la racine). Le mois vient de l'EXIF
 (`DateTimeOriginal`, sinon `CreateDate`) lu sur le JPEG, sinon sur le RAW, sinon de la date de modification du fichier
 (Syncthing la conserve). Tous les fichiers d'une photo (même nom de base) vont ensemble : le RAW suit son JPEG, même
 s'il est daté d'un autre jour.
@@ -76,9 +76,8 @@ Ainsi un dossier de téléphone permanent ne retombe pas toujours dans le même 
   L'avancement est en mémoire, propre à l'instance : il se retrouve en revenant sur l'écran Lots (30 min après la fin),
   et un redémarrage ne perd rien. Une seule analyse à la fois.
 
-**Profil du lot** : « Numérisation » ou « Photos de téléphone » est demandé à la première ouverture du lot (écran Trier
-ou Retoucher) et reste modifiable depuis la liste des lots. Tant qu'il n'est pas choisi, rien n'est calculé
-(recadrage automatique compris).
+**Téléphone ou numérisation** : rien n'est demandé à l'analyse ; le choix se fait groupe par groupe, au début de la
+retouche (voir [Écrans](#écrans), options avant retouche).
 
 API :
 
@@ -104,11 +103,13 @@ jamais par un chemin fourni par le client.
 | `POST /api/atelier/photos/{id}/detect?mode=` | Bords détectés, coins dans le repère de l'original ; `null` si rien de convaincant |
 | `GET /api/atelier/tags` | Tags utilisés dans l'atelier, avec leur nombre de photos |
 | `PUT /api/atelier/lots/{id}/order` | Ordre des photos du lot (`ids` : exactement toutes ses photos) ; `409` liste incomplète |
-| `POST /api/atelier/lots/{id}/check` | Valide d'un coup les photos à vérifier du lot : `updated`, `failed` |
+| `POST /api/atelier/lots/{id}/check` | Valide d'un coup les photos à vérifier du lot : `updated`, `failed`, `skipped` (laissées à valider : les options de leur groupe restent à choisir) |
 
-| `GET /api/atelier/plan` | Groupes : `name` (provisoire sans label), `label`, `start` (groupe de départ d'un lot), `date` et `date_origin` (`group` saisie, `photo` ou `exif` héritée), `options`, `path` (`null` sans nom ou sans date), `blocked` (ce qui empêche l'export), photos |
+| `GET /api/atelier/plan` | Groupes : `name` (provisoire sans label), `label`, `start` (groupe de départ d'un lot), `date` et `date_origin` (`group` saisie, `photo` ou `exif` héritée), `options`, `started` (retouche commencée), `path` (`null` sans nom ou sans date), `blocked` (ce qui empêche l'export), photos |
 | `POST /api/atelier/groups` | Crée un groupe, tout est facultatif : `label`, `date`, `place`, `geo`, `tags`, `options`, `photos` (identifiants), `keep` |
 | `PATCH /api/atelier/groups/{id}` | Modifie les champs envoyés ; `date` ou `label` à `null` : date héritée, nom provisoire |
+| `POST /api/atelier/groups/{id}/start` | Commence la retouche : `options` (obligatoire), `preset` (`phone` ou `scans`, proposé ensuite aux autres groupes du lot), et `label`, `date`, `place`, `geo`, `tags` s'ils changent |
+| `POST /api/atelier/groups/{id}/reset` | Annule la retouche (voir [Écrans](#écrans)) |
 | `DELETE /api/atelier/groups/{id}` | Ses photos reviennent au groupe de départ de leur lot ; `409` pour un groupe de départ |
 | `POST /api/atelier/groups/{id}/photos` | Ajoute des photos (`ids`), retirées de leur groupe, ou reprises si elles étaient mises de côté ; `keep` (vrai par défaut) : elles gardent les valeurs de l'ancien. `…/photos/remove` les renvoie au groupe de départ, `PUT …/order` règle leur ordre, repris dans celui du lot |
 
@@ -128,7 +129,7 @@ Onglet **Atelier** de la barre du haut. Le parcours se fait en cinq étapes, rap
 bouton **Analyser**, progression, puis compte rendu) ; dessous, les lots de l'atelier, un par mois et par dossier, avec
 leur avancement (validées, mises de côté) et un seul bouton,
 **Traiter le lot**, qui reprend là où on s'est arrêté : Trier si aucune photo n'est encore validée, Retoucher à la
-première photo à valider, Regrouper quand tout est validé. Tout est enregistré au fil de l'eau : revenir aux lots
+choix du groupe, Regrouper quand tout est validé. Tout est enregistré au fil de l'eau : revenir aux lots
 laisse le lot en l'état, on le reprend plus tard.
 
 **Archiver** un lot sans intérêt : tant qu'aucune de ses photos n'est validée, le bouton **Archiver** envoie tout le lot
@@ -146,12 +147,17 @@ droite.
   autre groupe du lot (à la fin), sur **Mises de côté**, ou à une autre place dans le groupe. La sélection a aussi des
   boutons en bas de l'écran : Nouveau groupe, Déplacer vers…, Mettre de côté.
 - Cliquer un groupe à droite l'affiche. Un groupe vidé où rien n'a été saisi disparaît.
+- **Nommer** un groupe : le champ s'ouvre dans sa carte dès qu'il est créé, puis par le crayon de la carte ou le bouton
+  **Nommer** / **Renommer** de l'en-tête. Entrée ou un clic ailleurs enregistre, Échap annule ; un nom vide rend le nom
+  provisoire. C'est facultatif : le nom se donne aussi au début de la retouche et à l'étape Regrouper.
 - **Mises de côté** : cliquer une photo la reprend dans le groupe affiché ; on peut aussi la glisser dans un groupe. Les
   photos mises de côté ne sont pas exportées ; elles partent à l'archive à l'exécution du plan.
 - **Loupe** : agrandir (← → pour naviguer, R / Maj+R pour tourner, X pour mettre de côté, Échap pour fermer), avec aussi
   **⇆** / **⇅** pour retourner la photo (miroir horizontal / vertical).
-- **Retoucher ce groupe** ouvre l'étape suivante à sa première photo à valider. L'ordre des groupes est repris dans celui
-  du lot, que suit Retoucher.
+- **Retoucher ce groupe** ouvre l'étape suivante. L'ordre des groupes est repris dans celui du lot.
+- **Retouche commencée** (options choisies et une photo validée, homelab#487) : le groupe reste visible, mais ne se
+  modifie plus ici ; **Continuer la retouche** y retourne, **Annuler la retouche…** le rend modifiable. Une photo mise de
+  côté qu'on reprend alors va au groupe de départ du lot, ou dans un nouveau groupe.
 - Les groupes sont **propres au lot** : un groupe qui contient aussi des photos d'autres lots est montré, mais se
   modifie à l'étape Regrouper.
 - Taille des vignettes réglable (gardée dans le navigateur) ; chaque changement est enregistré aussitôt. Tant que les
@@ -166,8 +172,40 @@ droite.
 | Entrée | Agrandir la photo |
 | Ctrl+A, Échap | Sélectionner tout le groupe, rien |
 
-**3. Retoucher** (`#/atelier/retoucher/<id>?n=<rang>`) : photo par photo, dans l'ordre du lot (sans les photos mises
-de côté). **Valider, suivante** rend la photo **vérifiée** : seules les vérifiées s'exportent.
+**3. Retoucher** (`#/atelier/retoucher/<id>`) : on choisit d'abord le **groupe** à retoucher, puis on le traite photo par
+photo, dans son ordre (`#/atelier/retoucher/<id>/<groupe>?n=<rang>`). **Valider, suivante** rend la photo **vérifiée** :
+seules les vérifiées s'exportent.
+
+**Options avant retouche** (homelab#487) : une boîte de dialogue s'ouvre au début de la retouche d'un groupe. Tout y est
+facultatif et vaut pour toutes ses photos.
+
+| | Téléphone | Numérisation |
+|---|---|---|
+| EXIF d'origine | conservé | effacé |
+| Cadre | fixe, image entière | fixe, au format reconnu (3:2, 4:3…) |
+| Détection des bords | non | oui |
+
+- **Préréglage proposé** : le dernier choisi dans le lot, sinon Téléphone. Chaque option se règle ensuite à part : EXIF,
+  cadre **Fixe** (proportion conservée) ou **Dynamique** (quatre coins libres), format, détection, nom, date, lieu, tags.
+- **Date** : celle de la première photo est montrée, sans être enregistrée. Une date saisie n'est écrite dans les photos
+  que si on coche **Écrire cette date dans les photos** ; EXIF effacé, elle l'est toujours.
+- **GPS du lieu** : seulement s'il manque, ou à la place de celui des photos ; EXIF effacé, il est toujours écrit.
+- Une valeur saisie ici passe avant celle qu'une photo avait gardée d'un ancien groupe. Les photos déjà validées gardent
+  leur option EXIF et leurs valeurs.
+- Tant qu'aucune photo n'est validée, la boîte se rouvre avec les options choisies, et le groupe reste modifiable dans
+  Trier et grouper.
+- L'option EXIF agit dès maintenant ; le cadre et la détection suivent encore le préréglage correspondant à l'EXIF, en
+  attendant homelab#488.
+
+**Annuler la retouche…** renvoie le groupe à l'étape Trier et grouper, après confirmation ; les options seront
+redemandées.
+
+| Conservé | Effacé |
+|---|---|
+| rotations, miroirs et cadres | validations |
+| tags du groupe et des photos | nom du groupe |
+| descriptions | dates, lieux et GPS, du groupe et des photos |
+| ordre et mises de côté | options EXIF et recadrage |
 
 **Disposition** (la même que l'éditeur de photo de la bibliothèque, [maquette 13](interface.md#visionneuse)) : à gauche une
 barre d'outils (quarts de tour, demi-tour, miroirs, cadre, détection des bords, support, noir et blanc), l'image, les
@@ -199,7 +237,8 @@ description, tags, fichier et développement du RAW), avec **Mettre de côté** 
   connus rangés par catégorie (Thème, Personne, Lieu) ; un clic ajoute ou retire un tag ; chaque catégorie se replie
   (elle ne montre alors que les tags appliqués). Les tags du groupe sont affichés grisés. **Mêmes tags que la
   précédente**.
-- **Mettre de côté** reste possible ; quand toutes les photos gardées sont validées : **Regrouper →**.
+- **Mettre de côté** reste possible ; quand toutes les photos du groupe sont validées : **Groupes du lot →**, puis
+  **Regrouper →** quand tous le sont.
 - Enregistrement au fil de l'eau dans le JSON de la photo (400 ms après la dernière modification, et avant de changer
   de photo).
 
@@ -220,7 +259,7 @@ découpe en d'autres groupes ou qu'on **nomme** tel quel. Un groupe porte un nom
 appliqués à toutes ses photos** à l'export (y compris celles ajoutées plus tard), tous facultatifs jusqu'à l'export (voir
 [Groupes](#groupes)). Déplacer une photo d'un groupe où une date, un lieu ou des tags sont saisis : elle les **garde**,
 sauf si on décoche la case. Un lot qui a encore des photos non validées est signalé, avec **Retoucher** et **Valider tout le lot** (pour
-les photos qu'on ne retouche pas). **Revoir un groupe** (`#/atelier/groupe/<id>`) : date, nom, lieu et tags du
+les photos qu'on ne retouche pas, dans les groupes dont les options sont choisies). **Revoir un groupe** (`#/atelier/groupe/<id>`) : date, nom, lieu et tags du
 groupe, ordre de ses photos ; à droite, **Cette photo seulement** : une autre date ou un autre lieu, des tags en plus.
 **Retoucher** y rouvre la photo à l'étape 3.
 
@@ -238,8 +277,8 @@ depuis la barre des étapes, qui mène au dernier lot traité. Sens, cadre et ta
 l'export ; une photo mise de côté quitte son groupe. L'ordre des photos d'un groupe se règle à l'étape
 Trier et grouper ou dans Revoir un groupe.
 
-**5. Exporter** (`#/atelier/exporter[/<id>]`) : tous les groupes prêts (un nom, une année, toutes leurs photos
-validées) ou un groupe. Un groupe sans nom ou sans année n'est pas exporté : la raison est affichée.
+**5. Exporter** (`#/atelier/exporter[/<id>]`) : tous les groupes prêts (des options, un nom, une année, toutes leurs
+photos validées) ou un groupe. S'il manque une de ces choses, le groupe n'est pas exporté : la raison est affichée.
 Le récapitulatif montre, par groupe, le dossier, les noms des fichiers, la date, le lieu et les tags communs, et les
 photos numérotées (survol : détail de la photo) ; les photos laissées dans l'atelier et les mises de côté à archiver
 sont signalées.
@@ -263,8 +302,8 @@ On **groupe avant de retoucher** (homelab#485) : toute photo de l'atelier est da
   photo** : sa date propre, sinon son EXIF ; elle suit l'ordre du groupe. Rien si l'EXIF doit être effacé : celui d'un
   scan donne le jour de la numérisation. Un groupe vidé où rien n'a été saisi disparaît.
 - **Options de retouche**, portées par le groupe : EXIF gardé ou effacé, écriture de la date et du GPS, cadre, détection.
-  En attendant leur écran (homelab#487), elles viennent du profil choisi pour le lot. L'option EXIF **reste attachée à
-  chaque photo** qui change de groupe : un scan mis dans un groupe de photos du téléphone perd toujours son EXIF.
+  Choisies au début de la retouche (voir [Écrans](#écrans)), elles sont nécessaires à l'export. L'option EXIF **reste
+  attachée à chaque photo** qui change de groupe : un scan mis dans un groupe de photos du téléphone perd toujours son EXIF.
 
 **D'où vient une valeur** (date, lieu et coordonnées, tags) :
 
@@ -276,16 +315,15 @@ On **groupe avant de retoucher** (homelab#485) : toute photo de l'atelier est da
 
 ## Photos du téléphone
 
-Un lot a un **profil** : `scans` (numérisations, par défaut) ou `phone` (photos prises avec le téléphone). On le choisit
-**à l'ouverture** du lot (Lots › boîte d'arrivée : deux cartes qui disent ce que chaque profil change) et on peut le **changer** ensuite (liste des lots de l'atelier). Il est
-gardé dans `plan.json` (`presets`) et donne les options de ses groupes (voir [Groupes](#groupes)).
+Les options d'un groupe disent si ses photos sont des numérisations ou des photos prises avec le téléphone (voir
+[Écrans](#écrans), options avant retouche). Il n'y a plus de profil de lot (homelab#487).
 
 | | Scans | Photos du téléphone |
 |---|---|---|
 | EXIF d'origine | **effacé** (`-all=`), seules les métadonnées saisies sont écrites | **gardé** (appareil, date et heure, GPS, réglages) ; tags, description et lieu saisis s'y ajoutent |
 | Date écrite | celle du groupe (précision tirée des `xx`) | celle de la prise de vue (EXIF) ; celle du groupe seulement si la photo n'en a pas ; une date propre à la photo prime |
 | GPS écrit | celui du lieu du groupe ou de la photo | **celui de la photo** s'il existe ; sinon celui du lieu du groupe |
-| Ordre du lot | par date à l'ouverture (EXIF, sinon date du fichier), puis celui des groupes, réglé à l'étape Trier et grouper | **par date de prise de vue** à l'ouverture ; « Ordre par date » le refait (sans date EXIF : à la fin, par nom) |
+| Ordre du lot | par date à l'ouverture (EXIF, sinon date du fichier), puis celui des groupes, réglé à l'étape Trier et grouper | **par date de prise de vue** à l'ouverture ; « Ordre par date » (écran Lots) le refait (sans date EXIF : à la fin, par nom) |
 | Recadrage | bords détectés, cadre placé dedans | **photo entière**, cadre **Origine** : pas de détection ; on le réduit et le déplace sans le déformer |
 | Date et lieu à l'étape Retoucher | saisis directement | **EXIF en lecture seule** (prise de vue, GPS, appareil, dimensions) ; **Modifier** ouvre la saisie |
 | Fichier exporté | image rendue (JPEG qualité 95) | JPEG ni recadré ni en noir et blanc : **copié tel quel, sans ré-encodage** ; sinon image rendue, EXIF d'origine recopié |
@@ -310,10 +348,8 @@ gardé dans `plan.json` (`presets`) et donne les options de ses groupes (voir [G
 
 | Route | Rôle |
 |---|---|
-| `POST /api/atelier/inbox/{id}/open` | corps facultatif `{"kind": "scans" \| "phone"}` ; `phone` ordonne le lot par date de prise de vue |
-| `PUT /api/atelier/lots/{id}/kind` | change la nature du lot |
 | `POST /api/atelier/lots/{id}/sort-by-date` | remet le lot dans l'ordre de prise de vue |
-| photos et lots | `kind` ; `taken` (date et heure EXIF), `gps`, et `exif` (`lat`, `lon`, `camera`, `width`, `height`) pour les lots `phone` |
+| photos | `kind` (`phone` : EXIF gardé, `scans` : effacé) ; `taken` (date et heure EXIF), `gps`, et `exif` (`lat`, `lon`, `camera`, `width`, `height`) si l'EXIF est gardé |
 
 ## Développer un RAW
 
@@ -412,6 +448,7 @@ enchaîner sans attendre le développement d'un RAW (une à deux secondes).
 | `start` | Nom du lot dont c'est le groupe de départ ; `null` pour les autres |
 | `number` | Numéro du nom provisoire « Groupe N » |
 | `date`, `label` | `null` tant que rien n'est saisi ; une date héritée n'est pas écrite |
+| `options` | `null` tant qu'elles n'ont pas été choisies : le groupe n'est pas exporté |
 | `options.exif` | `keep` ou `erase` |
 | `options.write_date` | EXIF gardé : la date du groupe remplace celle des photos (sinon, seulement si elle manque) |
 | `options.gps` | EXIF gardé : `missing` (le lieu du groupe complète le GPS) ou `replace` |
@@ -431,7 +468,9 @@ l'atelier. `presets` : dernier préréglage choisi dans le lot (`scans` ou `phon
 Consulter l'atelier n'écrit rien : les groupes de départ sont inscrits à l'analyse ou à la première modification.
 
 **Plan de version 1** (avant homelab#485) : repris sans perte à la lecture (groupes, ordre, profils des lots), puis copié
-dans `plan.v1.json` avant d'être réécrit. Pour revenir à une version antérieure de Galadriel, remettre cette copie à la
+dans `plan.v1.json` avant d'être réécrit. Le profil d'un lot donne les options de ses groupes ; elles restent à choisir
+pour les photos encore au groupe de départ et pour un groupe à cheval sur des lots de profils différents.
+Pour revenir à une version antérieure de Galadriel, remettre cette copie à la
 place de `plan.json` ; les groupes faits depuis sont perdus, et les JSON de photo où figurent `exif` ou `inherited` sont
 signalés illisibles tant qu'on n'en retire pas ces deux champs.
 

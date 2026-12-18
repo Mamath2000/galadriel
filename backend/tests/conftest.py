@@ -3,6 +3,7 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image, ImageDraw
 
+from app.atelier.groups import PRESETS
 from app.auth.api import COOKIE
 from app.auth.passwords import hash_password
 from app.config import Settings
@@ -74,9 +75,17 @@ def authed(app, profile: str = "owner", username: str | None = None, instance: s
     return client
 
 
+def choose(client: TestClient, lid: str, preset: str = "phone") -> None:
+    """Commence la retouche de tous les groupes d'un lot avec un préréglage (homelab#487)."""
+    body = {"options": PRESETS[preset].model_dump(), "preset": preset}
+    for g in client.get(f"/api/atelier/lots/{lid}").json()["groups"]:
+        r = client.post(f"/api/atelier/groups/{g['id']}/start", json=body)
+        assert r.status_code == 200, r.text
+
+
 def open_lot(client: TestClient, lot: str, body: dict | None = None, timeout: float = 30) -> dict:
     """Analyse la boîte d'arrivée et attend la fin de la tâche de fond (homelab#475) : la tâche finie.
-    `lot` : le dossier attendu ; `body["kind"]` : profil donné ensuite aux lots créés (homelab#481)."""
+    `lot` : le dossier attendu ; `body["kind"]` : préréglage choisi ensuite pour leurs groupes (`choose`)."""
     import time
 
     r = client.post("/api/atelier/inbox/analyze")
@@ -88,7 +97,7 @@ def open_lot(client: TestClient, lot: str, body: dict | None = None, timeout: fl
         if not job["running"]:
             if body:
                 for lid in job["atelier_lots"]:
-                    client.put(f"/api/atelier/lots/{lid}/kind", json=body)
+                    choose(client, lid, body["kind"])
             return job
         time.sleep(0.02)
     raise AssertionError(f"ouverture trop longue : {job}")

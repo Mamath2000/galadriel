@@ -289,8 +289,8 @@ class Plan(BaseModel):
     @classmethod
     def _upgrade(cls, data: object) -> object:
         """Plan de version 1 : mêmes groupes, même ordre ; le profil d'un lot devient son dernier préréglage et les
-        options de ses groupes. Un groupe à cheval sur des lots de profils différents reste sans options : chaque photo
-        y suit alors le préréglage de son lot (`exif_of`), comme avant."""
+        options de ses groupes. Un groupe à cheval sur des lots de profils différents reste sans options : elles sont à
+        choisir avant l'export."""
         if not isinstance(data, dict) or data.get("version", 1 if "kinds" in data else PLAN_VERSION) != 1:
             return data
         data = {**data, "version": PLAN_VERSION}
@@ -333,15 +333,6 @@ class Plan(BaseModel):
             if preset not in PRESETS:
                 raise ValueError(f"préréglage inconnu : {preset}")
         return v
-
-    def exif_of(self, lot: str, own: Exif | None, group: Group | None) -> Exif | None:
-        """EXIF gardé ou effacé : l'option attachée à la photo, sinon celle de son groupe, sinon le préréglage de son
-        lot ; None si rien n'a encore été choisi."""
-        if own:
-            return own
-        if group and group.options:
-            return group.options.exif
-        return PRESETS[self.presets[lot]].exif if lot in self.presets else None
 
     @model_validator(mode="after")
     def _check(self) -> Plan:
@@ -441,7 +432,7 @@ class Plan(BaseModel):
         n = 0
         while self.group(start_id(lot, n)):
             n += 1
-        g = Group(id=start_id(lot, n), start=lot, options=PRESETS.get(self.presets.get(lot, "")))
+        g = Group(id=start_id(lot, n), start=lot)  # sans options : choisies au début de sa retouche (homelab#487)
         self.groups.append(g)
         return g
 

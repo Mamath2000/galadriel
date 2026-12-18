@@ -78,15 +78,13 @@ export interface OpenJob {
   running: boolean;
 }
 
-/** Nature d'un lot : `scans` (numérisations : EXIF effacé à l'export) ou `phone` (photos du téléphone : EXIF gardé). */
-export type LotKind = "scans" | "phone";
-export const KIND_LABEL: Record<LotKind, string> = { scans: "Numérisation", phone: "Photos de téléphone" };
+/** Préréglages des options de retouche : photos du téléphone, numérisations. */
+export type Preset = "phone" | "scans";
 
 export interface LotSummary {
   id: string;
   name: string;
-  kind: LotKind;
-  kind_chosen: boolean; // sinon le profil est demandé à l'ouverture (homelab#481)
+  preset: Preset | null; // dernier préréglage choisi dans le lot, proposé à la retouche du groupe suivant
   total: number;
   checked: number;
   discarded: number;
@@ -109,13 +107,13 @@ export interface AtelierPhoto {
   id: string;
   lot: string;
   lot_name: string;
-  rank: number; // place dans le lot (`?n=` de l'écran Vérifier)
+  rank: number; // place dans le lot
   v: string; // version de la vignette (`thumb(id, v)`)
   name: string;
   files: string[];
   has_raw: boolean;
   has_jpeg: boolean;
-  kind: LotKind; // `phone` : EXIF gardé à l'export ; `scans` : effacé (option de la photo, de son groupe ou de son lot)
+  kind: Preset; // `phone` : EXIF gardé à l'export ; `scans` : effacé (option de la photo, sinon de son groupe)
   taken: string | null; // date et heure de prise de vue lues dans l'EXIF gardé, `2026-11-20T10:15`
   gps: boolean | null; // la photo porte ses coordonnées : elles priment sur le lieu du groupe (EXIF gardé)
   exif: PhoneExif | null; // EXIF gardé, affiché en lecture seule (homelab#477)
@@ -154,6 +152,25 @@ export interface RetouchOptions {
   detect: boolean;
 }
 
+export const PRESETS: Record<Preset, RetouchOptions> = {
+  phone: { exif: "keep", write_date: false, gps: "missing", crop: "fixed", ratio: null, detect: false },
+  scans: { exif: "erase", write_date: true, gps: "replace", crop: "fixed", ratio: null, detect: true },
+};
+
+/** Préréglage dont ces options reprennent l'EXIF et le cadre (la date et le GPS se règlent à part) ; null si aucun. */
+export function presetOf(o: RetouchOptions): Preset | null {
+  const same = (p: RetouchOptions) => p.exif === o.exif && p.crop === o.crop && p.ratio === o.ratio && p.detect === o.detect;
+  return same(PRESETS.phone) ? "phone" : same(PRESETS.scans) ? "scans" : null;
+}
+
+/** Options en quelques mots : « Téléphone », « EXIF effacé, coins libres, bords détectés ». */
+export function optionsText(o: RetouchOptions): string {
+  const preset = presetOf(o);
+  if (preset) return preset === "phone" ? "Téléphone" : "Numérisation";
+  const crop = o.crop === "free" ? "coins libres" : o.ratio ? `cadre ${o.ratio}` : o.detect ? "format reconnu" : "image entière";
+  return [o.exif === "erase" ? "EXIF effacé" : "EXIF conservé", crop, o.detect ? "bords détectés" : null].filter(Boolean).join(", ");
+}
+
 export interface Group {
   id: string;
   name: string; // `1987-07-xx - Vacances`, ou nom provisoire (celui du lot, « Groupe 2 »)
@@ -168,6 +185,7 @@ export interface Group {
   tags: TagRef[]; // appliqués à toutes les photos du groupe à l'export
   photos: string[]; // dans l'ordre d'export
   missing: string[]; // clés sans image
+  started: boolean; // retouche commencée (options choisies, une photo validée) : ne se modifie plus dans Trier
   unchecked: number;
   lots: number;
   exists: boolean; // dossier déjà dans la bibliothèque
@@ -262,6 +280,12 @@ export interface GroupBody {
   options?: RetouchOptions | null;
 }
 
+/** Début de la retouche d'un groupe : ses options, et les valeurs modifiées. */
+export interface StartBody extends GroupBody {
+  options: RetouchOptions;
+  preset?: Preset | null;
+}
+
 /** Photos déplacées : `keep` (par défaut) : elles gardent date, lieu et tags saisis de leur ancien groupe. */
 export interface NewGroupBody extends GroupBody {
   photos?: string[];
@@ -278,8 +302,6 @@ export const atelier = {
   inbox: () => call<InboxLot[]>(`${base}/inbox`),
   analyze: () => call<OpenJob>(`${base}/inbox/analyze`, { method: "POST" }),
   jobs: () => call<{ jobs: OpenJob[] }>(`${base}/jobs`),
-  setLotKind: (id: string, kind: LotKind) =>
-    call<{ lot: LotSummary; photos: AtelierPhoto[] }>(`${base}/lots/${id}/kind`, json("PUT", { kind })),
   sortLotByDate: (id: string) =>
     call<{ lot: LotSummary; photos: AtelierPhoto[] }>(`${base}/lots/${id}/sort-by-date`, { method: "POST" }),
   lots: () => call<{ lots: LotSummary[]; plan_error: string | null }>(`${base}/lots`),
@@ -288,7 +310,7 @@ export const atelier = {
   archiveLot: (id: string) =>
     call<{ archived: number; warnings: string[] }>(`${base}/lots/${id}/archive`, { method: "POST" }),
   checkLot: (id: string) =>
-    call<{ updated: number; failed: { id: string; error: string }[] }>(`${base}/lots/${id}/check`, { method: "POST" }),
+    call<{ updated: number; skipped: number; failed: { id: string; error: string }[] }>(`${base}/lots/${id}/check`, { method: "POST" }),
   patch: (id: string, patch: PhotoPatch) => call<AtelierPhoto>(`${base}/photos/${id}`, json("PATCH", patch)),
   /** Met des photos de côté d'un coup ; `addToGroup` et `createGroup` les reprennent. */
   discard: (ids: string[]) => call<{ discarded: number }>(`${base}/photos/discard`, json("POST", { ids })),
@@ -301,6 +323,9 @@ export const atelier = {
   group: (id: string) => call<{ group: Group; photos: AtelierPhoto[] }>(`${base}/groups/${id}`),
   createGroup: (body: NewGroupBody) => call<Group>(`${base}/groups`, json("POST", body)),
   editGroup: (id: string, body: GroupBody) => call<Group>(`${base}/groups/${id}`, json("PATCH", body)),
+  startGroup: (id: string, body: StartBody) => call<Group>(`${base}/groups/${id}/start`, json("POST", body)),
+  /** Annule la retouche : le groupe revient à l'étape Trier et grouper. */
+  resetGroup: (id: string) => call<Group>(`${base}/groups/${id}/reset`, { method: "POST" }),
   deleteGroup: async (id: string) => {
     const r = await fetch(`${base}/groups/${id}`, { method: "DELETE" });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail ?? r.statusText);

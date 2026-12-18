@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { href } from "../router";
-import { atelier, photoTransform, STATE_LABEL, type AtelierPhoto, type LotSummary } from "./api";
+import { atelier, photoTransform, STATE_LABEL, type AtelierPhoto, type Group } from "./api";
 
 const LOT_KEY = "galadriel.atelier.lot";
 
@@ -20,30 +19,25 @@ export function rememberedLot(): string | null {
   }
 }
 
-/** Photos d'un lot de l'atelier, rechargeables. */
-export function useLot(id: string) {
-  const [lot, setLot] = useState<LotSummary | null>(null);
+/** Un groupe et ses photos, dans l'ordre d'export. */
+export function useGroup(id: string) {
+  const [group, setGroup] = useState<Group | null>(null);
   const [list, setList] = useState<AtelierPhoto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const reload = useCallback(async () => {
-    try {
-      const r = await atelier.lot(id);
-      setLot(r.lot);
-      setList(r.photos);
-      setError(r.plan_error ? `plan.json illisible, à corriger à la main : ${r.plan_error}` : null);
-    } catch (e) {
-      setError((e as Error).message);
-    }
-  }, [id]);
   useEffect(() => {
-    rememberLot(id);
-    reload();
-  }, [reload, id]);
+    atelier
+      .group(id)
+      .then((r) => {
+        setGroup(r.group);
+        setList(r.photos);
+      })
+      .catch((e) => setError((e as Error).message));
+  }, [id]);
   /** Remplace une photo de la liste (réponse du serveur ou modification affichée tout de suite). */
   const put = useCallback((id: string, patch: Partial<AtelierPhoto>) => {
     setList((l) => l && l.map((p) => (p.id === id ? { ...p, ...patch } : p)));
   }, []);
-  return { lot, list, setList, error, setError, reload, put };
+  return { group, list, error, setError, put };
 }
 
 const SIZE_KEY = "galadriel.atelier.tile";
@@ -74,21 +68,6 @@ export function TileSize({ size, onChange }: { size: number; onChange: (n: numbe
       Taille
       <input type="range" min={110} max={340} step={10} value={size} onChange={(e) => onChange(Number(e.target.value))} />
     </label>
-  );
-}
-
-/** En-tête des écrans d'un lot : retour aux lots, nom du lot, résumé, état de l'enregistrement. */
-export function LotHead({ lot, meta, save }: { lot: LotSummary; meta: React.ReactNode; save?: string | null }) {
-  return (
-    <header className="at-mhead">
-      <a className="btn small" href={href({ name: "atelier" })}>← Lots</a>
-      <div className="at-vtitle">
-        <span>{lot.name}</span>
-        <span className="at-meta">{meta}</span>
-      </div>
-      <div className="at-grow" />
-      {save && <span className="at-save" role="status">{save}</span>}
-    </header>
   );
 }
 

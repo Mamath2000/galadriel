@@ -5,11 +5,10 @@ import { useAuth } from "./auth/AuthProvider";
 import { BACKUP_IN_PROGRESS } from "./auth/http";
 import { Export } from "./atelier/Export";
 import { GroupReview } from "./atelier/GroupReview";
-import { KindGate } from "./atelier/KindGate";
 import { Lots } from "./atelier/Lots";
 import { Regroup } from "./atelier/Regroup";
 import { Sort } from "./atelier/Sort";
-import { Verify } from "./atelier/Verify";
+import { Retouch } from "./atelier/Retouch";
 import { fmt, library, photos, type ScanStatus, type Summary } from "./library/api";
 import { YearsView, YearView } from "./library/Explorer";
 import { PhotoGrid } from "./library/PhotoGrid";
@@ -203,13 +202,9 @@ export default function App() {
       ) : route.name === "atelier" ? (
         <Lots />
       ) : route.name === "atelier-lot" ? (
-        <KindGate key={route.id} id={route.id}>
-          <Sort id={route.id} />
-        </KindGate>
+        <Sort key={route.id} id={route.id} group={route.group} />
       ) : route.name === "atelier-edit" ? (
-        <KindGate key={route.id} id={route.id}>
-          <Verify id={route.id} n={route.n} />
-        </KindGate>
+        <Retouch key={route.id} id={route.id} group={route.group} n={route.n} />
       ) : route.name === "atelier-group" ? (
         <Regroup />
       ) : route.name === "atelier-review" ? (

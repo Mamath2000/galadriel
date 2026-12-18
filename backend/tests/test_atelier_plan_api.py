@@ -1,7 +1,7 @@
 import json
 
 import pytest
-from conftest import make_scan
+from conftest import choose, make_scan
 
 from app.atelier import Atelier
 from app.atelier.files import photo_id
@@ -92,7 +92,7 @@ def test_group_detail_and_photo_rank(client, photos):
 def test_edit_and_delete(paths, client, photos, settings):
     g = new_group(client)
     client.post(f"/api/atelier/groups/{g['id']}/photos", json={"ids": [photos["a1"]]})
-    r = client.patch(f"/api/atelier/groups/{g['id']}", json={"date": "1987-12-xx", "place": "Tours"})
+    r = client.patch(f"/api/atelier/groups/{g['id']}", json={"date": "1987-12-xx", "place": "Tours", "options": {}})
     assert r.status_code == 200 and r.json()["name"] == "1987-12-xx - Noël" and r.json()["place"] == "Tours"
     r = client.patch(f"/api/atelier/groups/{g['id']}", json={"label": ""}).json()
     assert (r["label"], r["name"], r["path"], r["blocked"]) == (None, "Groupe 1", None, ["nom manquant"])
@@ -140,7 +140,10 @@ def test_check_lot(paths, client, photos, settings):
 
     (paths.atelier / LOT_A / "a2.json").write_text(json.dumps({"version": 1, "state": "discarded"}))
     r = client.post(f"/api/atelier/lots/{lot_id(LOT_A)}/check").json()
-    assert r == {"updated": 1, "failed": []}  # a3 (à vérifier) ; a1 déjà vérifiée, a2 écartée inchangées
+    assert r == {"updated": 0, "skipped": 1, "failed": []}  # options du groupe pas encore choisies (homelab#487)
+    choose(client, lot_id(LOT_A), "scans")
+    r = client.post(f"/api/atelier/lots/{lot_id(LOT_A)}/check").json()
+    assert r == {"updated": 1, "skipped": 0, "failed": []}  # a3 ; a1 déjà vérifiée, a2 écartée inchangées
     states = {p["name"]: p["state"] for p in client.get(f"/api/atelier/lots/{lot_id(LOT_A)}").json()["photos"]}
     assert states == {"a1": "checked", "a2": "discarded", "a3": "checked"}
 
