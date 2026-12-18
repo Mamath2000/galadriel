@@ -33,7 +33,8 @@ from .inbox import Inbox, lot_id, raw_pairs
 from .jobs import Job, Jobs
 from .previews import Previews, sneak_peek
 from .shots import Shot, source_of
-from .values import GroupDate, exif_mode, group_dates, moved, started, unstarted, without_group_values
+from .values import GroupDate, Values, exif_mode, group_dates, moved, started, unstarted, without_group_values
+from .values import resolve as values_of
 
 NO_CACHE = {"Cache-Control": "no-cache"}  # revalidé à chaque affichage (ETag) : une source remplacée se voit
 # URL versionnée (`?v=`, `PhotoEntry.version`) : le navigateur garde la vignette sans redemander (homelab#479).
@@ -134,6 +135,19 @@ def _date(when: PartialDate | None) -> str | None:
     return when.label if when else None
 
 
+def _values_out(v: Values, shot: Shot | None) -> dict:
+    """Date, lieu et coordonnées que l'export écrira ou laissera dans la photo, et d'où ils viennent (homelab#488)."""
+    keeps_date, keeps_gps = v.keeps_date(shot), v.keeps_gps(shot)
+    return {
+        "date": _date(shot.day if keeps_date else v.date),
+        "date_from": "exif" if keeps_date else v.date_from,
+        "place": v.place,
+        "place_from": v.place_from,
+        "geo": {"lat": shot.lat, "lon": shot.lon, "id": None, "label": None} if keeps_gps else _geo(v.geo),
+        "geo_from": "exif" if keeps_gps else v.place_from if v.geo else None,
+    }
+
+
 def _photo_out(e: PhotoEntry, plan: Plan, rank: int, dates: dict[str, GroupDate], shot: Shot | None = None) -> dict:
     """`dates` : date effective des groupes (`values.group_dates`) ; `shot` : seulement si l'EXIF est gardé."""
     g = plan.group_of(e.key)
@@ -170,6 +184,7 @@ def _photo_out(e: PhotoEntry, plan: Plan, rank: int, dates: dict[str, GroupDate]
         "inherited": {"date": _date(old.date), "place": old.place, "geo": _geo(old.geo), "tags": _tags(old.tags)}
         if old
         else None,  # gardé de l'ancien groupe : prime sur le groupe, pas sur les saisies de la photo
+        "values": _values_out(values_of(d, g, dates[g.id].date if g else None), shot),
         "group": {
             "id": g.id,
             "name": g.dated(dates[g.id].date).name,

@@ -15,9 +15,10 @@ from typing import Literal
 
 from .files import Inherited, PhotoEntry, PhotoFile, PhotoState
 from .groups import Exif, Geo, Group, PartialDate, PhotoTag, Plan, RetouchOptions, merge_tags
-from .shots import Shots
+from .shots import Shot, Shots
 
 Origin = Literal["group", "photo", "exif"]  # date saisie sur le groupe, ou de sa première photo (saisie, EXIF)
+Source = Literal["photo", "kept", "group", "exif"]  # valeur d'une photo ; `kept` : gardée du groupe qu'elle a quitté
 
 
 @dataclass(frozen=True)
@@ -36,6 +37,16 @@ class Values:
     geo: Geo | None
     write_gps: bool
     tags: list[PhotoTag]  # du groupe, puis de la photo
+    date_from: Source | None = None
+    place_from: Source | None = None
+
+    def keeps_date(self, shot: Shot | None) -> bool:
+        """La date et l'heure de l'EXIF restent dans le fichier (`shot` : seulement si l'EXIF est gardé)."""
+        return shot is not None and shot.taken is not None and not self.write_date
+
+    def keeps_gps(self, shot: Shot | None) -> bool:
+        """Le GPS de l'EXIF reste dans le fichier : rien ne le remplace."""
+        return shot is not None and shot.has_gps and not (self.write_gps and self.geo)
 
 
 def exif_of(data: PhotoFile, group: Group | None) -> Exif | None:
@@ -76,24 +87,36 @@ def resolve(data: PhotoFile, group: Group | None, group_date: PartialDate | None
     """Valeurs de la photo. `group_date` : date effective du groupe (`group_dates`), sinon sa date saisie."""
     options = (group.options if group else None) or RetouchOptions()
     old = data.inherited
+    date_from: Source
+    place_from: Source
     if data.date:
-        when, write_date = data.date, True
+        when, write_date, date_from = data.date, True, "photo"
     elif old and old.date:
-        when, write_date = old.date, old.write_date
+        when, write_date, date_from = old.date, old.write_date, "kept"
     else:
-        when, write_date = group_date or (group.date if group else None), options.write_date
+        when, write_date, date_from = group_date or (group.date if group else None), options.write_date, "group"
     if data.place:
-        place, geo, write_gps = data.place, data.geo, True
+        place, geo, write_gps, place_from = data.place, data.geo, True, "photo"
     elif old and old.place:
-        place, geo, write_gps = old.place, old.geo, old.gps == "replace"
+        place, geo, write_gps, place_from = old.place, old.geo, old.gps == "replace", "kept"
     else:
-        place, geo, write_gps = (
+        place, geo, write_gps, place_from = (
             group.place if group else None,
             group.geo if group else None,
             options.gps == "replace",
+            "group",
         )
     shared = old.tags if old and old.tags else (group.tags if group else [])
-    return Values(when, write_date, place, geo, write_gps, merge_tags(shared, data.tags))
+    return Values(
+        when,
+        write_date,
+        place,
+        geo,
+        write_gps,
+        merge_tags(shared, data.tags),
+        date_from if when else None,
+        place_from if place else None,
+    )
 
 
 def without_group_values(data: PhotoFile, group: Group | None, exif: Exif | None) -> PhotoFile:
@@ -139,11 +162,13 @@ def started(data: PhotoFile, group: Group, entered: set[str]) -> PhotoFile:
     """Photo d'un groupe dont la retouche commence (homelab#487). Les options choisies valent pour tout le groupe :
     l'option EXIF attachée à la photo est levée, sauf si elle est déjà validée. `entered` : valeurs qu'on vient de
     saisir pour le groupe (`date`, `place`, `tags`) ; elles passent avant celles gardées d'un ancien groupe, dont les
-    tags sont repris sur la photo."""
+    tags sont repris sur la photo. Une photo jamais recadrée reprendra le cadre des options (homelab#488)."""
     if data.state == PhotoState.CHECKED:
         same = group.options and data.exif == group.options.exif
         return data.model_copy(update={"exif": None}) if same else data
     update: dict = {"exif": None}
+    if data.corners is None:
+        update["crop_ratio"] = None
     if old := data.inherited:
         drop: dict = {}
         if "date" in entered:

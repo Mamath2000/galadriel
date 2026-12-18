@@ -141,14 +141,12 @@ def change_for(
     d = entry.data
     v = resolve(d, group)
     assert v.date is not None  # un groupe sans date n'est pas exporté
-    keep_date = shot is not None and shot.taken is not None and not v.write_date
-    keep_gps = shot is not None and shot.has_gps and not v.write_gps
     change = Change(
         add=[(t.category, t.name) for t in v.tags],
-        date=UNSET if keep_date else v.date.iso,
+        date=UNSET if v.keeps_date(shot) else v.date.iso,
         place=v.place if v.place else UNSET,
         description=d.description if d.description else UNSET,
-        gps=(v.geo.lat, v.geo.lon) if v.geo and not keep_gps else UNSET,
+        gps=(v.geo.lat, v.geo.lon) if v.geo and not v.keeps_gps(shot) else UNSET,
     ).normalized()
     return v.date, v.place, v.tags, v.geo, change
 

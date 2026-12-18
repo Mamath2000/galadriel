@@ -1,4 +1,4 @@
-import type { CropRatio, Point } from "./api";
+import type { CropRatio, Point, RetouchOptions } from "./api";
 
 /** Géométrie du recadrage. Les coins sont enregistrés dans le repère de l'original (0..1, HG HD BD BG) ; l'écran
  * travaille dans le repère affiché, après la rotation horaire `r` (0, 90, 180, 270). */
@@ -138,15 +138,19 @@ export function guessRatio(reference: Point[] | null, r: number, natural: [numbe
   return best;
 }
 
-/** Zone affichée d'un cadre (pour le reprendre sur la photo suivante). */
-export function viewRect(corners: Point[] | null, r: number): Rect {
-  return bounds((corners ?? FULL).map((c) => toView(c, r)));
+/** Cadre de départ d'une photo selon les options de son groupe (homelab#488). `edges` : bords détectés, null si on n'en
+ * cherche pas ou si rien n'est trouvé ; le cadre fixe se pose alors sur l'image entière. Sans format choisi : celui
+ * reconnu dans les bords, sinon la proportion de la photo. `natural` null : taille encore inconnue, admise seulement
+ * quand elle ne sert pas (`startNeedsSize`). */
+export function startFrame(o: RetouchOptions, edges: Point[] | null, r: number, natural: [number, number] | null): { crop_ratio: CropRatio | null; corners: Point[] | null } {
+  if (o.crop === "free") return { crop_ratio: null, corners: edges };
+  if (!natural) return { crop_ratio: o.ratio ?? "orig", corners: null };
+  const ratio = o.ratio ?? (edges && (guessRatio(edges, r, natural) ?? guessRatio(null, r, natural))) ?? "orig";
+  return { crop_ratio: ratio, corners: fixedFrame(edges, r, ratio, natural, undefined, edges ? INSET : 0) };
 }
 
-/** Cadre de proportion fixe placé comme un cadre précédent (`zone`, repère affiché), dans le sens `portrait`. */
-export function frameAt(zone: Rect, r: number, ratio: CropRatio, natural: [number, number], portrait: boolean): Point[] | null {
-  return rectToCorners(fitRect(zone, ratioValue(ratio, portrait, natural), viewSize(natural, r)), r);
-}
+/** Faut-il la taille de l'image pour poser le cadre de départ ? Non s'il s'agit de l'image entière. */
+export const startNeedsSize = (o: RetouchOptions) => o.detect || (o.crop === "fixed" && o.ratio !== null);
 
 /** Sens d'un cadre (en pixels affichés), droit ou incliné. */
 export function framePortrait(corners: Point[] | null, r: number, natural: [number, number]): boolean {

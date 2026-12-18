@@ -103,6 +103,9 @@ export interface RawSettings {
   exposure?: number;
 }
 
+/** Origine d'une valeur : saisie sur la photo, gardée de l'ancien groupe, du groupe, ou de l'EXIF gardé. */
+export type ValueSource = "photo" | "kept" | "group" | "exif";
+
 export interface AtelierPhoto {
   id: string;
   lot: string;
@@ -133,6 +136,15 @@ export interface AtelierPhoto {
   geo: Geo | null; // coordonnées du lieu propre à la photo
   /** Gardé du groupe que la photo a quitté (homelab#485) : prime sur le groupe, pas sur les saisies de la photo. */
   inherited: { date: string | null; place: string | null; geo: Geo | null; tags: TagRef[] } | null;
+  /** Ce que l'export écrira ou laissera dans la photo, et d'où cela vient (homelab#488) ; calculé par le serveur. */
+  values: {
+    date: string | null; // `exif` : jour de la prise de vue, son heure est dans `taken`
+    date_from: ValueSource | null;
+    place: string | null;
+    place_from: ValueSource | null;
+    geo: Geo | null;
+    geo_from: ValueSource | null;
+  };
   /** Null : photo mise de côté. `start` : groupe de départ du lot ; `date` : saisie ou héritée de la première photo. */
   group: { id: string; name: string; start: boolean; date: string | null; place: string | null; geo: Geo | null; tags: TagRef[] } | null;
   error: string | null; // JSON illisible

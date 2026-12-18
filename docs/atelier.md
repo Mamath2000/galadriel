@@ -194,8 +194,13 @@ facultatif et vaut pour toutes ses photos.
   leur option EXIF et leurs valeurs.
 - Tant qu'aucune photo n'est validée, la boîte se rouvre avec les options choisies, et le groupe reste modifiable dans
   Trier et grouper.
-- L'option EXIF agit dès maintenant ; le cadre et la détection suivent encore le préréglage correspondant à l'EXIF, en
-  attendant homelab#488.
+- **Cadre de départ** de chaque photo, selon ces options (homelab#488) :
+
+| | Sans détection | Avec détection |
+|---|---|---|
+| **Fixe**, sans format choisi | image entière | format reconnu, dans les bords détectés |
+| **Fixe**, 3:2 par exemple | 3:2 centré | 3:2 dans les bords détectés |
+| **Dynamique** | image entière, coins libres | coins sur les bords détectés |
 
 **Annuler la retouche…** renvoie le groupe à l'étape Trier et grouper, après confirmation ; les options seront
 redemandées.
@@ -208,35 +213,37 @@ redemandées.
 | ordre et mises de côté | options EXIF et recadrage |
 
 **Disposition** (la même que l'éditeur de photo de la bibliothèque, [maquette 13](interface.md#visionneuse)) : à gauche une
-barre d'outils (quarts de tour, demi-tour, miroirs, cadre, détection des bords, support, noir et blanc), l'image, les
-raccourcis et la bande de vignettes ; à droite un panneau par sections (date à sa précision, lieu et coordonnées,
-description, tags, fichier et développement du RAW), avec **Mettre de côté** et **Valider** toujours visibles en bas.
+barre d'outils (quarts de tour, demi-tour, miroirs, cadre, détection des bords, noir et blanc), l'image, les
+raccourcis et la bande de vignettes ; à droite le fichier, les propriétés, les tags et le développement du RAW, avec
+**Mettre de côté**, **Valider** et **Tags de la précédente** toujours visibles en bas.
 
-- **Date, lieu et position** : ceux du groupe tant qu'on n'en donne pas d'autres ; **Enregistrer pour cette photo** leur
-  donne les siens (date à l'année, au mois ou au jour ; latitude et longitude, reprises du lieu choisi dans GeoNames ou
-  saisies), **Reprendre ceux du groupe** les efface. L'année laissée vide, le lieu s'enregistre seul.
-- **Cadre** : à proportion fixe par défaut, **Origine** (la proportion du fichier lui-même, homelab#478 ; puis 3:2,
-  4:3, 1:1, 16:9), ou **Libre** (4 coins déplaçables à la
+- **Propriétés** (homelab#488) : date, lieu, GPS et description **tels qu'ils seront exportés**, en lecture, avec leur
+  origine : **EXIF**, **Groupe**, **Ancien groupe** ou **Photo**. **Modifier** les change pour cette photo seulement
+  (date à l'année, au mois ou au jour ; latitude et longitude, reprises du lieu choisi dans GeoNames ou saisies). Seul ce
+  qui a changé devient propre à la photo : corriger le lieu garde la date et l'heure de l'EXIF. **Valeurs héritées** retire la
+  date et le lieu propres à la photo. Une saisie en cours est enregistrée en changeant de photo ; si elle est invalide, on
+  reste sur la photo.
+- **Cadre** : toujours ajustable photo par photo, en partant de celui des options : **Origine** (la proportion du fichier
+  lui-même, homelab#478 ; puis 3:2, 4:3, 1:1, 16:9), ou **Dynamique** (4 coins déplaçables à la
   souris, au doigt ou au clavier ; flèches, Maj : pas plus grand). Cadre fixe : glisser pour le déplacer, un coin pour
   le redimensionner depuis le coin opposé, **molette** pour l'agrandir ou le réduire autour de son centre, sans
   déformation. **Maj + molette** fait tourner le cadre (fixe ou libre) autour de son centre, 0,5° par cran, pour
   redresser une photo prise de travers : il rétrécit au besoin pour rester dans l'image, et l'export le remet droit.
   L'inclinaison est affichée, avec **Redresser** pour revenir à 0°. La proportion suit le sens de la photo (3:2 devient 2:3 en portrait) ; **Pivoter le cadre** passe en
-  portrait ou en paysage. Le dernier choix est gardé dans le navigateur.
-- **D'une photo à la suivante**, tout reste en place : une photo jamais recadrée reprend **tel quel** le cadre de la
-  photo précédente (même place, même taille, même forme, libre ou fixe), le support et le noir et blanc ; si elle est
-  dans l'autre sens (portrait après paysage), le cadre est transposé : ses marges suivent, 3:2 devient 2:3. Seule la
-  première photo réglée est **analysée** : le cadre fixe se place dans les bords détectés, avec une marge de 4 % pour ne
-  pas mordre sur le fond ou la bordure du tirage. **Détecter** relance la détection à la demande selon le support
-  (Auto, Tirage, Diapo), **Image entière** annule le recadrage. Les coins restent dans le repère de l'original :
-  tourner l'image ne les change pas.
+  portrait ou en paysage.
+- **Chaque photo a son propre cadre** : rien n'est repris de la précédente (homelab#488). Avec la détection, les bords sont
+  cherchés sur **chaque** photo, d'avance pour la suivante, et le cadre fixe s'y place avec une marge de 4 % pour ne pas
+  mordre sur le fond ou la bordure du tirage ; **Valider** attend que le cadre soit posé. Une photo validée ou déjà
+  recadrée n'est jamais recalculée. **Détecter** relance la détection à la demande, **Image entière** annule le recadrage.
+  Les coins restent dans le repère de l'original : tourner l'image ne les change pas. Pour des numérisations, le noir et
+  blanc de la photo précédente est repris.
 - **Image** : noir et blanc, **quarts de tour** et demi-tour, miroir horizontal (gauche ↔ droite) et vertical
   (haut ↔ bas), pour un négatif ou une diapositive scannés à l'envers. Appliqués à l'affichage, rendus à l'exécution
   du plan.
-- **Description**, puis **tags** : une seule zone, avec la saisie d'un nouveau tag (et sa catégorie) puis tous les tags
+- **Tags** : une seule zone, avec la saisie d'un nouveau tag (et sa catégorie) puis tous les tags
   connus rangés par catégorie (Thème, Personne, Lieu) ; un clic ajoute ou retire un tag ; chaque catégorie se replie
-  (elle ne montre alors que les tags appliqués). Les tags du groupe sont affichés grisés. **Mêmes tags que la
-  précédente**.
+  (elle ne montre alors que les tags appliqués). Un tag créé sur une photo est proposé aussitôt sur les suivantes, en tête
+  de sa catégorie. Les tags du groupe sont affichés grisés. **Tags de la précédente** les ajoute à ceux de la photo.
 - **Mettre de côté** reste possible ; quand toutes les photos du groupe sont validées : **Groupes du lot →**, puis
   **Regrouper →** quand tous le sont.
 - Enregistrement au fil de l'eau dans le JSON de la photo (400 ms après la dernière modification, et avant de changer
@@ -249,7 +256,8 @@ description, tags, fichier et développement du RAW), avec **Mettre de côté** 
 | ← → | Photo précédente / suivante (sans valider) |
 | B | Noir et blanc |
 | T | Saisir un tag |
-| P | Mêmes tags que la précédente |
+| P | Tags de la précédente |
+| Maj+Entrée | Tags de la précédente, puis valider, suivante |
 
 Les raccourcis sont ignorés pendant une saisie (Échap quitte le champ).
 
@@ -324,17 +332,16 @@ Les options d'un groupe disent si ses photos sont des numérisations ou des phot
 | Date écrite | celle du groupe (précision tirée des `xx`) | celle de la prise de vue (EXIF) ; celle du groupe seulement si la photo n'en a pas ; une date propre à la photo prime |
 | GPS écrit | celui du lieu du groupe ou de la photo | **celui de la photo** s'il existe ; sinon celui du lieu du groupe |
 | Ordre du lot | par date à l'ouverture (EXIF, sinon date du fichier), puis celui des groupes, réglé à l'étape Trier et grouper | **par date de prise de vue** à l'ouverture ; « Ordre par date » (écran Lots) le refait (sans date EXIF : à la fin, par nom) |
-| Recadrage | bords détectés, cadre placé dedans | **photo entière**, cadre **Origine** : pas de détection ; on le réduit et le déplace sans le déformer |
-| Date et lieu à l'étape Retoucher | saisis directement | **EXIF en lecture seule** (prise de vue, GPS, appareil, dimensions) ; **Modifier** ouvre la saisie |
+| Recadrage (préréglage) | bords détectés, cadre placé dedans | **photo entière**, cadre **Origine** : pas de détection ; on le réduit et le déplace sans le déformer |
+| Date et lieu à l'étape Retoucher | ceux du groupe | ceux de l'**EXIF** (prise de vue, GPS), avec l'appareil et les dimensions ; dans les deux cas, **Modifier** ouvre la saisie |
 | Fichier exporté | image rendue (JPEG qualité 95) | JPEG ni recadré ni en noir et blanc : **copié tel quel, sans ré-encodage** ; sinon image rendue, EXIF d'origine recopié |
 
 - **Rotation et miroir sans perte** : sur une photo copiée, le sens corrigé est écrit dans l'**orientation EXIF** (en tenant
   compte de celle de la prise de vue), les pixels ne changent pas. Une photo recadrée, en noir et blanc, ou tirée d'un RAW est
   rendue : son EXIF est recopié avec l'orientation remise à 1 (la taille d'origine, devenue fausse, n'est pas recopiée).
-- **EXIF en lecture seule** (homelab#477) : Retoucher montre la prise de vue, la position GPS (avec sa carte), l'appareil
-  et les dimensions. **Modifier** ouvre la saisie de la date et du lieu, partant de l'EXIF : enregistrées, elles
-  **remplacent l'EXIF à l'export** ; des coordonnées saisies remplacent le GPS de la photo (un lieu sans coordonnées le
-  garde). **Remettre l'EXIF** efface la saisie. « Reprendre de la précédente » n'y reprend que les tags.
+- **EXIF en lecture seule** (homelab#477) : Retoucher montre la prise de vue et le GPS gardés, marqués **EXIF**. Une date
+  ou un lieu saisi avec **Modifier** les **remplace à l'export** (un lieu sans coordonnées garde le GPS de la photo) ;
+  **Valeurs héritées** les rétablit.
 - **Vue par date** (homelab#476) : dans Regrouper, les photos sont rangées sous des intertitres **année ›
   mois › jour**, repliables, et « Sans date ». L'intertitre suit l'ordre du lot : une photo déplacée à la main prend son
   propre intertitre au lieu d'être remise dans son jour. Dans Regrouper, **Sélectionner** sur un intertitre choisit les

@@ -314,6 +314,54 @@ def test_a_photo_keeps_the_values_of_the_group_it_leaves(paths, client):
     assert a["inherited"] is None and a["place"] == "Vannes" and a["group"]["date"] == "1999-xx-xx"
 
 
+@needs_exiftool
+def test_a_photo_tells_what_will_be_written_and_where_it_comes_from(paths, client):
+    """Retoucher affiche ce que l'export fera (homelab#488) : mêmes règles des deux côtés."""
+    phone_jpeg(paths.atelier / A / "a.jpg", "2026:11:20 10:15:00")
+    phone_jpeg(paths.atelier / A / "b.jpg", None, gps=False)
+    geo = {"lat": 48.85, "lon": 2.35}
+    g = create(client, label="X", date="2026-12-24", place="Paris", geo=geo, photos=ids(A, "ab"))
+
+    def start(**options):
+        r = client.post(f"/api/atelier/groups/{g['id']}/start", json={"options": options})
+        assert r.status_code == 200, r.text
+
+    def values(n):
+        v = photo(client, f"{A}/{n}")["values"]
+        place = round(v["geo"]["lat"], 2) if v["geo"] else None
+        return v["date"], v["date_from"], v["place"], v["place_from"], place, v["geo_from"]
+
+    start(exif="keep")
+    assert values("a") == ("2026-11-20", "exif", "Paris", "group", 47.48, "exif")
+    assert values("b") == ("2026-12-24", "group", "Paris", "group", 48.85, "group")  # l'EXIF n'a rien
+    start(exif="keep", write_date=True, gps="replace")
+    assert values("a") == ("2026-12-24", "group", "Paris", "group", 48.85, "group")
+    start(exif="erase")
+    assert values("a") == ("2026-12-24", "group", "Paris", "group", 48.85, "group")
+    start(exif="keep")
+    r = client.patch(f"/api/atelier/photos/{pid(f'{A}/a')}", json={"place": "Chez Mamie", "geo": None})
+    assert r.json()["values"]["place_from"] == "photo"
+    assert values("a") == ("2026-11-20", "exif", "Chez Mamie", "photo", 47.48, "exif")  # lieu sans GPS : EXIF gardé
+    client.patch(f"/api/atelier/photos/{pid(f'{A}/a')}", json={"date": "1987-07"})
+    assert values("a")[:2] == ("1987-07-xx", "photo")
+    other = create(client, label="Y", date="1990")
+    client.post(f"/api/atelier/groups/{other['id']}/photos", json={"ids": ids(A, "b")})
+    assert values("b") == ("2026-12-24", "kept", "Paris", "kept", 48.85, "kept")
+
+
+def test_starting_again_frames_only_the_photos_never_cropped(paths, client):
+    """Les cadres existants ne sont pas recalculés ; une photo entière reprendra le cadre des nouvelles options."""
+    put(paths, A, "a", "b", "c", crop_ratio="orig")
+    corners = [[0.1, 0.1], [0.9, 0.1], [0.9, 0.9], [0.1, 0.9]]
+    client.patch(f"/api/atelier/photos/{pid(f'{A}/b')}", json={"corners": corners})
+    client.patch(f"/api/atelier/photos/{pid(f'{A}/c')}", json={"state": "checked"})
+    choose(client, lot_id(A), "scans")
+    assert photo(client, f"{A}/a")["crop_ratio"] is None
+    b = photo(client, f"{A}/b")
+    assert b["crop_ratio"] == "orig" and b["corners"] == corners
+    assert photo(client, f"{A}/c")["crop_ratio"] == "orig"  # déjà validée
+
+
 def test_value_priorities():
     old = Group(id="aaaaaa", date=PartialDate(year=1987), place="Bourges", options=PRESETS["phone"], label="A")
     new = Group(id="bbbbbb", date=PartialDate(year=1990), place="Carnac", options=PRESETS["scans"], label="B")

@@ -29,6 +29,21 @@ export function useKnownTags(withAtelier = false): KnownTag[] {
   return known;
 }
 
+/** Tags connus, complétés par ceux de `used` qui n'y sont pas encore (créés depuis le chargement) : placés en tête, ils
+ * sont proposés tout de suite sur la photo suivante (homelab#488). */
+export function withUsedTags(known: KnownTag[], used: TagRef[]): KnownTag[] {
+  const seen = new Set(known.map((t) => t.name.toLowerCase()));
+  const fresh = new Map<string, KnownTag>();
+  for (const t of used) {
+    const k = t.name.toLowerCase();
+    if (seen.has(k)) continue;
+    const hit = fresh.get(k);
+    if (hit) hit.count++;
+    else fresh.set(k, { name: t.name, category: t.category, count: 1 });
+  }
+  return fresh.size ? [...fresh.values(), ...known] : known;
+}
+
 /** Catégorie d'un tag connu (même nom, sans tenir compte de la casse), sinon undefined. */
 export function knownCategory(known: KnownTag[], name: string): TagCategory | undefined {
   const k = name.trim().toLowerCase();
