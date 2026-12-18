@@ -128,8 +128,41 @@ def test_opening_a_phone_lot_orders_it_by_date(paths, client, settings):
     lid = next(lot["id"] for lot in client.get("/api/atelier/inbox").json())
     job = open_lot(client, lid, {"kind": "phone"})
     assert job["phase"] == "done" and job["result"]["photos"] == 2 and job["total"] == 2  # vignettes faites
-    body = client.get(f"/api/atelier/lots/{lot_id('vacances')}").json()
+    body = client.get(f"/api/atelier/lots/{lot_id('2026-11 - vacances')}").json()
     assert body["lot"]["kind"] == "phone" and [p["name"] for p in body["photos"]] == ["y", "x"]
+
+
+def test_new_photos_join_their_month_at_their_date_without_resorting(paths, client, settings):
+    """Le lot du mois reste ouvert (homelab#480) : les photos arrivées ensuite s'y ajoutent « à vérifier », chacune
+    avant la première photo datée après elle ; l'ordre réglé à la main est gardé. Nature appliquée à chaque mois."""
+    inbox = paths.inbox / "tel"
+    inst(client.app).inbox.stable_seconds = 0
+    for stem, when in (("a", "09:00"), ("c", "11:00"), ("e", "13:00")):
+        phone_jpeg(inbox / f"{stem}.jpg", f"2026:11:20 {when}:00")
+    first = open_lot(client, lot_id("tel"), {"kind": "phone"})
+    lid = lot_id("2026-11 - tel")
+    assert first["atelier_lots"] == [lid]
+    ids = {p["name"]: p["id"] for p in client.get(f"/api/atelier/lots/{lid}").json()["photos"]}
+    order = client.put(f"/api/atelier/lots/{lid}/order", json={"ids": [ids[s] for s in "cae"]})  # c et a inversés
+    assert order.status_code == 200
+    assert client.post(f"/api/atelier/lots/{lid}/check").json()["updated"] == 3
+    phone_jpeg(inbox / "d.jpg", "2026:11:20 12:00:00")
+    phone_jpeg(inbox / "f.jpg", "2026:11:20 14:00:00")
+    phone_jpeg(inbox / "b.jpg", "2026:11:20 10:00:00")
+    phone_jpeg(inbox / "dec.jpg", "2026:12:01 08:00:00")
+    job = open_lot(client, lot_id("tel"), {"kind": "phone"})
+    assert job["phase"] == "done" and job["atelier_lots"] == [lid, lot_id("2026-12 - tel")]
+    assert job["atelier_lot"] == lot_id("2026-12 - tel")  # le mois le plus récent
+    assert [(o["lot"], o["merged"], o["photos"]) for o in job["result"]["lots"]] == [
+        ("2026-11 - tel", True, 3),
+        ("2026-12 - tel", False, 1),
+    ]
+    photos = client.get(f"/api/atelier/lots/{lid}").json()["photos"]
+    assert [p["name"] for p in photos] == ["b", "c", "a", "d", "e", "f"]
+    assert {p["name"]: p["state"] for p in photos} == {
+        "a": "checked", "b": "todo", "c": "checked", "d": "todo", "e": "checked", "f": "todo"
+    }  # fmt: skip
+    assert client.get(f"/api/atelier/lots/{lot_id('2026-12 - tel')}").json()["lot"]["kind"] == "phone"
 
 
 def test_opening_without_a_kind_keeps_scans(paths, client, settings):
@@ -138,8 +171,9 @@ def test_opening_without_a_kind_keeps_scans(paths, client, settings):
     make_scan(inbox / "s.jpg", size=(300, 200))
     inst(client.app).inbox.stable_seconds = 0
     lid = next(lot["id"] for lot in client.get("/api/atelier/inbox").json())
-    assert open_lot(client, lid)["phase"] == "done"
-    assert client.get(f"/api/atelier/lots/{lot_id('scans')}").json()["lot"]["kind"] == "scans"
+    job = open_lot(client, lid)
+    assert job["phase"] == "done"
+    assert client.get(f"/api/atelier/lots/{job['atelier_lot']}").json()["lot"]["kind"] == "scans"
 
 
 # --- export : EXIF gardé, sans ré-encodage --------------------------------------------------------------------------

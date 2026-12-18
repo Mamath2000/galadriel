@@ -20,7 +20,6 @@ from conftest import authed, front_operations, instance_operations, make_instanc
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app.atelier.inbox import lot_id
 from app.auth.policy import ROUTES
 from app.auth.sessions import utcnow
 from app.config import Settings
@@ -94,8 +93,9 @@ def fill(app, name: str) -> dict:
     inst.inbox.stable_seconds = 0
     jpeg(paths.inbox / "lot" / "x.jpg", name)
     jpeg(paths.inbox / "lot" / "y.jpg", name, 9)
-    assert open_lot(admin, admin.get("/api/atelier/inbox").json()[0]["id"])["phase"] == "done"
-    lid = lot_id("lot")
+    job = open_lot(admin, admin.get("/api/atelier/inbox").json()[0]["id"])
+    assert job["phase"] == "done"
+    lid = job["atelier_lot"]  # lot du mois de prise de vue (homelab#480)
     pids = [p["id"] for p in admin.get(f"/api/atelier/lots/{lid}").json()["photos"]]
     for pid in pids:
         body = {"description": mark, "place": mark, "geo": {"lat": 47.5, "lon": -3.1}, "state": "checked"}

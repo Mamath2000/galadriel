@@ -33,7 +33,11 @@ def test_lots_progress(client, lot):
     (summary,) = body["lots"]
     assert summary["id"] == lot_id(LOT) and summary["name"] == LOT
     assert (summary["total"], summary["checked"], summary["todo"], summary["errors"]) == (3, 1, 2, 1)
-    assert summary["ungrouped"] == 1 and summary["next"] == 0 and summary["cover"] == [pid("a"), pid("b"), pid("c")]
+    assert (
+        summary["ungrouped"] == 1
+        and summary["next"] == 0
+        and [c["id"] for c in summary["cover"]] == [pid("a"), pid("b"), pid("c")]
+    )
 
 
 def test_lot_photos(client, lot):
@@ -120,6 +124,17 @@ def test_thumb_image_detect(paths, client, lot, settings):
     corners = client.post(f"/api/atelier/photos/{pid('b')}/detect?mode=paper").json()["corners"]
     assert corners and len(corners) == 4 and all(0 <= c <= 1 for pt in corners for c in pt)
     assert client.post(f"/api/atelier/photos/{pid('b')}/detect?mode=x").status_code == 422
+
+
+def test_thumb_version_and_cache(client, lot):
+    """Vignette versionnée (homelab#479) : gardée par le navigateur ; la version suit l'image source."""
+    a = client.get(f"/api/atelier/photos/{pid('a')}").json()
+    assert a["v"] and client.get("/api/atelier/lots").json()["lots"][0]["cover"][0] == {"id": pid("a"), "v": a["v"]}
+    r = client.get(f"/api/atelier/photos/{pid('a')}/thumb?v={a['v']}")
+    assert r.status_code == 200 and "immutable" in r.headers["cache-control"]
+    assert client.get(f"/api/atelier/photos/{pid('a')}/thumb").headers["cache-control"] == "no-cache"
+    raw = client.patch(f"/api/atelier/photos/{pid('a')}", json={"source": "raw"}).json()
+    assert raw["v"] != a["v"]  # autre fichier source : autre vignette
 
 
 def test_rendered_follows_saved_settings(client, lot):

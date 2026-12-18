@@ -96,9 +96,10 @@ export function LotHead({ lot, meta, save }: { lot: LotSummary; meta: React.Reac
 export function TileImage({ photo }: { photo: AtelierPhoto }) {
   return (
     <img
-      src={atelier.thumb(photo.id)}
+      src={atelier.thumb(photo.id, photo.v)}
       alt=""
       loading="lazy"
+      decoding="async"
       draggable={false}
       className={photo.rotate % 180 ? "turned" : undefined}
       style={{ transform: photoTransform(photo), filter: photo.bw ? "grayscale(1)" : undefined }}

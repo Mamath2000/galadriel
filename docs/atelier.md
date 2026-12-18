@@ -23,20 +23,26 @@ groupes. La base reste un index reconstructible de la bibliothèque.
 ```
 instances/<id>/atelier/
   plan.json                     # les groupes (communs à tous les lots) et l'ordre de leurs photos
-  2026-11-28 14:05/             # un lot (sous-dossier venu de la boîte d'arrivée)
+  2026-11 - Pixel/              # un lot : photos de novembre 2026 du dossier « Pixel » de la boîte d'arrivée
     20261128_140512.jpg
     20261128_140512.dng         # RAW de même nom de base : même photo
     20261128_140512.json        # JSON de la photo
 ```
 
-Une photo est identifiée par sa clé `<lot>/<nom de base>` (`2026-11-28 14:05/20261128_140512`). Les fichiers et
+Une photo est identifiée par sa clé `<lot>/<nom de base>` (`2026-11 - Pixel/20261128_140512`). Les fichiers et
 dossiers cachés (`.stfolder`, fichiers temporaires) sont ignorés.
 
 ## Ouverture d'un lot
 
-**Un sous-dossier de la boîte d'arrivée = un lot.** Les fichiers posés directement à la racine forment un lot nommé
-`<YYYY-MM-DD HH:MM>` au moment de l'ouverture. Ouvrir un lot **déplace ses fichiers** dans `atelier/<lot>/` :
-la boîte d'arrivée reste une simple zone de dépôt.
+**Un sous-dossier de la boîte d'arrivée = un lot à ouvrir** (une ligne dans l'écran Lots) ; les fichiers posés
+directement à la racine en forment un aussi. Ouvrir un lot **déplace ses fichiers** dans l'atelier : la boîte d'arrivée
+reste une simple zone de dépôt.
+
+**Un lot de l'atelier par mois de prise de vue** (homelab#480) : chaque photo va dans `atelier/<YYYY-MM> - <dossier>/`
+(`<YYYY-MM>` seul pour les fichiers de la racine), quelle que soit la nature du lot. Le mois vient de l'EXIF
+(`DateTimeOriginal`, sinon `CreateDate`) lu sur le JPEG, sinon sur le RAW, sinon de la date de modification du fichier
+(Syncthing la conserve). Tous les fichiers d'une photo (même nom de base) vont ensemble : le RAW suit son JPEG, même
+s'il est daté d'un autre jour. Ainsi un dossier de téléphone permanent ne retombe pas toujours dans le même lot.
 
 | Fichier | À l'ouverture |
 |---|---|
@@ -46,8 +52,10 @@ la boîte d'arrivée reste une simple zone de dépôt.
 | `.json` | Laissé (nom réservé aux JSON des photos) et signalé |
 | Sous-dossier d'un lot, fichier caché | Laissé ; les sous-dossiers sont signalés |
 
-- **Lot déjà présent dans l'atelier** (fichiers arrivés après une première ouverture) : les fichiers **s'ajoutent au
-  lot**. Un RAW arrivé après son JPEG rejoint donc sa photo. Si un nom de fichier existe déjà, toute la photo change de
+- **Lot du mois déjà présent dans l'atelier** : il reste ouvert jusqu'à l'export, les fichiers **s'y ajoutent**. Un
+  RAW arrivé après son JPEG rejoint donc sa photo. Les **nouvelles photos** arrivent « à vérifier » et **s'insèrent à
+  leur date** sans retrier le lot : chacune juste avant la première photo du lot datée après elle (EXIF, sinon date du
+  fichier), à la fin s'il n'y en a pas ; l'ordre réglé à la main est gardé. Si un nom de fichier existe déjà, toute la photo change de
   nom de base : `b.jpg` + `b.dng` → `b (2).jpg` + `b (2).dng`. Rien n'est jamais écrasé.
 - **Déplacement** fichier par fichier : lien dur puis suppression sur un même système de fichiers, sinon copie,
   `fsync`, contrôle de la taille, puis suppression (cas de deux montages Docker distincts). Une copie qui échoue laisse
@@ -57,8 +65,9 @@ la boîte d'arrivée reste une simple zone de dépôt.
 - **Syncthing** : le dossier doit être en « Envoi seul » sur le téléphone et « Réception seule » sur le serveur, sinon
   déplacer les fichiers hors de la boîte d'arrivée les supprimerait du téléphone.
 - **En tâche de fond, avec sa progression** (homelab#475) : vérification des images (celles de ce lot seulement),
-  déplacement, lecture des dates de prise de vue (lot `phone`), puis préparation des **miniatures**, plusieurs à la fois.
-  Le lot est dans l'atelier, et le compte rendu affiché, dès la fin des dates ; les miniatures se font ensuite (une
+  lecture des dates de prise de vue (mois de chaque photo), déplacement, place des nouvelles photos dans l'ordre de
+  leur lot, puis préparation des **miniatures**, plusieurs à la fois. Les photos sont dans l'atelier, et le compte rendu
+  (répartition par mois) affiché, dès la fin du déplacement ; les miniatures se font ensuite (une
   vignette demandée avant est faite à la demande). L'avancement est en mémoire, propre à l'instance : il se retrouve en
   revenant sur l'écran Lots (30 min après la fin), et un redémarrage ne perd rien (les vignettes manquantes se refont à
   la demande). Un même lot ne s'ouvre pas deux fois à la fois.
@@ -69,7 +78,7 @@ API :
 |---|---|
 | `GET /api/atelier/inbox` | Lots à ouvrir : `id`, `name` (`null` = racine), `photos`, `files`, `pending` (nom, raison), `unsupported`, `subfolders` |
 | `POST /api/atelier/inbox/{id}/open` | Lance l'ouverture : `202` et la tâche (ci-dessous) ; `404` lot introuvable, `409` rien à ouvrir ou ouverture déjà en cours |
-| `GET /api/atelier/jobs` | Ouvertures en cours et récentes : `id`, `lot`, `name`, `phase` (`waiting`, `check`, `move`, `dates`, `thumbs`, `done`, `error`), `done` / `total` de l'étape, `result` (compte rendu : `lot`, `merged`, `moved`, `photos`, `renamed`, et ce qui reste, `pending`…), `atelier_lot`, `error`, `failed` (vignettes impossibles), `running` |
+| `GET /api/atelier/jobs` | Ouvertures en cours et récentes : `id`, `lot`, `name`, `phase` (`waiting`, `check`, `move`, `dates`, `thumbs`, `done`, `error`), `done` / `total` de l'étape, `result` (compte rendu : `lots`, un par mois, `[{lot, merged, moved, photos}]`, puis `moved`, `photos`, `renamed`, et ce qui reste, `pending`…), `atelier_lot` (le mois le plus récent), `atelier_lots` (tous), `error`, `failed` (vignettes impossibles), `running` |
 
 ## Lots et photos (API)
 
@@ -101,8 +110,8 @@ Onglet **Atelier** de la barre du haut. Le parcours se fait en cinq étapes, rap
 ```
 
 **1. Lots** (`#/atelier`) : on y choisit le lot à traiter. Les lots arrivés dans la boîte d'arrivée (rafraîchis
-toutes les 15 s) avec **Ouvrir**, la barre de progression de l'ouverture, et son compte rendu (photos ouvertes, fichiers renommés, laissés ou non
-pris en charge) ; puis les lots de l'atelier avec leur avancement (validées, mises de côté) et un seul bouton,
+toutes les 15 s) avec **Ouvrir**, la barre de progression de l'ouverture, et son compte rendu (photos ouvertes et leur
+répartition par mois, fichiers renommés, laissés ou non pris en charge) ; puis les lots de l'atelier avec leur avancement (validées, mises de côté) et un seul bouton,
 **Traiter le lot**, qui reprend là où on s'est arrêté : Trier si aucune photo n'est encore validée, Retoucher à la
 première photo à valider, Regrouper quand tout est validé. Tout est enregistré au fil de l'eau : revenir aux lots
 laisse le lot en l'état, on le reprend plus tard.
@@ -219,7 +228,7 @@ gardée dans `plan.json` (`kinds`, `scans` si absente) ; elle ne touche à aucun
 | EXIF d'origine | **effacé** (`-all=`), seules les métadonnées saisies sont écrites | **gardé** (appareil, date et heure, GPS, réglages) ; tags, description et lieu saisis s'y ajoutent |
 | Date écrite | celle du groupe (précision tirée des `xx`) | celle de la prise de vue (EXIF) ; celle du groupe seulement si la photo n'en a pas ; une date propre à la photo prime |
 | GPS écrit | celui du lieu du groupe ou de la photo | **celui de la photo** s'il existe ; sinon celui du lieu du groupe |
-| Ordre du lot | celui qu'on choisit à l'étape Trier | **par date de prise de vue** à l'ouverture (sans date : à la fin, par nom) ; « Ordre par date » le refait |
+| Ordre du lot | par date à l'ouverture (EXIF, sinon date du fichier), puis celui qu'on choisit à l'étape Trier | **par date de prise de vue** à l'ouverture ; « Ordre par date » le refait (sans date EXIF : à la fin, par nom) |
 | Recadrage | bords détectés, cadre placé dedans | **photo entière**, cadre **Origine** : pas de détection ; on le réduit et le déplace sans le déformer |
 | Date et lieu à l'étape Retoucher | saisis directement | **EXIF en lecture seule** (prise de vue, GPS, appareil, dimensions) ; **Modifier** ouvre la saisie |
 | Fichier exporté | image rendue (JPEG qualité 95) | JPEG ni recadré ni en noir et blanc : **copié tel quel, sans ré-encodage** ; sinon image rendue, EXIF d'origine recopié |
@@ -324,11 +333,11 @@ enchaîner sans attendre le développement d'un RAW (une à deux secondes).
       "place": "Carnac",
       "geo": {"lat": 47.58, "lon": -3.08, "id": 3028960, "label": "Carnac — Morbihan"},
       "tags": [{"category": "person", "name": "Paul"}, {"category": "theme", "name": "vacances"}],
-      "photos": ["2026-11-28 14:05/20261128_140512", "2026-11-28 14:05/20261128_140530"]
+      "photos": ["2026-11 - Pixel/20261128_140512", "2026-11 - Pixel/20261128_140530"]
     }
   ],
   "lots": {
-    "2026-11-28 14:05": ["20261128_140530", "20261128_140512", "20261128_140601"]
+    "2026-11 - Pixel": ["20261128_140530", "20261128_140512", "20261128_140601"]
   }
 }
 ```

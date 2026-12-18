@@ -1,11 +1,14 @@
 """Ouverture d'un lot : boîte d'arrivée → atelier.
 
-- **Un sous-dossier d'`inbox` = un lot** ; les fichiers posés à la racine forment un lot nommé `<YYYY-MM-DD HH:MM>`
-  à l'ouverture.
-- Ouvrir un lot **déplace ses fichiers** dans `GALADRIEL_ATELIER/<lot>/`, fichier par fichier : lien dur puis
+- **Un sous-dossier d'`inbox` = un lot** de la boîte d'arrivée ; les fichiers posés à la racine en forment un aussi.
+- **Un lot de l'atelier par mois de prise de vue** (homelab#480) : chaque photo va dans `<YYYY-MM> - <dossier>`
+  (`<YYYY-MM>` pour la racine), d'après son EXIF (`DateTimeOriginal`, sinon `CreateDate`, lu sur le JPEG, sinon sur le
+  RAW), sinon la date de modification du fichier. Tous les fichiers d'une photo (même nom de base) vont ensemble.
+- Ouvrir un lot **déplace ses fichiers** dans `GALADRIEL_ATELIER/<lot du mois>/`, fichier par fichier : lien dur puis
   suppression (même système de fichiers), sinon copie, `fsync`, contrôle de taille, puis suppression (deux montages
   Docker distincts). Le dossier d'`inbox` est supprimé une fois vide.
-- **Lot déjà présent dans l'atelier** : les fichiers s'y ajoutent (fichiers arrivés après une première ouverture).
+- **Lot du mois déjà présent dans l'atelier** : les fichiers s'y ajoutent (il reste ouvert jusqu'à l'export) ; la date
+  de chaque nouvelle photo est rendue pour la placer dans l'ordre du lot sans le retrier.
   Un fichier dont le nom existe déjà change de nom de base avec toute sa photo : `a.jpg` + `a.dng` → `a (2).jpg` +
   `a (2).dng`.
 - **Fichiers incomplets laissés dans `inbox`**, repris à l'ouverture suivante : modifiés depuis moins de
@@ -35,6 +38,7 @@ from PIL import Image
 from ..images import RAW_EXTS, is_supported
 from .files import Atelier
 from .groups import check_photo_key
+from .shots import Shots
 
 STABLE_SECONDS = 30
 Progress = Callable[[str, int, int], None]  # étape, fait, total
@@ -89,19 +93,30 @@ class InboxLot:
 
 
 @dataclass
-class OpenResult:
+class Opened:
+    """Un lot de l'atelier (celui d'un mois) alimenté par l'ouverture."""
+
     lot: str
     merged: bool  # lot déjà présent dans l'atelier
-    moved: list[str]
+    moved: list[str] = field(default_factory=list)  # noms dans l'atelier, après renommage
+    photos: int = 0
+    new: dict[str, datetime] = field(default_factory=dict)  # photos nouvelles dans le lot : date, par nom de base
+
+    def to_dict(self) -> dict:
+        return {"lot": self.lot, "merged": self.merged, "moved": len(self.moved), "photos": self.photos}
+
+
+@dataclass
+class OpenResult:
+    lots: list[Opened]  # par mois, du plus ancien au plus récent
     renamed: dict[str, str]
     checked: InboxLot  # le lot vérifié à l'ouverture : en attente, non pris en charge, sous-dossiers
 
     def to_dict(self) -> dict:
         c = self.checked.to_dict()
         return {
-            "lot": self.lot,
-            "merged": self.merged,
-            "moved": len(self.moved),
+            "lots": [o.to_dict() for o in self.lots],
+            "moved": sum(len(o.moved) for o in self.lots),
             "photos": self.checked.photos,
             "renamed": self.renamed,
             "pending": c["pending"],  # laissés dans la boîte d'arrivée, repris à l'ouverture suivante
@@ -149,11 +164,13 @@ class Inbox:
         atelier: Atelier,
         stable_seconds: float = STABLE_SECONDS,
         clock: Callable[[], float] = time.time,
+        shots: Shots | None = None,
     ):
         self.root = root
         self.atelier = atelier
         self.stable_seconds = stable_seconds
         self.clock = clock
+        self.shots = shots or Shots()
         self._lock = threading.Lock()
 
     # --- lots à ouvrir ---
@@ -224,9 +241,10 @@ class Inbox:
         return lot
 
     def open(self, lid: str, progress: Progress | None = None) -> OpenResult:
-        """Déplace les fichiers prêts du lot dans l'atelier. `FileNotFoundError` si le lot n'existe plus,
-        `ValueError` s'il n'y a rien à ouvrir. `progress(étape, fait, total)` : `check` (images lues une à une, celles
-        de ce lot seulement), puis `move` (homelab#475)."""
+        """Déplace les fichiers prêts du lot dans l'atelier, chaque photo dans le lot de son mois de prise de vue.
+        `FileNotFoundError` si le lot n'existe plus, `ValueError` s'il n'y a rien à ouvrir. `progress(étape, fait,
+        total)` : `check` (images lues une à une, celles de ce lot seulement), `dates` (EXIF), puis `move`
+        (homelab#475)."""
         progress = progress or (lambda *_: None)
         with self._lock:
             lot = self.openable(lid)
@@ -240,20 +258,49 @@ class Inbox:
                 progress("check", i + 1, len(files))
             if not lot.ready:
                 raise ValueError("rien à ouvrir : fichiers en cours de réception ou illisibles")
-            name = lot.name or datetime.fromtimestamp(self.clock()).strftime("%Y-%m-%d %H:%M")
-            dest = self.atelier.root / name
-            merged = dest.is_dir()
-            dest.mkdir(parents=True, exist_ok=True)
-            renamed = _plan_names(lot.ready, dest)
-            moved: list[str] = []
-            for i, src in enumerate(lot.ready):
-                target = renamed.get(src.name, src.name)
-                _move(src, dest / target)
-                moved.append(target)
-                progress("move", i + 1, len(lot.ready))
+            taken = self._taken(lot.ready, lambda done, total: progress("dates", done, total))
+            by_month: dict[str, list[Path]] = {}
+            for p in lot.ready:
+                month = taken[p.stem].strftime("%Y-%m")
+                by_month.setdefault(f"{month} - {lot.name}" if lot.name else month, []).append(p)
+            opened: list[Opened] = []
+            renamed: dict[str, str] = {}
+            done, total = 0, len(lot.ready)
+            for name in sorted(by_month):
+                group = by_month[name]
+                dest = self.atelier.root / name
+                o = Opened(name, dest.is_dir(), photos=len({p.stem for p in group if is_supported(p)}))
+                dest.mkdir(parents=True, exist_ok=True)
+                before = {q.stem for q in dest.iterdir()}
+                names = _plan_names(group, dest)
+                for src in group:
+                    target = names.get(src.name, src.name)
+                    _move(src, dest / target)
+                    o.moved.append(target)
+                    stem = Path(target).stem
+                    if stem not in before and is_supported(src):
+                        o.new[stem] = taken[src.stem]
+                    done += 1
+                    progress("move", done, total)
+                renamed |= names
+                self.atelier.invalidate(name)  # fichiers entrés dans l'atelier hors d'`Atelier` (homelab#479)
+                opened.append(o)
             if lot.name:
                 _remove_if_empty(lot.path)
-            return OpenResult(name, merged, moved, renamed, lot)
+            return OpenResult(opened, renamed, lot)
+
+    def _taken(self, files: list[Path], progress: Callable[[int, int], None]) -> dict[str, datetime]:
+        """Date de prise de vue par nom de base : EXIF du JPEG (ou autre image), sinon du RAW, sinon date de
+        modification du fichier. Un fichier non pris en charge suit l'image de même nom, sinon sa propre date."""
+        source: dict[str, Path] = {}
+        for p in sorted(files, key=lambda p: (not is_supported(p), p.suffix.lower() in RAW_EXTS, p.name)):
+            source.setdefault(p.stem, p)
+        shots = self.shots.of_files([p for p in source.values() if is_supported(p)], progress)
+        out: dict[str, datetime] = {}
+        for stem, p in source.items():
+            shot = shots.get(p)
+            out[stem] = (shot and shot.taken) or datetime.fromtimestamp(p.stat().st_mtime)
+        return out
 
 
 def _plan_names(files: list[Path], dest: Path) -> dict[str, str]:

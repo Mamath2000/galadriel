@@ -85,31 +85,44 @@ class Shots:
     def get(self, entries: list[PhotoEntry], progress: Callable[[int, int], None] | None = None) -> dict[str, Shot]:
         """Prise de vue de chaque photo, par identifiant ; `Shot()` vide si l'EXIF est illisible ou exiftool absent.
         `progress(lues, à lire)` : par paquets de `CHUNK` photos (homelab#475)."""
-        keys: dict[str, tuple[str, int, int]] = {}
-        missing: list[tuple[str, Path]] = []
+        files = {e.id: (source_of(e), e.stamps.get(source_of(e).name)) for e in entries}  # pas de `stat` (homelab#479)
+        got = self._read(list(files.values()), progress)
+        return {uid: got[path] for uid, (path, _) in files.items() if path in got}
+
+    def of_files(self, paths: list[Path], progress: Callable[[int, int], None] | None = None) -> dict[Path, Shot]:
+        """Prise de vue de fichiers hors de l'atelier (boîte d'arrivée, homelab#480) ; absent : fichier disparu."""
+        return self._read([(p, None) for p in paths], progress)
+
+    def _read(
+        self, files: list[tuple[Path, tuple[int, int] | None]], progress: Callable[[int, int], None] | None
+    ) -> dict[Path, Shot]:
+        """`files` : chemin et (taille, date de modification en ns) s'ils sont déjà connus."""
+        keys: dict[Path, tuple[str, int, int]] = {}
+        missing: list[Path] = []
         with self._lock:
-            for e in entries:
-                path = source_of(e)
-                try:
-                    st = path.stat()
-                except OSError:
-                    continue
-                key = (str(path), st.st_size, st.st_mtime_ns)
-                keys[e.id] = key
+            for path, stamp in files:
+                if stamp is None:
+                    try:
+                        st = path.stat()
+                    except OSError:
+                        continue
+                    stamp = (st.st_size, st.st_mtime_ns)
+                key = (str(path), *stamp)
+                keys[path] = key
                 if key not in self._cache:
-                    missing.append((e.id, path))
+                    missing.append(path)
         if missing:
             try:
                 rows = []
                 with ExifTool(self.exiftool) as et:
                     for i in range(0, len(missing), CHUNK):
-                        rows += et.read([p for _, p in missing[i : i + CHUNK]])
+                        rows += et.read(missing[i : i + CHUNK])
                         if progress:
                             progress(len(rows), len(missing))
             except (OSError, RuntimeError):
                 rows = [{} for _ in missing]
             with self._lock:
-                for (uid, _), row in zip(missing, rows, strict=True):
-                    self._cache[keys[uid]] = parse(row)
+                for path, row in zip(missing, rows, strict=True):
+                    self._cache[keys[path]] = parse(row)
         with self._lock:
-            return {uid: self._cache.get(k, Shot()) for uid, k in keys.items()}
+            return {path: self._cache.get(k, Shot()) for path, k in keys.items()}

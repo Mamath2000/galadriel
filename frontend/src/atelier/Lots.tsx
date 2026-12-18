@@ -16,7 +16,7 @@ export function Lots() {
   const [planError, setPlanError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [kick, setKick] = useState(0); // relire les ouvertures en cours tout de suite
-  const [opened, setOpened] = useState<{ id: string; result: OpenResult } | null>(null);
+  const [opened, setOpened] = useState<{ ids: string[]; result: OpenResult } | null>(null);
   const [kinds, setKinds] = useState<Record<string, LotKind>>({}); // nature choisie pour chaque lot à ouvrir
   const [note, setNote] = useState<string | null>(null);
 
@@ -41,7 +41,7 @@ export function Lots() {
   // les miniatures se préparent ; l'avancement se retrouve en revenant sur l'écran.
   const jobs = useJobs((job) => {
     if (job.error) setError(`« ${job.name || "racine"} » : ${job.error}`);
-    if (job.result) setOpened({ id: job.atelier_lot ?? "", result: job.result });
+    if (job.result) setOpened({ ids: job.atelier_lots, result: job.result });
     refresh();
   }, kick);
   const opening = (l: InboxLot) => jobs.find((j) => j.lot === l.id && j.running && !j.result);
@@ -78,7 +78,7 @@ export function Lots() {
           <h2 id="inbox-t">Arrivés dans la boîte d'arrivée</h2>
           <span>Ouvrir un lot le déplace dans l'atelier. <a href="#/compte">Recevoir les scans du téléphone</a></span>
         </div>
-        {opened && <OpenReport result={opened.result} lotId={opened.id} onClose={() => setOpened(null)} />}
+        {opened && <OpenReport result={opened.result} onClose={() => setOpened(null)} />}
         {inbox === null ? null : toOpen.length === 0 ? (
           <div className="at-empty">Rien de nouveau.</div>
         ) : (
@@ -132,7 +132,7 @@ export function Lots() {
           <div className="at-empty">Aucun lot pour l'instant : ouvrez un lot arrivé dans la boîte d'arrivée.</div>
         ) : (
           lots.map((l) => (
-            <LotRow key={l.id} lot={l} fresh={opened?.id === l.id} job={jobs.find((j) => j.atelier_lot === l.id && j.running)} onChanged={refresh} onNote={setNote} />
+            <LotRow key={l.id} lot={l} fresh={!!opened?.ids.includes(l.id)} job={jobs.find((j) => j.atelier_lots.includes(l.id) && j.running)} onChanged={refresh} onNote={setNote} />
           ))
         )}
       </section>
@@ -151,14 +151,26 @@ function inboxMeta(l: InboxLot): string {
   return parts.join(" · ");
 }
 
-function OpenReport({ result, lotId, onClose }: { result: OpenResult; lotId: string; onClose: () => void }) {
+/** Compte rendu d'une ouverture : la répartition par mois de prise de vue (homelab#480), puis ce qui reste. */
+function OpenReport({ result, onClose }: { result: OpenResult; onClose: () => void }) {
   const renamed = Object.entries(result.renamed);
+  const one = result.lots.length === 1 ? result.lots[0] : null;
   return (
     <div className="at-report" role="status">
       <div className="at-grow">
         <strong>
-          {photos(result.photos)} {result.merged ? `ajoutées au lot « ${result.lot} »` : `ouvertes dans « ${result.lot} »`}.
+          {one
+            ? `${photos(one.photos)} ${one.merged ? `ajoutées au lot « ${one.lot} »` : `ouvertes dans « ${one.lot} »`}.`
+            : `${photos(result.photos)} réparties sur ${fmt(result.lots.length)} mois :`}
         </strong>
+        {!one && (
+          <span>
+            {result.lots
+              .map((o) => `« ${o.lot} » : ${fmt(o.photos)} (${o.merged ? "ajoutées" : "nouveau lot"})`)
+              .join(", ")}
+            .
+          </span>
+        )}
         {renamed.length > 0 && <span>Renommés (nom déjà pris) : {renamed.map(([a, b]) => `${a} → ${b}`).join(", ")}.</span>}
         {result.pending.length > 0 && (
           <span>Laissés dans la boîte d'arrivée : {result.pending.map((p) => `${p.name} (${p.reason})`).join(", ")}.</span>
@@ -218,7 +230,7 @@ function LotRow({ lot, fresh, job, onChanged, onNote }: { lot: LotSummary; fresh
   return (
     <div className={`at-lot${fresh ? " fresh" : ""}`}>
       <div className="at-cover" aria-hidden="true">
-        {[0, 1, 2, 3].map((i) => (lot.cover[i] ? <Tile key={i} src={atelier.thumb(lot.cover[i])} /> : <div key={i} className="tile" />))}
+        {[0, 1, 2, 3].map((i) => (lot.cover[i] ? <Tile key={i} src={atelier.thumb(lot.cover[i].id, lot.cover[i].v)} /> : <div key={i} className="tile" />))}
       </div>
       <div className="at-grow">
         <div className="at-line">

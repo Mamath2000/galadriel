@@ -41,9 +41,16 @@ export interface InboxLot {
   error: string | null;
 }
 
-export interface OpenResult {
+/** Un lot de l'atelier alimenté par l'ouverture : un par mois de prise de vue (homelab#480). */
+export interface OpenedLot {
   lot: string;
-  merged: boolean;
+  merged: boolean; // lot déjà présent : les photos s'y ajoutent, à leur date
+  moved: number;
+  photos: number;
+}
+
+export interface OpenResult {
+  lots: OpenedLot[]; // du mois le plus ancien au plus récent
   moved: number;
   photos: number;
   renamed: Record<string, string>;
@@ -52,8 +59,9 @@ export interface OpenResult {
   subfolders: string[];
 }
 
-/** Ouverture d'un lot en tâche de fond (homelab#475) : étapes `check` (images lues), `move`, `dates` (EXIF des
- * photos du téléphone), `thumbs` (vignettes), puis `done` ou `error`. Le lot est dans l'atelier dès `result`. */
+/** Ouverture d'un lot en tâche de fond (homelab#475) : étapes `check` (images lues), `dates` (EXIF : mois de chaque
+ * photo, puis place des nouvelles dans l'ordre de leur lot), `move`, `thumbs` (vignettes), puis `done` ou `error`.
+ * Les photos sont dans l'atelier dès `result`. */
 export interface OpenJob {
   id: string;
   lot: string; // lot de la boîte d'arrivée
@@ -62,7 +70,8 @@ export interface OpenJob {
   done: number;
   total: number;
   result: OpenResult | null;
-  atelier_lot: string | null;
+  atelier_lot: string | null; // le lot du mois le plus récent
+  atelier_lots: string[]; // tous les lots alimentés, un par mois (homelab#480)
   error: string | null;
   failed: number;
   running: boolean;
@@ -84,7 +93,7 @@ export interface LotSummary {
   ungrouped: number; // vérifiées sans groupe
   next: number | null; // rang de la première photo à vérifier
   errors: number;
-  cover: string[];
+  cover: { id: string; v: string }[]; // 4 premières photos et la version de leur vignette
 }
 
 export type RawWb = "camera" | "auto" | "daylight";
@@ -99,6 +108,7 @@ export interface AtelierPhoto {
   lot: string;
   lot_name: string;
   rank: number; // place dans le lot (`?n=` de l'écran Vérifier)
+  v: string; // version de la vignette (`thumb(id, v)`)
   name: string;
   files: string[];
   has_raw: boolean;
@@ -149,6 +159,7 @@ export interface Group {
 /** Récapitulatif de l'exécution du plan : ce qui sera écrit dans la bibliothèque. */
 export interface ExportFile {
   id: string;
+  v: string; // version de la vignette
   name: string; // nom de base d'origine
   lot_name: string;
   file: string; // `1987-07-xx - Vacances - 001.jpg`
@@ -267,7 +278,8 @@ export const atelier = {
   runStatus: () => call<RunStatus>(`${base}/execute`),
   places: (q: string, limit = 8) =>
     call<{ available: boolean; places: PlaceChoice[] }>(`${base}/places?${new URLSearchParams({ q, limit: String(limit) })}`),
-  thumb: (id: string) => `${base}/photos/${id}/thumb`,
+  /** Vignette ; avec sa version (`v` des listes), le navigateur la garde sans redemander (homelab#479). */
+  thumb: (id: string, v?: string) => `${base}/photos/${id}/thumb` + (v ? `?v=${v}` : ""),
   /** Aperçu ; avec des réglages RAW, ils sont passés dans l'adresse : l'aperçu les suit sans attendre l'enregistrement. */
   /** Résultat enregistré (recadrage, sens, noir et blanc) ; `v` change à chaque ouverture pour éviter le cache. */
   rendered: (id: string, v: number) => `${base}/photos/${id}/rendered?v=${v}`,

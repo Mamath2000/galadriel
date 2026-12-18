@@ -443,6 +443,7 @@ class PlanRun:
             log.exception("exécution du plan en échec")
             status.error = str(e)
         finally:
+            self.atelier.invalidate()  # fichiers sortis de l'atelier hors d'`Atelier` (homelab#479)
             status.current = None
             status.finished_at = datetime.now().replace(microsecond=0).isoformat()
             self.write_lock.release()

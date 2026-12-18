@@ -154,7 +154,7 @@ function GroupCard({ group: g, ready }: { group: ExportGroup; ready: boolean }) 
           <figure key={f.id} className="at-xfile" title={details(f, tags)}>
             <div className="at-xthumb">
               <img
-                src={atelier.thumb(f.id)}
+                src={atelier.thumb(f.id, f.v)}
                 alt=""
                 loading="lazy"
                 style={{ transform: photoTransform(f), filter: f.bw ? "grayscale(1)" : undefined }}

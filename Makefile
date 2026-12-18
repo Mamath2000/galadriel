@@ -130,6 +130,10 @@ PHOTOS ?= 50000
 bench: ## Temps de réponse de l'API sur une bibliothèque fictive (index seul) : make bench [PHOTOS=50000]
 	@cd backend && $(PY) ../tools/bench_library.py --photos $(PHOTOS)
 
+ATELIER_PHOTOS ?= 4000
+bench-atelier: ## Temps de réponse de l'API de l'atelier sur un atelier fictif (index en mémoire) : make bench-atelier [ATELIER_PHOTOS=4000]
+	@cd backend && $(PY) ../tools/bench_atelier.py --photos $(ATELIER_PHOTOS)
+
 # --- Bases de données ---------------------------------------------------------
 # Trois schémas, chacun avec son arbre de migrations : core (base commune), geo (GeoNames), instance (index d'une
 # bibliothèque). Chaque changement de schéma ajoute une migration (make db-revision SCHEMA=… MSG="..."), appliquée au

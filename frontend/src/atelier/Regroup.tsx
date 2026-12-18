@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { fmt, photos as nPhotos, type TagRef } from "../library/api";
 import { useKnownTags, type KnownTag } from "../library/tags";
 import { href } from "../router";
@@ -26,9 +26,14 @@ export function Regroup() {
   const [editing, setEditing] = useState<string | null>(null); // groupe dont on modifie le lieu et les tags
   const known = useKnownTags(true);
 
+  // Rechargement le plus récent, et actions en cours : une réponse dépassée n'efface pas ce qui est affiché.
+  const seq = useRef(0);
+  const inFlight = useRef(0);
   const reload = useCallback(async () => {
+    const n = ++seq.current;
     try {
       const [ph, pl, ls] = await Promise.all([atelier.photos("checked"), atelier.plan(), atelier.lots()]);
+      if (n !== seq.current || inFlight.current > 0) return;
       setList(ph.photos);
       setPending(ls.lots.filter((l) => l.todo > 0));
       setGroups(pl.groups);
@@ -80,26 +85,41 @@ export function Regroup() {
     return () => removeEventListener("keydown", on);
   }, [visible]);
 
+  /** Action sur le plan : l'écran se débloque dès la réponse, la liste se resynchronise ensuite sans attendre (homelab#479) ;
+   * en cas d'erreur, l'état du serveur revient. */
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
     setError(null);
+    inFlight.current++;
     try {
       await fn();
-      await reload();
       return true;
     } catch (e) {
       setError((e as Error).message);
       return false;
     } finally {
+      inFlight.current--;
       setBusy(false);
+      void reload();
     }
   };
 
-  const assign = (g: Group) =>
-    run(async () => {
-      await atelier.addToGroup(g.id, chosen);
-      setSelected(new Set());
-    });
+  /** Ajout au groupe affiché tout de suite : photos rattachées au groupe, retirées de leur ancien groupe. */
+  const assign = (g: Group) => {
+    const ids = chosen;
+    const moved = new Set(ids);
+    const tag = { id: g.id, name: g.name, date: g.date, place: g.place, geo: g.geo, tags: g.tags };
+    setList((l) => l && l.map((p) => (moved.has(p.id) ? { ...p, group: tag } : p)));
+    setGroups((gs) =>
+      gs.map((x) =>
+        x.id === g.id
+          ? { ...x, photos: [...x.photos, ...ids.filter((id) => !x.photos.includes(id))] }
+          : { ...x, photos: x.photos.filter((id) => !moved.has(id)) },
+      ),
+    );
+    setSelected(new Set());
+    return run(() => atelier.addToGroup(g.id, ids));
+  };
 
   const remove = (g: Group) => {
     if (g.photos.length && !confirm(`Supprimer le groupe « ${g.name} » ? Ses ${g.photos.length} photo(s) repassent sans groupe.`)) return;
@@ -279,7 +299,7 @@ export function Regroup() {
 export function Thumb({ photo }: { photo: AtelierPhoto }) {
   return (
     <img
-      src={atelier.thumb(photo.id)}
+      src={atelier.thumb(photo.id, photo.v)}
       alt=""
       loading="lazy"
       draggable={false}

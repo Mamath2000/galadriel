@@ -34,7 +34,8 @@ class Job:
     done: int = 0
     total: int = 0
     result: dict | None = None  # compte rendu d'ouverture, dès que le lot est dans l'atelier
-    atelier_lot: str | None = None  # identifiant du lot dans l'atelier
+    atelier_lot: str | None = None  # identifiant du lot dans l'atelier (le mois le plus récent)
+    atelier_lots: list[str] = field(default_factory=list)  # tous les lots alimentés, un par mois (homelab#480)
     error: str | None = None
     failed: int = 0  # vignettes impossibles à faire (fichier illisible) : refaites à la demande
     started: float = field(default_factory=time.time)
@@ -54,6 +55,7 @@ class Job:
             "total": self.total,
             "result": self.result,
             "atelier_lot": self.atelier_lot,
+            "atelier_lots": self.atelier_lots,
             "error": self.error,
             "failed": self.failed,
             "running": self.running,

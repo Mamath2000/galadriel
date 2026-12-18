@@ -23,7 +23,7 @@ export function Sort({ id }: { id: string }) {
   const [result, setResult] = useState<{ id: string; name: string; v: number } | null>(null); // aperçu de la photo finale
   const [version, setVersion] = useState(0);
   const dates = useDateView(); // lot « téléphone » : intertitres par date (homelab#476)
-  const thumbs = useJobs().find((j) => j.atelier_lot === id && j.running); // miniatures en préparation (#475)
+  const thumbs = useJobs().find((j) => j.atelier_lots.includes(id) && j.running); // miniatures en préparation (#475)
   const saver = useSaver(
     useCallback((p: AtelierPhoto, still) => put(p.id, { ...p, ...still }), [put]),
     300,

@@ -4,8 +4,8 @@ import os
 import pytest
 from pydantic import ValidationError
 
-from app.atelier import Atelier, Group, InvalidFile, PartialDate, PhotoFile, PhotoState, Plan, Source
-from app.atelier.files import PhotoTag, write_json_atomic
+from app.atelier import Atelier, Group, InvalidFile, PartialDate, PhotoFile, PhotoState, Plan, Source, files
+from app.atelier.files import PhotoTag, photo_id, write_json_atomic
 from app.db.models import DatePrecision, TagCategory
 
 LOT = "2026-11-28 14:05"
@@ -227,3 +227,94 @@ def test_atomic_write_keeps_old_file_on_failure(tmp_path, monkeypatch):
         write_json_atomic(path, {"n": 3})
     assert json.loads(path.read_text()) == {"n": 2}
     assert [p.name for p in tmp_path.iterdir()] == ["a.json"]
+
+
+# --- index en mémoire (homelab#479) ---
+
+
+def _age(path, seconds=10):
+    """Recule la date d'un dossier : au-delà de `RACY_NS`, l'index s'y fie."""
+    t = path.stat().st_mtime_ns - seconds * 1_000_000_000
+    os.utime(path, ns=(t, t))
+
+
+def test_index_follows_changes_on_disk(atelier):
+    d = atelier.root / LOT
+    assert len(atelier.photos(LOT)) == 3
+    (d / "20261128_150000.jpg").write_bytes(b"x")  # arrivée hors d'Atelier
+    new = photo_id(f"{LOT}/20261128_150000")
+    assert len(atelier.photos(LOT)) == 4 and atelier.find(new).stem == "20261128_150000"
+    write_json_atomic(d / "20261128_150000.json", {"version": 1, "state": "checked"})  # JSON remplacé à la main
+    assert atelier.find(new).data.state == PhotoState.CHECKED
+    (d / "20261128_150000.jpg").unlink()
+    assert len(atelier.photos(LOT)) == 3
+    with pytest.raises(FileNotFoundError):
+        atelier.find(new)
+    (atelier.root / "autre").mkdir()
+    (atelier.root / "autre" / "a.jpg").write_bytes(b"x")
+    assert atelier.lots() == [LOT, "autre"] and atelier.find(photo_id("autre/a")).lot == "autre"
+    (atelier.root / "autre" / "a.jpg").unlink()
+    (atelier.root / "autre").rmdir()
+    assert atelier.lots() == [LOT]
+    with pytest.raises(FileNotFoundError):
+        atelier.find(photo_id("autre/a"))
+
+
+def test_index_reads_each_json_once(atelier, monkeypatch):
+    d = atelier.root / LOT
+    for stem in ("20261128_140512", "20261128_140530"):
+        write_json_atomic(d / f"{stem}.json", {"version": 1, "state": "checked"})
+    calls = []
+    load = files._load
+    monkeypatch.setattr(files, "_load", lambda path, model: calls.append(path.name) or load(path, model))
+    _age(d)
+    atelier.photos(LOT)
+    assert sorted(calls) == ["20261128_140512.json", "20261128_140530.json"]
+    calls.clear()
+    atelier.photos(LOT), atelier.find(photo_id(f"{LOT}/20261128_140601"))
+    assert calls == []  # dossier inchangé : rien n'est relu
+    write_json_atomic(d / "20261128_140530.json", {"version": 1, "state": "discarded"})
+    assert atelier.photo(f"{LOT}/20261128_140530").data.state == PhotoState.DISCARDED
+    assert calls == ["20261128_140530.json"]  # seul le JSON changé est relu
+
+
+def test_index_own_writes_and_blind_spot(atelier):
+    d = atelier.root / LOT
+    key = f"{LOT}/20261128_140512"
+    _age(d)
+    atelier.photos(LOT)
+    entry = atelier.write_photo(key, PhotoFile(rotate=90))
+    assert atelier.photo(key).data.rotate == 90 and entry.data.rotate == 90
+    # JSON réécrit en place, dossier inchangé : invisible jusqu'à `invalidate()` (angle mort documenté)
+    _age(d)
+    atelier.photos(LOT)
+    mtime = d.stat().st_mtime_ns
+    entry.json_path.write_text(json.dumps({"version": 1, "rotate": 180}))
+    os.utime(d, ns=(mtime, mtime))
+    assert atelier.photo(key).data.rotate == 90
+    atelier.invalidate(LOT)
+    assert atelier.photo(key).data.rotate == 180
+
+
+def test_index_racy_directory_date_is_not_trusted(atelier):
+    """Un changement dans le même « tic » d'horloge que la lecture laisse la date du dossier identique."""
+    d = atelier.root / LOT
+    atelier.photos(LOT)  # dossier daté d'à l'instant : trop récent pour s'y fier
+    mtime = d.stat().st_mtime_ns
+    (d / "20261128_150000.jpg").write_bytes(b"x")
+    os.utime(d, ns=(mtime, mtime))  # même date qu'à la lecture
+    assert len(atelier.photos(LOT)) == 4
+
+
+def test_plan_cache(atelier):
+    atelier.write_plan(Plan(groups=[group(photos=[f"{LOT}/20261128_140512"])]))
+    first = atelier.read_plan()
+    assert atelier.read_plan() is first  # gardé tant que plan.json ne change pas
+    assert first.group_of(f"{LOT}/20261128_140512").label == "Vacances"
+    raw = json.loads(atelier.plan_file.read_text())
+    raw["groups"][0]["label"] = "Noël"
+    write_json_atomic(atelier.plan_file, raw)  # modifié à la main
+    assert atelier.read_plan().groups[0].label == "Noël"
+    updated = atelier.update_plan(lambda pl: pl.groups[0].photos.clear())
+    assert atelier.read_plan() is updated and updated.group_of(f"{LOT}/20261128_140512") is None
+    assert first.group_of(f"{LOT}/20261128_140512") is not None  # le plan rendu avant n'a pas bougé

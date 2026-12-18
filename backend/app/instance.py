@@ -147,7 +147,7 @@ class Instance:
         self.previews = Previews(paths.atelier_previews)
         self.plan_run = PlanRun(self.atelier, db, paths.library, paths.archive, paths.thumbs, self.previews)
         self.recent_places = RecentPlaces(paths.recent_places)  # lieux choisis, proposés en premier ensuite
-        self.inbox = Inbox(paths.inbox, self.atelier)
+        self.inbox = Inbox(paths.inbox, self.atelier, shots=self.plan_run.shots)  # dates lues une fois (homelab#480)
 
     def scanner(self, *, make_thumbs: bool = True) -> Scanner:
         return Scanner(self.db, self.paths.library, self.paths.thumbs, make_thumbs=make_thumbs)

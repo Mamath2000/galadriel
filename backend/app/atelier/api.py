@@ -6,6 +6,7 @@ Les lots et les photos sont désignés par une empreinte (`lot_id`, `photo_id`),
 from __future__ import annotations
 
 import io
+from bisect import bisect_right
 from collections import Counter
 from collections.abc import Callable
 from datetime import datetime
@@ -13,7 +14,7 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Response
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
@@ -23,7 +24,7 @@ from ..db import Database
 from ..db.models import Photo
 from ..errors import first_error
 from ..geo.recent import RecentPlaces
-from ..images import DETECT_MODES, RAW_EXTS, detect_corners, is_supported, rotate_image, warp_quad
+from ..images import DETECT_MODES, RAW_EXTS, detect_corners, rotate_image, warp_quad
 from ..metadata import exiftool_available
 from .execute import Busy, PlanRun, Prepared, next_rank
 from .files import CropRatio, InvalidFile, PhotoEntry, PhotoFile, PhotoState, PhotoTag, Source, normalize_raw
@@ -32,9 +33,17 @@ from .inbox import Inbox, lot_id
 from .inbox import lot_id as _lot_id  # `lot_id` est aussi le nom d'un paramètre de route
 from .jobs import Job, Jobs
 from .previews import Previews
-from .shots import Shot
+from .shots import Shot, source_of
 
 NO_CACHE = {"Cache-Control": "no-cache"}  # revalidé à chaque affichage (ETag) : une source remplacée se voit
+# URL versionnée (`?v=`, `PhotoEntry.version`) : le navigateur garde la vignette sans redemander (homelab#479).
+IMMUTABLE = {"Cache-Control": "private, max-age=31536000, immutable"}
+
+
+def _json(body: object) -> JSONResponse:
+    """Réponse des listes de photos : le corps est déjà prêt pour JSON, sans le parcours récursif de FastAPI
+    (`jsonable_encoder`, l'essentiel du temps d'une liste de quelques milliers de photos, homelab#479)."""
+    return JSONResponse(body)
 
 
 class PhotoPatch(BaseModel):
@@ -95,15 +104,6 @@ class RunBody(BaseModel):
     groups: list[str] | None = Field(None, max_length=1000)  # None = tous les groupes prêts
 
 
-def _rank(e: PhotoEntry, plan: Plan) -> int:
-    """Rang de la photo dans son lot (ordre choisi, sinon des noms de base), sans relire les JSON."""
-    d = e.json_path.parent
-    stems = plan.ordered(
-        e.lot, list({p.stem for p in d.iterdir() if p.is_file() and not p.name.startswith(".") and is_supported(p)})
-    )
-    return stems.index(e.stem) if e.stem in stems else 0
-
-
 def _geo(g: Geo | None) -> dict | None:
     return g.model_dump(mode="json") if g else None
 
@@ -124,7 +124,7 @@ def _exif_out(shot: Shot | None) -> dict | None:
     }
 
 
-def _photo_out(e: PhotoEntry, plan: Plan, rank: int | None = None, shot: Shot | None = None) -> dict:
+def _photo_out(e: PhotoEntry, plan: Plan, rank: int, shot: Shot | None = None) -> dict:
     g = plan.group_of(e.key)
     d = e.data
     return {
@@ -135,7 +135,8 @@ def _photo_out(e: PhotoEntry, plan: Plan, rank: int | None = None, shot: Shot | 
         "id": e.id,
         "lot": lot_id(e.lot),
         "lot_name": e.lot,
-        "rank": _rank(e, plan) if rank is None else rank,  # place dans le lot : `?n=` de l'écran Retoucher
+        "rank": rank,  # place dans le lot : `?n=` de l'écran Retoucher
+        "v": e.version,  # version de la vignette (`thumb?v=`)
         "name": e.stem,
         "files": [p.name for p in e.images],
         "has_raw": e.raw_file is not None,
@@ -182,7 +183,7 @@ def _lot_out(name: str, photos: list[PhotoEntry], plan: Plan) -> dict:
         "ungrouped": sum(p.data.state == PhotoState.CHECKED and plan.group_of(p.key) is None for p in photos),
         "next": next((i for i, p in enumerate(photos) if p.data.state == PhotoState.TODO), None),
         "errors": sum(p.error is not None for p in photos),
-        "cover": [p.id for p in photos[:4]],
+        "cover": [{"id": p.id, "v": p.version} for p in photos[:4]],
     }
 
 
@@ -221,6 +222,7 @@ def _prepared_out(p: Prepared) -> dict:
         "files": [
             {
                 "id": it.entry.id,
+                "v": it.entry.version,
                 "name": it.entry.stem,
                 "lot_name": it.entry.lot,
                 "file": p.file_name(i),
@@ -285,6 +287,11 @@ def create_router(
         except (FileNotFoundError, ValueError):
             raise HTTPException(404, "photo introuvable") from None
 
+    def rank_of(e: PhotoEntry, p: Plan) -> int:
+        """Rang de la photo dans son lot (ordre choisi, sinon des noms de base), lu dans l'index."""
+        stems = p.ordered(e.lot, [x.stem for x in atelier.photos(e.lot)])
+        return stems.index(e.stem) if e.stem in stems else 0
+
     shots = runner.shots
 
     def shot_map(
@@ -310,6 +317,33 @@ def create_router(
 
         change(fn)
 
+    def insert_by_date(name: str, new: dict[str, datetime], progress: Callable[[int, int], None] | None = None) -> None:
+        """Place les nouvelles photos du lot à leur date, sans retrier les autres (homelab#480) : chacune juste avant
+        la première photo du lot datée après elle, sinon à la fin. Date d'une photo : EXIF, sinon date du fichier."""
+        photos = {e.stem: e for e in atelier.photos(name)}
+        new = {s: d for s, d in new.items() if s in photos}
+        if not new:
+            return
+        old = [e for s, e in photos.items() if s not in new and not e.error]
+        taken = shots.get(old, progress)
+        dates = {e.stem: (taken[e.id].taken if e.id in taken else None) or _file_date(e) for e in old}
+
+        def fn(pl: Plan) -> None:  # l'ordre lu au moment d'écrire : un ordre réglé entre-temps n'est pas perdu
+            base = [s for s in pl.ordered(name, list(photos)) if s not in new]
+            ceiling: list[datetime] = []  # date la plus récente jusqu'à chaque rang : croissante, donc `bisect`
+            for s in base:
+                when = dates.get(s) or datetime.min
+                ceiling.append(max(when, ceiling[-1]) if ceiling else when)
+            slots: dict[int, list[str]] = {}
+            for s, when in sorted(new.items(), key=lambda x: (x[1], x[0])):
+                slots.setdefault(bisect_right(ceiling, when), []).append(s)
+            order = [*slots.get(0, [])]
+            for i, s in enumerate(base, 1):
+                order += [s, *slots.get(i, [])]
+            pl.lots[name] = order
+
+        change(fn)
+
     # --- boîte d'arrivée ---
     @r.get("/inbox")
     def inbox_lots():
@@ -327,8 +361,9 @@ def create_router(
         l'atelier, le reste est repris à l'ouverture suivante. 404 / 409 tout de suite si le lot n'existe plus ou n'a
         rien à ouvrir.
 
-        `kind` : nature du lot, `scans` (numérisations, EXIF effacé à l'export) ou `phone` (photos du téléphone : EXIF
-        gardé, lot ordonné par date de prise de vue) ; absent, un lot déjà dans l'atelier garde la sienne.
+        Chaque photo va dans le lot de son mois de prise de vue ; les nouvelles s'insèrent à leur date dans l'ordre du
+        lot, sans le retrier (homelab#480). `kind` : nature des lots, `scans` (numérisations, EXIF effacé à l'export)
+        ou `phone` (photos du téléphone : EXIF gardé) ; absent, un lot déjà dans l'atelier garde la sienne.
         """
         try:
             lot = inbox.openable(lot_id)
@@ -340,16 +375,23 @@ def create_router(
 
         def work(job: Job) -> None:
             opened = inbox.open(lot_id, lambda phase, done, total: jobs.step(job, phase, done, total))
-            job.result, job.atelier_lot = opened.to_dict(), _lot_id(opened.lot)
-            if kind:
+            job.result = opened.to_dict()
+            job.atelier_lots = [_lot_id(o.lot) for o in opened.lots]
+            job.atelier_lot = job.atelier_lots[-1]  # le mois le plus récent
+            for o in opened.lots:
                 try:
-                    set_kind(opened.lot, kind)
-                    if kind == "phone":
-                        jobs.step(job, "dates")
-                        sort_by_date(opened.lot, lambda done, total: jobs.step(job, "dates", done, total))
+                    if kind:
+                        set_kind(o.lot, kind)
+                    jobs.step(job, "dates")
+                    insert_by_date(o.lot, o.new, lambda done, total: jobs.step(job, "dates", done, total))
                 except (InvalidFile, ValueError, OSError) as err:
-                    raise ValueError(f"lot ouvert, mais sa nature n'est pas enregistrée : {err}") from None
-            jobs.thumbs(job, atelier.photos(opened.lot), lambda e: previews.thumb(e.id, e.source_file))
+                    msg = f"lot « {o.lot} » ouvert, mais sa nature ou son ordre n'est pas enregistré : {err}"
+                    raise ValueError(msg) from None
+            jobs.thumbs(
+                job,
+                [e for o in opened.lots for e in atelier.photos(o.lot)],
+                lambda e: previews.thumb(e.id, e.source_file),
+            )
 
         try:
             return jobs.start(lot_id, lot.name, work).to_dict()
@@ -366,7 +408,7 @@ def create_router(
     def atelier_lots():
         """Lots de l'atelier et leur avancement ; `next` : rang de la première photo à vérifier."""
         p, error = plan()
-        return {"lots": [_lot_out(name, photos, p) for name, photos in lots(p)], "plan_error": error}
+        return _json({"lots": [_lot_out(name, photos, p) for name, photos in lots(p)], "plan_error": error})
 
     @r.get("/lots/{lid}")
     def atelier_lot(lid: str):
@@ -374,11 +416,13 @@ def create_router(
         p, error = plan()
         name, photos = lot_or_404(lid, p)
         taken = shot_map(photos, p)
-        return {
-            "lot": _lot_out(name, photos, p),
-            "photos": [_photo_out(e, p, i, taken.get(e.id)) for i, e in enumerate(photos)],
-            "plan_error": error,
-        }
+        return _json(
+            {
+                "lot": _lot_out(name, photos, p),
+                "photos": [_photo_out(e, p, i, taken.get(e.id)) for i, e in enumerate(photos)],
+                "plan_error": error,
+            }
+        )
 
     def lot_or_404(lid: str, p: Plan | None = None) -> tuple[str, list[PhotoEntry]]:
         for name, photos in lots(p):
@@ -454,7 +498,7 @@ def create_router(
     @r.get("/photos/{uid}")
     def photo(uid: str):
         e, p = find(uid), plan()[0]
-        return _photo_out(e, p, shot=shot_map([e], p).get(e.id))
+        return _photo_out(e, p, rank_of(e, p), shot_map([e], p).get(e.id))
 
     @r.patch("/photos/{uid}")
     def edit_photo(uid: str, req: PhotoPatch):
@@ -488,13 +532,16 @@ def create_router(
         if update.get("geo"):
             remember(data.place, data.geo)
         p = plan()[0]
-        return _photo_out(e, p, shot=shot_map([e], p).get(e.id))
+        return _photo_out(e, p, rank_of(e, p), shot_map([e], p).get(e.id))
 
     @r.get("/photos/{uid}/thumb")
-    def thumb(uid: str):
+    def thumb(uid: str, v: str | None = None):
+        """Vignette ; avec `v` (version donnée par les listes de photos), gardée par le navigateur sans revalidation."""
         e = find(uid)
         try:
-            return FileResponse(previews.thumb(e.id, e.source_file), media_type="image/webp", headers=NO_CACHE)
+            return FileResponse(
+                previews.thumb(e.id, e.source_file), media_type="image/webp", headers=IMMUTABLE if v else NO_CACHE
+            )
         except (OSError, RuntimeError) as err:
             raise HTTPException(422, f"image illisible : {err}") from None
 
@@ -618,7 +665,7 @@ def create_router(
         p, error = plan()
         index = entries()
         groups = sorted(p.groups, key=lambda g: g.path.as_posix().casefold())
-        return {"groups": [_group_out(g, index, library) for g in groups], "plan_error": error}
+        return _json({"groups": [_group_out(g, index, library) for g in groups], "plan_error": error})
 
     @r.get("/photos")
     def all_photos(state: PhotoState | None = None):
@@ -632,7 +679,7 @@ def create_router(
         ]
         taken = shot_map([e for _, e in wanted], p)
         out = [_photo_out(e, p, i, taken.get(e.id)) for i, e in wanted]
-        return {"photos": out, "plan_error": error}
+        return _json({"photos": out, "plan_error": error})
 
     @r.get("/groups/{gid}")
     def get_group(gid: str):
@@ -643,7 +690,7 @@ def create_router(
         ranks = {e.key: i for _, photos in lots() for i, e in enumerate(photos)}
         taken = shot_map([index[k] for k in g.photos if k in index], p)
         photos = [_photo_out(index[k], p, ranks[k], taken.get(index[k].id)) for k in g.photos if k in index]
-        return {"group": _group_out(g, index, library), "photos": photos}
+        return _json({"group": _group_out(g, index, library), "photos": photos})
 
     @r.post("/groups", status_code=201)
     def create_group(body: GroupBody):
@@ -815,6 +862,12 @@ def create_router(
 
 
 _first_error = first_error  # nom historique dans ce module
+
+
+def _file_date(e: PhotoEntry) -> datetime | None:
+    """Date de modification du fichier dont on lit l'EXIF, lue dans l'index de l'atelier (homelab#479)."""
+    stamp = e.stamps.get(source_of(e).name)
+    return datetime.fromtimestamp(stamp[1] / 1e9) if stamp else None
 
 
 def _remove(plan: Plan, key: str) -> None:

@@ -1,15 +1,20 @@
 import errno
 import os
+import subprocess
 import time
+from datetime import datetime
 
 import pytest
 from conftest import make_linear_dng, make_scan
 
 from app.atelier import Atelier
 from app.atelier.inbox import Inbox, lot_id
+from app.metadata import exiftool_available
 
 LOT = "2026-11-28 14:05"
 LATER = 120  # secondes après la création des fichiers : stables
+NOV = datetime(2026, 11, 28, 14, 5).timestamp()  # date des fichiers créés par `fill`, sans EXIF de date
+DEST = f"2026-11 - {LOT}"  # lot du mois dans l'atelier (homelab#480)
 
 
 @pytest.fixture
@@ -23,7 +28,7 @@ def inbox_at(dirs, offset=LATER):
     return Inbox(root, atelier, stable_seconds=30, clock=lambda: time.time() + offset)
 
 
-def fill(d, *names):
+def fill(d, *names, when=NOV):
     d.mkdir(parents=True, exist_ok=True)
     for n in names:
         if n.endswith(".jpg"):
@@ -32,6 +37,7 @@ def fill(d, *names):
             make_linear_dng(d / n)
         else:
             (d / n).write_text("x")
+        os.utime(d / n, (when, when))
     return d
 
 
@@ -66,10 +72,11 @@ def test_open_moves_lot(dirs):
     root, atelier = dirs
     fill(root / LOT, "a.jpg", "a.dng", "b.jpg", "notes.txt")
     res = inbox_at(dirs).open(lot_id(LOT)).to_dict()
-    assert res["lot"] == LOT and not res["merged"] and res["moved"] == 4 and res["photos"] == 2
+    assert res["lots"] == [{"lot": DEST, "merged": False, "moved": 4, "photos": 2}]
+    assert res["moved"] == 4 and res["photos"] == 2
     assert not (root / LOT).exists()
-    assert sorted(p.name for p in (atelier.root / LOT).iterdir()) == ["a.dng", "a.jpg", "b.jpg", "notes.txt"]
-    photos = atelier.photos(LOT)
+    assert sorted(p.name for p in (atelier.root / DEST).iterdir()) == ["a.dng", "a.jpg", "b.jpg", "notes.txt"]
+    photos = atelier.photos(DEST)
     assert [p.stem for p in photos] == ["a", "b"] and len(photos[0].images) == 2
 
 
@@ -83,7 +90,7 @@ def test_open_leaves_incomplete_files(dirs):
     res = inbox_at(dirs).open(lot_id(LOT)).to_dict()
     assert res["moved"] == 1
     assert {p["name"] for p in res["pending"]} == {"b.jpg", "c.dng"}
-    assert (d / "b.jpg").exists() and (atelier.root / LOT / "a.jpg").exists()
+    assert (d / "b.jpg").exists() and (atelier.root / DEST / "a.jpg").exists()
 
 
 def test_reopen_merges_and_renames_conflicts(dirs):
@@ -92,22 +99,57 @@ def test_reopen_merges_and_renames_conflicts(dirs):
     inbox_at(dirs).open(lot_id(LOT))
     # arrivés ensuite : le RAW de a (même photo), une autre photo « b » (même nom), une nouvelle photo
     fill(root / LOT, "a.dng", "b.jpg", "b.dng", "c.jpg")
-    res = inbox_at(dirs).open(lot_id(LOT)).to_dict()
-    assert res["merged"] and res["renamed"] == {"b.jpg": "b (2).jpg", "b.dng": "b (2).dng"}
-    names = sorted(p.name for p in (atelier.root / LOT).iterdir())
+    res = inbox_at(dirs).open(lot_id(LOT))
+    assert res.lots[0].merged and res.renamed == {"b.jpg": "b (2).jpg", "b.dng": "b (2).dng"}
+    assert set(res.lots[0].new) == {"b (2)", "c"}  # le RAW de a rejoint une photo déjà là : pas une nouvelle
+    names = sorted(p.name for p in (atelier.root / DEST).iterdir())
     assert names == ["a.dng", "a.jpg", "b (2).dng", "b (2).jpg", "b.jpg", "c.jpg"]
-    assert {p.stem: len(p.images) for p in atelier.photos(LOT)} == {"a": 2, "b": 1, "b (2)": 2, "c": 1}
+    assert {p.stem: len(p.images) for p in atelier.photos(DEST)} == {"a": 2, "b": 1, "b (2)": 2, "c": 1}
 
 
-def test_root_files_get_a_dated_lot(dirs):
+def test_root_files_go_to_the_lot_of_their_month(dirs):
     root, atelier = dirs
     fill(root, "x.jpg")
     inbox = inbox_at(dirs)
     (lot,) = inbox.lots()
     res = inbox.open(lot.id)
-    assert res.lot == time.strftime("%Y-%m-%d %H:%M", time.localtime(inbox.clock()))
-    assert (atelier.root / res.lot / "x.jpg").exists() and root.is_dir()
+    assert [o.lot for o in res.lots] == ["2026-11"]
+    assert (atelier.root / "2026-11" / "x.jpg").exists() and root.is_dir()
     assert inbox.lots() == []
+
+
+def test_one_lot_per_month_of_shooting(dirs):
+    """Chaque photo va dans le lot de son mois (date du fichier sans EXIF) ; ses fichiers restent ensemble, même si le
+    RAW est d'un autre jour ; la boîte d'arrivée n'a qu'une ligne pour le dossier (homelab#480)."""
+    root, atelier = dirs
+    oct_ = datetime(2026, 10, 31, 23, 0).timestamp()
+    fill(root / "tel", "a.jpg", "b.jpg", "b.mov")
+    fill(root / "tel", "b.dng", "c.jpg", "c.txt", "seul.txt", when=oct_)
+    inbox = inbox_at(dirs)
+    (lot,) = inbox.lots()
+    res = inbox.open(lot.id)
+    assert [(o.lot, o.photos, sorted(o.moved)) for o in res.lots] == [
+        ("2026-10 - tel", 1, ["c.jpg", "c.txt", "seul.txt"]),
+        ("2026-11 - tel", 2, ["a.jpg", "b.dng", "b.jpg", "b.mov"]),
+    ]
+    assert res.lots[1].new == {"a": datetime.fromtimestamp(NOV), "b": datetime.fromtimestamp(NOV)}
+    assert res.to_dict()["photos"] == 3 and res.to_dict()["moved"] == 7
+    assert {p.stem: len(p.images) for p in atelier.photos("2026-11 - tel")} == {"a": 1, "b": 2}
+
+
+@pytest.mark.skipif(not exiftool_available(), reason="exiftool absent")
+def test_exif_date_prevails_over_the_file_date(dirs):
+    root, _ = dirs
+    d = fill(root / "tel", "a.jpg", "b.jpg")
+    subprocess.run(
+        ["exiftool", "-overwrite_original", "-DateTimeOriginal=2025:07:14 10:00:00", str(d / "a.jpg")],
+        check=True,
+        capture_output=True,
+    )
+    os.utime(d / "a.jpg", (NOV, NOV))
+    res = inbox_at(dirs).open(lot_id("tel"))
+    assert [o.lot for o in res.lots] == ["2025-07 - tel", "2026-11 - tel"]
+    assert res.lots[0].new == {"a": datetime(2025, 7, 14, 10, 0)}
 
 
 def test_open_across_filesystems(dirs, monkeypatch):
@@ -120,7 +162,7 @@ def test_open_across_filesystems(dirs, monkeypatch):
 
     monkeypatch.setattr(os, "link", no_link)
     inbox_at(dirs).open(lot_id(LOT))
-    assert (atelier.root / LOT / "a.jpg").read_bytes() == before and not (root / LOT).exists()
+    assert (atelier.root / DEST / "a.jpg").read_bytes() == before and not (root / LOT).exists()
 
 
 def test_failed_copy_keeps_original(dirs, monkeypatch):
@@ -130,7 +172,7 @@ def test_failed_copy_keeps_original(dirs, monkeypatch):
     monkeypatch.setattr(os, "fsync", lambda fd: (_ for _ in ()).throw(OSError(errno.ENOSPC, "disque plein")))
     with pytest.raises(OSError):
         inbox_at(dirs).open(lot_id(LOT))
-    assert (root / LOT / "a.jpg").exists() and not (atelier.root / LOT / "a.jpg").exists()
+    assert (root / LOT / "a.jpg").exists() and not (atelier.root / DEST / "a.jpg").exists()
 
 
 def test_unknown_lot(dirs):
@@ -179,7 +221,9 @@ def test_open_reports_progress_and_reads_only_the_opened_lot(dirs, monkeypatch):
     steps: list[tuple[str, int, int]] = []
     inbox_at(dirs).open(lot_id(LOT), lambda *s: steps.append(s))
     assert sorted(read) == ["a.jpg", "b.jpg"]  # l'autre lot n'est pas lu
-    assert steps == [("check", 1, 2), ("check", 2, 2), ("move", 1, 2), ("move", 2, 2)]
+    assert [s for s in steps if s[0] != "dates"] == [("check", 1, 2), ("check", 2, 2), ("move", 1, 2), ("move", 2, 2)]
+    if exiftool_available():
+        assert steps[2] == ("dates", 2, 2)  # EXIF lu entre la vérification et le déplacement
 
 
 def test_open_job_moves_the_lot_then_prepares_thumbnails(paths, client, settings):
@@ -190,7 +234,7 @@ def test_open_job_moves_the_lot_then_prepares_thumbnails(paths, client, settings
     lid = client.get("/api/atelier/inbox").json()[0]["id"]
     job = open_lot(client, lid)
     assert job["phase"] == "done" and job["error"] is None and job["failed"] == 0
-    assert job["result"]["photos"] == 2 and job["atelier_lot"] == lot_id(LOT)
+    assert job["result"]["photos"] == 2 and job["atelier_lot"] == lot_id(DEST) and job["atelier_lots"] == [lot_id(DEST)]
     assert (job["done"], job["total"]) == (2, 2)  # dernière étape : les vignettes
     assert len(list(inst(client.app).previews.root.rglob("*-320.webp"))) == 2
     assert client.get("/api/atelier/inbox").json() == []
@@ -222,3 +266,18 @@ def test_the_same_lot_cannot_be_opened_twice_at_once():
     with pytest.raises(ValueError):
         jobs.start("x", "lot", lambda job: None)
     gate.set()
+
+
+def test_scans_without_exif_are_placed_by_file_date(paths, client, settings):
+    """Sans EXIF de date, la date du fichier place les photos, à l'ouverture comme à l'arrivée suivante (#480)."""
+    from conftest import inst, open_lot
+
+    inst(client.app).inbox.stable_seconds = 0
+    fill(paths.inbox / "scans", "z.jpg", when=datetime(2026, 11, 10).timestamp())
+    fill(paths.inbox / "scans", "y.jpg", when=datetime(2026, 11, 20).timestamp())
+    lid = lot_id("2026-11 - scans")
+    assert open_lot(client, lot_id("scans"))["atelier_lots"] == [lid]
+    assert [p["name"] for p in client.get(f"/api/atelier/lots/{lid}").json()["photos"]] == ["z", "y"]
+    fill(paths.inbox / "scans", "x.jpg", when=datetime(2026, 11, 15).timestamp())
+    assert open_lot(client, lot_id("scans"))["phase"] == "done"
+    assert [p["name"] for p in client.get(f"/api/atelier/lots/{lid}").json()["photos"]] == ["z", "x", "y"]

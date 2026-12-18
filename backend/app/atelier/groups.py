@@ -12,7 +12,7 @@ import secrets
 from datetime import date
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 
 from ..db.models import DatePrecision, TagCategory
 from ..service import safe_group
@@ -199,6 +199,26 @@ class Plan(BaseModel):
     groups: list[Group] = []
     lots: dict[str, list[str]] = {}
     kinds: dict[str, str] = {}  # nature des lots (`scans` si absente)
+    # Plan figé (`freeze`, homelab#479) : groupe de chaque photo et rang dans son lot, calculés une fois.
+    _owners: dict[str, Group] | None = PrivateAttr(None)
+    _ranks: dict[str, dict[str, int]] = PrivateAttr(default_factory=dict)
+
+    def freeze(self) -> Plan:
+        """Plan en lecture seule (celui que garde l'index de l'atelier) : `group_of` et `ordered` en temps constant.
+        Un plan figé ne doit plus être modifié sur place."""
+        owners: dict[str, Group] = {}
+        for g in self.groups:
+            for key in g.photos:
+                owners.setdefault(key, g)
+        self._owners = owners
+        return self
+
+    def __eq__(self, other: object) -> bool:  # le contenu seul : un plan figé égale sa copie non figée
+        if not isinstance(other, Plan):
+            return NotImplemented
+        return self.model_dump() == other.model_dump()
+
+    __hash__ = None  # type: ignore[assignment]
 
     @field_validator("version")
     @classmethod
@@ -254,7 +274,12 @@ class Plan(BaseModel):
 
     def ordered(self, lot: str, stems: list[str]) -> list[str]:
         """Noms de base d'un lot dans l'ordre choisi ; ceux qui n'y sont pas à la fin, par nom."""
-        pos = {s: i for i, s in enumerate(self.lots.get(lot, []))}
+        if self._owners is None:
+            pos = {s: i for i, s in enumerate(self.lots.get(lot, []))}
+        else:
+            pos = self._ranks.get(lot)
+            if pos is None:
+                pos = self._ranks[lot] = {s: i for i, s in enumerate(self.lots.get(lot, []))}
         return sorted(stems, key=lambda s: (pos.get(s, len(pos)), s))
 
     def forget(self, key: str) -> None:
@@ -270,4 +295,6 @@ class Plan(BaseModel):
 
     def group_of(self, key: str) -> Group | None:
         """Groupe d'une photo (`<lot>/<nom de base>`), ou None."""
+        if self._owners is not None:
+            return self._owners.get(key)
         return next((g for g in self.groups if key in g.photos), None)
