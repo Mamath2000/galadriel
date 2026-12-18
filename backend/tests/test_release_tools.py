@@ -1,4 +1,4 @@
-"""Outils de release : version (tools/release-lib.sh) et épinglage de l'image (tools/pin-image.sh)."""
+"""Outils de release : version (tools/release-lib.sh), compose et publication Unraid."""
 
 import shutil
 import subprocess
@@ -7,8 +7,6 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-DIGEST = "sha256:" + "ab" * 32
-OTHER = "sha256:" + "cd" * 32
 
 
 def bash(script: str, cwd: Path = ROOT) -> subprocess.CompletedProcess:
@@ -49,61 +47,6 @@ def test_set_pyproject_version_rejects_bad_versions(tmp_path, bad):
     assert r.returncode != 0 and 'version = "0.1.0"' in f.read_text()
 
 
-def pin(tmp_path: Path, digest: str, compose: str | None = None):
-    f = tmp_path / "docker-compose.yml"
-    f.write_text(compose if compose is not None else (ROOT / "compose.unraid.yml").read_text())
-    r = subprocess.run(
-        ["sh", "-s", "--", digest],
-        stdin=(ROOT / "tools/pin-image.sh").open(),
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return r, f
-
-
-def test_pin_image_pins_the_digest_and_keeps_a_backup(tmp_path):
-    original = (ROOT / "compose.unraid.yml").read_text()
-    r, f = pin(tmp_path, DIGEST)
-    assert r.returncode == 0, r.stderr
-    assert f"image: mathmath350/galadriel:dev@{DIGEST}" in f.read_text()
-    assert (tmp_path / "docker-compose.yml.bak").read_text() == original
-    # le reste du fichier n'a pas bougé
-    assert f.read_text().replace(f"@{DIGEST}", "") == original
-
-
-def test_pin_image_can_be_run_again(tmp_path):
-    r, f = pin(tmp_path, DIGEST)
-    assert r.returncode == 0
-    r2 = subprocess.run(
-        ["sh", "-s", "--", OTHER],
-        stdin=(ROOT / "tools/pin-image.sh").open(),
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-    )
-    assert r2.returncode == 0
-    text = f.read_text()
-    assert OTHER in text and DIGEST not in text
-
-
-@pytest.mark.parametrize("bad", ["", "abc", "sha256:xyz", "sha256:" + "ab" * 31])
-def test_pin_image_rejects_a_bad_digest(tmp_path, bad):
-    r, f = pin(tmp_path, bad)
-    assert r.returncode != 0
-    assert f.read_text() == (ROOT / "compose.unraid.yml").read_text()  # rien n'a été modifié
-    assert not (tmp_path / "docker-compose.yml.bak").exists()
-
-
-def test_pin_image_refuses_a_compose_without_exactly_one_image_line(tmp_path):
-    none, f = pin(tmp_path, DIGEST, "services:\n  galadriel:\n    image: autre/image:dev\n")
-    assert none.returncode != 0 and "autre/image:dev" in f.read_text()
-    twice = "services:\n  a:\n    image: mathmath350/galadriel:dev\n  b:\n    image: mathmath350/galadriel:dev\n"
-    many, f2 = pin(tmp_path, DIGEST, twice)
-    assert many.returncode != 0 and "@sha256" not in f2.read_text()
-
-
 def test_unraid_compose_is_hardened_and_runs_as_the_unraid_user():
     text = (ROOT / "compose.unraid.yml").read_text()
     assert 'user: "${PUID:-99}:${PGID:-100}"' in text
@@ -122,5 +65,6 @@ def test_make_publish_builds_the_ssh_commands():
         check=False,
     )
     assert r.returncode == 0, r.stderr
-    assert "ssh tour" in r.stdout and "cd /srv/galadriel" in r.stdout and "pin-image.sh" in r.stdout
+    assert "ssh tour" in r.stdout and "cd /srv/galadriel" in r.stdout
     assert "docker compose -f docker-compose.yml pull galadriel" in r.stdout
+    assert "docker compose -f docker-compose.yml up -d" in r.stdout
