@@ -7,9 +7,10 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from conftest import choose, inst, make_scan, open_lot, validate
+from conftest import choose, inst, make_linear_dng, make_scan, open_lot, validate
 from PIL import Image, ImageOps
 
+from app.atelier.exif import describe
 from app.atelier.files import photo_id
 from app.atelier.inbox import lot_id
 from app.images import orientation_for
@@ -330,3 +331,71 @@ def test_export_summary_tells_what_is_kept(paths, client, settings, lot):
     }
     assert files["a"]["phone"] and files["a"]["copied"]
     assert files["b"]["phone"] and not files["b"]["copied"]
+
+
+# --- toutes les données EXIF, en lecture seule (homelab#489) --------------------------------------------------------
+
+
+def exif_rows(client, stem: str) -> tuple[dict, dict[str, dict[str, str]], dict[str, str]]:
+    r = client.get(f"/api/atelier/photos/{pid(stem)}/exif")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    sections = {s["title"]: {x["name"]: x["value"] for x in s["rows"]} for s in body["sections"]}
+    return body, sections, {x["name"]: x["value"] for s in body["others"] for x in s["rows"]}
+
+
+def test_all_the_exif_is_shown_by_section(client, lot):
+    f = lot / "a.jpg"
+    tags = ["-ExposureTime=1/1250", "-FocalLength=6.81", "-FocalLengthIn35mmFormat=24", "-GPSAltitude=6",
+            "-GPSAltitudeRef=0", "-OffsetTimeOriginal=+02:00", "-UserComment=à la plage"]  # fmt: skip
+    subprocess.run(["exiftool", "-overwrite_original", *tags, str(f)], check=True, capture_output=True)
+    before = f.read_bytes()
+    body, sections, others = exif_rows(client, "a")
+    assert body["file"] == "a.jpg" and list(sections) == ["Prise de vue", "Appareil", "Position", "Fichier"]
+    assert sections["Prise de vue"] == {
+        "Date et heure": "2026:11:20 10:15:00 +02:00",
+        "Temps de pose": "1/1250 s",
+        "Ouverture": "f/1,8",
+        "Sensibilité": "ISO 100",
+        "Focale": "6,81 mm (24 mm équiv.)",
+    }
+    assert sections["Appareil"] == {"Marque": "Samsung", "Modèle": "SM-S931B"}
+    assert sections["Position"] == {"Latitude": "47,48 N", "Longitude": "3,1 O", "Altitude": "6 m"}
+    assert sections["Fichier"]["Dimensions"] == "800 × 600 px" and sections["Fichier"]["Format"] == "JPEG"
+    assert "à la plage" in others.values()
+    assert f.read_bytes() == before and not (lot / "a.json").exists()  # lecture seule
+
+
+def test_the_exif_never_tells_where_the_file_is_on_the_server(client, lot, paths):
+    text = client.get(f"/api/atelier/photos/{pid('a')}/exif").text
+    assert str(paths.atelier) not in text and "rw-" not in text and "inode" not in text
+
+
+def test_the_exif_is_shown_even_if_the_export_erases_it(client, lot):
+    set_kind(client, "scans")
+    assert exif_rows(client, "a")[1]["Appareil"]["Modèle"] == "SM-S931B"
+    assert exif_rows(client, "z")[1]["Position"] == {}  # rien à montrer : section vide
+
+
+def test_the_exif_is_the_one_the_export_copies(client, lot):
+    """RAW et JPEG : l'export recopie l'EXIF du JPEG, même si c'est le RAW qui est développé."""
+    make_linear_dng(lot / "a.dng")
+    assert client.patch(f"/api/atelier/photos/{pid('a')}", json={"source": "raw"}).json()["source"] == "raw"
+    assert exif_rows(client, "a")[0]["file"] == "a.jpg"
+
+
+def test_an_unreadable_photo_has_no_exif(client, lot):
+    (lot / "a.jpg").write_bytes(b"pas une image")
+    assert client.get(f"/api/atelier/photos/{pid('a')}/exif").status_code == 422
+    assert client.get("/api/atelier/photos/inconnue/exif").status_code == 404
+
+
+def test_long_and_binary_values_are_cut():
+    meta = {
+        "IFD1:ThumbnailImage": {"desc": "Vignette", "val": "(Binary data 63815 bytes, use -b option to extract)"},
+        "XMP-x:History": {"desc": "Historique", "val": "x" * 5000},
+        "XMP-dc:Subject": {"val": ["Léa", "Paul"]},
+    }
+    rows = [x for s in describe(meta)["others"] for x in s["rows"]]
+    assert rows[0] == {"name": "Vignette", "value": "Données binaires (63 815 octets)"}
+    assert len(rows[1]["value"]) == 2001 and rows[2] == {"name": "Subject", "value": "Léa, Paul"}

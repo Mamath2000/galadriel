@@ -29,6 +29,7 @@ export function Properties(p: {
   disabled: boolean;
   draft: React.MutableRefObject<Draft | null>;
   onSave: (patch: PhotoPatch) => void;
+  onExif: () => void;
 }) {
   const { photo } = p;
   const [editing, setEditing] = useState(false);
@@ -43,11 +44,14 @@ export function Properties(p: {
 
   return (
     <div className="at-block at-props">
-      <div>
-        <div className="at-props-file" title={photo.files.join(" + ")}>{photo.files.join(" + ")}</div>
-        {x && (
-          <span className="at-meta">{[x.width && x.height ? `${x.width} × ${x.height} px` : null, x.camera].filter(Boolean).join(" · ")}</span>
-        )}
+      <div className="at-props-head">
+        <div>
+          <div className="at-props-file" title={photo.files.join(" + ")}>{photo.files.join(" + ")}</div>
+          {x && (
+            <span className="at-meta">{[x.width && x.height ? `${x.width} × ${x.height} px` : null, x.camera].filter(Boolean).join(" · ")}</span>
+          )}
+        </div>
+        <button className="at-info" aria-label="Toutes les données EXIF" title="Toutes les données EXIF (I)" onClick={p.onExif}>i</button>
       </div>
       <div className="at-row">
         <h2>Propriétés</h2>

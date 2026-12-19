@@ -80,6 +80,14 @@ class ExifTool:
                 out += chunk
         return bytes(out).rstrip()[: -len(_READY)].strip().decode(errors="replace")
 
+    def read_all(self, path: Path) -> dict:
+        """Toutes les balises d'un fichier, `Groupe:Nom` (famille 1) → `desc` (libellé français), `val`, et `num` si la
+        valeur brute diffère ; dictionnaire vide si le fichier est illisible."""
+        args = ["-json", "-l", "-a", "-G1", "-lang", "fr", "-charset", "filename=utf8", "-api", "largefilesupport=1"]
+        body = self.run([*args, str(path)])
+        rows = json.loads(body) if body else []
+        return rows[0] if rows else {}
+
     def read(self, paths: list[Path]) -> list[dict]:
         if not paths:
             return []

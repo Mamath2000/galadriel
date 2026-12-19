@@ -15,6 +15,17 @@ export interface PhoneExif {
   height: number | null;
 }
 
+/** Toutes les données EXIF d'une photo (homelab#489) : `sections` mises en forme, `others` par groupe exiftool. */
+export interface ExifSection {
+  title: string;
+  rows: { name: string; value: string }[];
+}
+export interface PhotoExifData {
+  file: string; // fichier lu : le JPEG s'il y en a un, dont l'export recopie l'EXIF
+  sections: ExifSection[];
+  others: ExifSection[];
+}
+
 export interface Geo {
   lat: number;
   lon: number;
@@ -327,6 +338,7 @@ export const atelier = {
   discard: (ids: string[]) => call<{ discarded: number }>(`${base}/photos/discard`, json("POST", { ids })),
   detect: (id: string, mode?: DetectMode) =>
     call<{ corners: Point[] | null }>(`${base}/photos/${id}/detect${mode ? `?mode=${mode}` : ""}`, { method: "POST" }),
+  exif: (id: string) => call<PhotoExifData>(`${base}/photos/${id}/exif`),
   tags: () => call<AtelierTag[]>(`${base}/tags`),
   plan: () => call<{ groups: Group[]; waiting: string[]; plan_error: string | null }>(`${base}/plan`),
   photos: (state?: PhotoState) =>

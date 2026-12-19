@@ -94,6 +94,16 @@ def fill(app, name: str) -> dict:
     jpeg(paths.inbox / "lot" / "x.jpg", name)
     jpeg(paths.inbox / "lot" / "y.jpg", name, 9)
     jpeg(paths.inbox / "lot" / "z.jpg", name, 18)
+    subprocess.run(  # un EXIF propre à l'instance, que seul le bouton (i) montre (homelab#489)
+        [
+            "exiftool",
+            "-q",
+            "-overwrite_original",
+            f"-UserComment={mark}",
+            *map(str, (paths.inbox / "lot").glob("*.jpg")),
+        ],
+        check=True,
+    )
     job = open_lot(admin, admin.get("/api/atelier/inbox").json()[0]["id"])
     assert job["phase"] == "done"
     lid = job["atelier_lot"]  # lot du mois de prise de vue (homelab#480)

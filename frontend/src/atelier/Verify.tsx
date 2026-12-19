@@ -8,6 +8,7 @@ import { atelier, optionsText, PRESETS, sharedMeta, shortDay, STATE_LABEL, type 
 import "./atelier.css";
 import { CropTool } from "./CropTool";
 import { fixedFrame, framePortrait, hasRatio, INSET, startFrame, startNeedsSize, straighten, tilt } from "./crop";
+import { ExifDialog } from "./ExifDialog";
 import { Result, TileImage, useGroup } from "./Mosaic";
 import { Properties, type Draft } from "./Properties";
 import { ResetDialog } from "./ResetDialog";
@@ -48,6 +49,7 @@ export function Verify({ id, group: gid, n }: { id: string; group: string; n?: n
   const draft = useRef<Draft | null>(null); // saisie en cours dans « Modifier »
   const tagInput = useRef<HTMLInputElement>(null);
   const [preview, setPreview] = useState<number | null>(null); // ouverte : jeton d'actualisation de l'image
+  const [exif, setExif] = useState(false); // toutes les données EXIF (homelab#489)
   const loaded = useKnownTags(true);
   const known = useMemo(() => withUsedTags(loaded, list?.flatMap((p) => p.tags) ?? []), [loaded, list]);
   const saver = useSaver(useCallback((p: AtelierPhoto, still: PhotoPatch | undefined) => put(p.id, { ...p, ...still }), [put]));
@@ -225,7 +227,7 @@ export function Verify({ id, group: gid, n }: { id: string; group: string; n?: n
   // Raccourcis : ignorés dans un champ de saisie et avec Ctrl / Alt / Cmd.
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
-      if (resetting) return;
+      if (resetting || exif) return;
       const t = e.target as HTMLElement;
       if (e.ctrlKey || e.metaKey || e.altKey || t.closest("input, textarea, select, button, [contenteditable]")) return;
       const k = e.key;
@@ -236,6 +238,7 @@ export function Verify({ id, group: gid, n }: { id: string; group: string; n?: n
       else if ((k === "b" || k === "B") && photo) edit({ bw: !photo.bw });
       else if (k === "t" || k === "T") tagInput.current?.focus();
       else if (k === "p" || k === "P") samePrev();
+      else if ((k === "i" || k === "I") && photo) setExif(true);
       else return;
       e.preventDefault();
     };
@@ -405,6 +408,7 @@ export function Verify({ id, group: gid, n }: { id: string; group: string; n?: n
               <span><kbd>← →</kbd> naviguer</span>
               <span><kbd>B</kbd> noir et blanc</span>
               <span><kbd>T</kbd> tag</span>
+              <span><kbd>I</kbd> EXIF</span>
               <span><kbd>P</kbd> tags de la précédente</span>
               <span><kbd>Maj+Entrée</kbd> les reprendre et valider</span>
             </div>
@@ -442,6 +446,7 @@ export function Verify({ id, group: gid, n }: { id: string; group: string; n?: n
                 edit(patch);
                 saver.flush(); // les valeurs affichées viennent de la réponse du serveur
               }}
+              onExif={() => setExif(true)}
             />
 
             <div className="at-block">
@@ -527,6 +532,7 @@ export function Verify({ id, group: gid, n }: { id: string; group: string; n?: n
       {resetting && (
         <ResetDialog name={group.name} checked={checked} lots={group.lots} busy={resetting.busy} error={resetting.error} onClose={() => setResetting(null)} onConfirm={reset} />
       )}
+      {exif && <ExifDialog photo={photo} onClose={() => setExif(false)} />}
       {preview !== null && <Result src={atelier.rendered(photo.id, preview)} name={photo.name} onClose={() => setPreview(null)} />}
     </>
   );

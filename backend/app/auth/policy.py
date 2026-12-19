@@ -153,6 +153,7 @@ _add(
     "/api/atelier/lots/{lid}",
     "/api/atelier/photos",
     "/api/atelier/photos/{uid}",
+    "/api/atelier/photos/{uid}/exif",
     "/api/atelier/photos/{uid}/image",
     "/api/atelier/photos/{uid}/thumb",
     "/api/atelier/photos/{uid}/rendered",

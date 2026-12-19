@@ -26,6 +26,7 @@ from ..errors import first_error
 from ..geo.recent import RecentPlaces
 from ..images import DETECT_MODES, RAW_EXTS, detect_corners, rotate_image, warp_quad
 from ..metadata import exiftool_available
+from . import exif as exif_data
 from .execute import Busy, PlanRun, Prepared, blockers, is_ready, next_rank
 from .files import CropRatio, InvalidFile, PhotoEntry, PhotoFile, PhotoState, PhotoTag, Source, normalize_raw
 from .groups import Geo, Group, PartialDate, Plan, RetouchOptions, Waiting
@@ -669,6 +670,18 @@ def create_router(
         except (OSError, RuntimeError) as err:
             raise HTTPException(422, f"image illisible : {err}") from None
         return FileResponse(path, media_type="image/jpeg", headers={**NO_CACHE, "X-Galadriel-Source": source})
+
+    @r.get("/photos/{uid}/exif")
+    def exif(uid: str):
+        """Toutes les données EXIF, en lecture seule (homelab#489), du fichier dont l'export les recopie : le JPEG s'il
+        y en a un, même si c'est le RAW qui est développé."""
+        e = find(uid)
+        if not exiftool_available():
+            raise HTTPException(503, "exiftool absent")
+        try:
+            return exif_data.read(source_of(e), shots.exiftool)
+        except exif_data.UnreadableExif as err:
+            raise HTTPException(422, f"EXIF illisible : {err}") from None
 
     @r.get("/photos/{uid}/rendered")
     def rendered(uid: str):

@@ -336,6 +336,10 @@ p.at-warn { margin: 0; }
 
 /* Photos du téléphone (homelab#415) */
 .at-props-file { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.at-props-head { display: flex; align-items: center; gap: 10px; }
+.at-props-head > div { flex: 1; min-width: 0; }
+.at-info { width: 36px; height: 36px; flex: none; padding: 0; border-radius: 50%; border: 1px solid var(--line-3); background: none; color: var(--accent); font: italic 700 17px Georgia, serif; cursor: pointer; }
+.at-info:hover { border-color: var(--accent); }
 .at-props-list { margin: 0; display: flex; flex-direction: column; gap: 10px; }
 .at-props-list > div { display: grid; grid-template-columns: 82px minmax(0, 1fr) auto; gap: 10px; align-items: baseline; }
 .at-props-list dt { font-size: 13px; color: var(--muted); }
@@ -441,6 +445,19 @@ p.at-warn { margin: 0; }
 .at-reset ul { margin: 6px 0 0; padding: 0; list-style: none; }
 .at-reset h3.lost, .btn.at-danger { color: #f0a58a; }
 .btn.at-danger { border-color: #b4553c; }
+
+/* Toutes les données EXIF, en lecture seule (homelab#489). */
+.dialog.at-exif { max-width: 860px; max-height: calc(100vh - 32px); }
+.at-exif-body { min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 20px; }
+.at-exif-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 22px 36px; align-items: start; }
+.at-exif h3 { margin: 0 0 6px; font-size: 14px; font-weight: 600; color: var(--accent); }
+.at-exif dl { margin: 0; }
+.at-exif dl > div { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.at-exif dt { color: var(--muted); overflow-wrap: anywhere; }
+.at-exif dd { margin: 0; overflow-wrap: anywhere; }
+.at-exif summary { font-size: 14px; font-weight: 600; cursor: pointer; }
+.at-exif summary .at-meta { font-weight: 400; }
+.at-exif details[open] > summary { margin-bottom: 16px; }
 
 /* Groupes validés : cartes, modification, fusion, export (homelab#490). */
 .at-gscreen { min-height: calc(100vh - var(--at-top)); display: flex; flex-direction: column; }

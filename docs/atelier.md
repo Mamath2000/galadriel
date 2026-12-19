@@ -100,6 +100,7 @@ jamais par un chemin fourni par le client.
 | `POST /api/atelier/photos/discard` | Met des photos de côté d'un coup (`ids`), en une seule écriture du plan ; `409` si un JSON est illisible, sans rien modifier |
 | `GET /api/atelier/photos/{id}/thumb` | Vignette WebP 320 px (aperçu intégré pour un RAW seul) |
 | `GET /api/atelier/photos/{id}/image` | Aperçu JPEG 2000 px **dans le repère de l'original** (orientation EXIF appliquée, sans rotation) ; `X-Galadriel-Source` : `image`, `raw`, `raw-jxl` ou `preview` (RAW non développé). `?wb=&exposure=` : réglages RAW à essayer à la place de ceux du JSON |
+| `GET /api/atelier/photos/{id}/exif` | Toutes les données EXIF, en lecture seule : `file` (fichier lu), `sections` (champs utiles mis en forme) et `others` (le reste, par groupe exiftool) ; `422` fichier illisible, `503` exiftool absent |
 | `POST /api/atelier/photos/{id}/detect?mode=` | Bords détectés, coins dans le repère de l'original ; `null` si rien de convaincant |
 | `GET /api/atelier/tags` | Tags utilisés dans l'atelier, avec leur nombre de photos |
 | `PUT /api/atelier/lots/{id}/order` | Ordre des photos du lot (`ids` : exactement toutes ses photos) ; `409` liste incomplète |
@@ -225,6 +226,10 @@ raccourcis et la bande de vignettes ; à droite le fichier, les propriétés, le
   qui a changé devient propre à la photo : corriger le lieu garde la date et l'heure de l'EXIF. **Valeurs héritées** retire la
   date et le lieu propres à la photo. Une saisie en cours est enregistrée en changeant de photo ; si elle est invalide, on
   reste sur la photo.
+- **Données EXIF** (homelab#489) : le bouton **(i)**, à côté du nom du fichier, ou la touche **I**, ouvre toutes les données EXIF en
+  lecture seule, gardées ou non à l'export : prise de vue, appareil, position et fichier, puis **Toutes les autres données**,
+  repliées, avec les libellés français d'exiftool (traduction partielle). Avec un RAW et un JPEG, ce sont celles du
+  JPEG, que l'export recopie. Le dossier, les droits et les dates d'accès du fichier sur le serveur ne sont pas montrés.
 - **Cadre** : toujours ajustable photo par photo, en partant de celui des options : **Origine** (la proportion du fichier
   lui-même, homelab#478 ; puis 3:2, 4:3, 1:1, 16:9), ou **Dynamique** (4 coins déplaçables à la
   souris, au doigt ou au clavier ; flèches, Maj : pas plus grand). Cadre fixe : glisser pour le déplacer, un coin pour
