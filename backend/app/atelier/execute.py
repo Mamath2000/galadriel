@@ -318,7 +318,6 @@ class GroupResult:
 
 @dataclass
 class RunStatus:
-    started_at: str = field(default_factory=lambda: datetime.now().replace(microsecond=0).isoformat())
     finished_at: str | None = None
     total: int = 0
     done: int = 0
@@ -484,7 +483,6 @@ class PlanRun:
         return {
             "running": self.running,
             "status": {
-                "started_at": s.started_at,
                 "finished_at": s.finished_at,
                 "total": s.total,
                 "done": s.done,

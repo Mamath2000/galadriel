@@ -13,7 +13,8 @@ Back **FastAPI** (`backend/`), front **React + Vite + TypeScript** (`frontend/`)
 - Les coins de recadrage sont **normalisés (0..1)**, ordre HG, HD, BD, BG ; l'image entière = pas de coins.
   `crop_ratio` verrouille un cadre rectangulaire (1:1, 4:3, 3:2 ou 16:9) ; dans ce mode, on déplace ou redimensionne
   le cadre sans déformer sa proportion.
-- L'EXIF d'origine est **effacé** (`exiftool -all=`) puis seules les métadonnées saisies sont écrites.
+- L'EXIF d'origine est **effacé** (`exiftool -all=`, seules les métadonnées saisies sont écrites) ou **conservé**, selon l'option
+  du groupe, qui reste attachée à chaque photo.
 - Le nom de groupe vient de l'utilisateur : toujours le passer par `service.safe_group` (pas de `..`).
 - **Atelier d'import = fichiers, pas de tables** (`app/atelier/`, `InstancePaths.atelier`) : un JSON à côté de chaque photo,
   `plan.json` pour les groupes ; un JSON illisible est signalé, jamais écrasé ; écriture atomique. La base reste un index
@@ -53,7 +54,7 @@ Back **FastAPI** (`backend/`), front **React + Vite + TypeScript** (`frontend/`)
 ## Conception de l'interface
 
 - **Exploiter toute la largeur de l'écran** : pas de colonne centrée à largeur plafonnée (`max-width`) sur les écrans de travail.
-  En vue large, répartir le contenu en colonnes (ex. écran Lots : à ouvrir | dans l'atelier), repli sur une colonne en vue étroite.
+  En vue large, répartir le contenu en colonnes (ex. Trier et grouper : groupe affiché | autres groupes du lot), repli sur une colonne en vue étroite.
 
 ## Commandes
 

@@ -10,7 +10,6 @@ import { Sort } from "./atelier/Sort";
 import { Retouch } from "./atelier/Retouch";
 import { fmt, library, photos, type ScanStatus, type Summary } from "./library/api";
 import { YearsView, YearView } from "./library/Explorer";
-import { PhotoGrid } from "./library/PhotoGrid";
 import { AlbumPage, Albums, TagSidebar } from "./library/Albums";
 import { Undated } from "./library/Undated";
 import { Folders } from "./library/Folders";

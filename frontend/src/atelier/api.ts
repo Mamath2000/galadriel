@@ -235,12 +235,9 @@ export interface ExportFile {
   date: string; // `1987-07-xx`
   place: string | null;
   geo: Geo | null;
-  own_date: boolean;
-  own_place: boolean;
   tags: TagRef[];
   description: string | null;
   source: "jpeg" | "raw";
-  cropped: boolean;
   rotate: number;
   flip: boolean;
   bw: boolean;
@@ -275,7 +272,6 @@ export interface ExportPreview {
 export interface RunStatus {
   running: boolean;
   status: {
-    started_at: string;
     finished_at: string | null;
     total: number;
     done: number;

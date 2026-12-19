@@ -3,8 +3,9 @@
 > *Le miroir de Galadriel montre ce qui fut.*
 
 Galadriel aide à numériser de vieilles photos papier avec un téléphone : on photographie (en RAW si on veut),
-Galadriel **redresse et recadre**, **efface l'EXIF du téléphone**, **injecte la vraie date / le lieu / la description**,
-puis **range par groupe dans des répertoires** que PhotoPrism ou Nextcloud indexent.
+Galadriel **redresse et recadre**, **efface l'EXIF de la numérisation**, **injecte la vraie date / le lieu / la description**,
+puis **range par groupe dans des répertoires** que PhotoPrism ou Nextcloud indexent. Les photos prises avec le téléphone
+passent par le même atelier, en gardant leur EXIF.
 
 ## Fonctionnement
 
@@ -17,7 +18,7 @@ Téléphone ──Syncthing──► boîte d'arrivée ──► atelier (trier 
 
 - **Atelier** : les lots déposés dans la boîte d'arrivée sont triés et groupés en mosaïque (sens, ordre, mise de côté), retouchés photo par photo (cadre, couleurs, tags), puis les groupes validés sont complétés avant exécution du plan.
 - **Rendu** : recadrage libre ou à proportion fixe, rotation, noir et blanc et développement des RAW pris en charge.
-- **Métadonnées** : l'EXIF du téléphone est effacé ; date, lieu, description et tags sont écrits en XMP puis relus.
+- **Métadonnées** : l'EXIF d'origine est effacé (numérisations) ou conservé (photos du téléphone), au choix de chaque groupe ; date, lieu, description et tags sont écrits en XMP puis relus.
 - **Bibliothèque** : les JPEG finaux sont numérotés selon l'ordre du groupe et indexés directement.
 - **Archive** : originaux (RAW compris) et JSON sont déplacés après export ; les originaux ne sont jamais modifiés.
 - **Formats** : JPG/PNG/TIFF et RAW pris en charge apparaissent dans la file.
@@ -65,9 +66,9 @@ override WEB_PORT := 5173
 ## Feuille de route
 
 - [x] Atelier d'import, vérification, regroupement et exécution du plan
-- [ ] Réglages du développement RAW (balance des blancs, exposition)
+- [x] Réglages du développement RAW (balance des blancs, exposition)
 - [x] Galerie / diaporama (alternative à piGallery2)
-- [ ] Authentification
+- [x] Authentification
 
 ## Licence
 

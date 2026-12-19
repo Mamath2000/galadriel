@@ -10,9 +10,9 @@ sidebar_position: 0
 > *Le miroir de Galadriel montre ce qui fut.*
 
 Galadriel sert à numériser de vieilles photos papier (tirages, diapositives) avec un téléphone, puis à consulter la
-bibliothèque obtenue. On photographie (en RAW si on veut), Galadriel **redresse et recadre**, **efface l'EXIF du
-téléphone**, **injecte la vraie date, le lieu et la description**, et **range par groupe** dans des répertoires que
-PhotoPrism ou Nextcloud indexent.
+bibliothèque obtenue. On photographie (en RAW si on veut), Galadriel **redresse et recadre**, **efface l'EXIF de
+la numérisation**, **injecte la vraie date, le lieu et la description**, et **range par groupe** dans des répertoires que
+PhotoPrism ou Nextcloud indexent. Les photos prises avec le téléphone passent par le même atelier, en gardant leur EXIF.
 
 - Déploiement : [Installation](installation.md).
 - Variables d'environnement et ports : [Configuration](configuration.md).
@@ -48,7 +48,8 @@ dernier recours l'aperçu JPEG intégré est utilisé et l'interface le signale.
 - **Non destructif** : les originaux ne sont jamais modifiés ni écrasés ; l'analyse de la boîte d'arrivée les déplace de la boîte
   d'arrivée vers l'atelier, et l'export écrit un nouveau JPEG. L'index de la bibliothèque ne modifie pas non plus les
   fichiers.
-- **EXIF du téléphone effacé** (`exiftool -all=`) : seules les métadonnées saisies sont écrites.
+- **EXIF effacé ou conservé, au choix de chaque groupe** : effacé (`exiftool -all=`) pour des numérisations, seules les
+  métadonnées saisies sont alors écrites ; conservé pour des photos du téléphone.
 - **La bibliothèque est la référence** : la base n'est qu'un index, reconstructible par un rescan. Seuls les albums et
   les favoris n'existent que dans la base ; ils s'exportent en JSON.
 - **L'atelier d'import est fait de fichiers** (JSON à côté de chaque photo, `plan.json`), sans table en base.

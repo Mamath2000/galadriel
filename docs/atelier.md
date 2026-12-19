@@ -104,7 +104,6 @@ jamais par un chemin fourni par le client.
 | `POST /api/atelier/photos/{id}/detect?mode=` | Bords détectés, coins dans le repère de l'original ; `null` si rien de convaincant |
 | `GET /api/atelier/tags` | Tags utilisés dans l'atelier, avec leur nombre de photos |
 | `PUT /api/atelier/lots/{id}/order` | Ordre des photos du lot (`ids` : exactement toutes ses photos) ; `409` liste incomplète |
-
 | `GET /api/atelier/plan` | `waiting` (identifiants des photos en zone d'attente) et groupes : `name` (provisoire sans label), `label`, `start` (groupe de départ d'un lot), `date` et `date_origin` (`group` saisie, `photo` ou `exif` héritée), `options`, `started` (retouche commencée), `path` (`null` sans nom ou sans date), `blocked` (ce qui empêche l'export), photos |
 | `POST /api/atelier/groups` | Crée un groupe, tout est facultatif : `label`, `date`, `place`, `geo`, `tags`, `options`, `photos` (identifiants), `keep` |
 | `PATCH /api/atelier/groups/{id}` | Modifie les champs envoyés ; `date` ou `label` à `null` : date héritée, nom provisoire ; `409` si l'EXIF ou le cadre changent après le début de la retouche |
@@ -117,7 +116,7 @@ jamais par un chemin fourni par le client.
 | `POST /api/atelier/waiting` | Sort des photos (`ids`) de leurs groupes vers la zone d'attente ; toutes ou aucune, `409` si un groupe n'est pas validé. On les repose avec `POST …/groups` ou `…/groups/{id}/photos` ; la photo porte `waiting` (`group`, `name` : le groupe quitté) |
 
 - **Écarter** une photo la retire de son groupe ; la reprendre (`state: todo`) la remet au groupe de départ de son lot, l'ajouter à un groupe la reprend dans celui-ci. Une date ou un lieu égal à celui du groupe n'est pas répété dans le JSON.
-- Vignettes et aperçus sont générés à la demande et gardés dans `GALADRIEL_DATA/atelier-previews/` (régénérés quand
+- Vignettes et aperçus sont générés à la demande et gardés dans `instances/<id>/state/atelier-previews/` (régénérés quand
   la source change) ; ce cache peut être supprimé.
 
 ## Écrans
@@ -130,10 +129,10 @@ Onglet **Atelier** de la barre du haut. Le parcours se fait en quatre étapes, r
 
 **1. Lots** (`#/atelier`) : en haut, la boîte d'arrivée (nombre de nouvelles photos, fichiers en cours de réception,
 bouton **Analyser**, progression, puis compte rendu) ; dessous, les lots de l'atelier, un par mois et par dossier, avec
-leur avancement (validées, mises de côté) et un seul bouton,
-**Traiter le lot**, qui reprend là où on s'est arrêté : Trier si aucune photo n'est encore validée, Retoucher à la
-choix du groupe, Groupes quand tout est validé. Tout est enregistré au fil de l'eau : revenir aux lots
-laisse le lot en l'état, on le reprend plus tard.
+leur avancement (validées, mises de côté). **Traiter le lot** reprend là où on s'est arrêté : Trier et grouper si aucune
+photo n'est encore validée, sinon Retoucher, au choix du groupe. Un lot entièrement validé propose à la place **Revoir**
+(Trier et grouper) et **Groupes**. Tout est enregistré au fil de l'eau : revenir aux lots laisse le lot en l'état, on le
+reprend plus tard.
 
 **Archiver** un lot sans intérêt : tant qu'aucune de ses photos n'est validée, le bouton **Archiver** envoie tout le lot
 (originaux, RAW et JSON) dans `archive/<lot>/`, sans l'exporter, après confirmation. Les photos quittent leurs groupes
@@ -300,7 +299,7 @@ lieu, les tags, l'EXIF conservé ou effacé, et les photos ; un point bleu marqu
   fichiers ; aperçu de la photo choisie et lien pour la retoucher.
 
 **Lieu et coordonnées GPS** : le champ Lieu propose, dès qu'on clique dedans, les **lieux récents** (choisis avec des
-coordonnées, gardés dans `GALADRIEL_DATA/places.json`), puis à la frappe les lieux déjà utilisés (groupes de l'atelier,
+coordonnées, gardés dans `instances/<id>/state/places.json`), puis à la frappe les lieux déjà utilisés (groupes de l'atelier,
 bibliothèque) et les lieux **GeoNames** hors ligne (« Neuville-de-Poitou — Vienne », « London — England, United
 Kingdom »). Choisir une suggestion donne les coordonnées, marquées **GPS** dans le champ, écrites dans le fichier à
 l'export (`GPSLatitude` / `GPSLongitude`, relues comme le reste) et dans l'index. Un texte libre (« Chez Mamie ») reste
@@ -313,8 +312,8 @@ des fichiers et l'EXIF. Un groupe sans nom, sans année, ou qui vise le même do
 raison est affichée, avec un bouton pour le compléter. Les photos en zone d'attente sont rappelées : elles restent aussi. Les mises de côté des lots qui n'ont plus rien à valider partent à
 l'archive avec l'export ; s'il ne reste qu'elles, le bouton les archive.
 
-L'exécution produit les JPEG dans `library/<YYYY>/<YYYY-MM-DD - Label>/`, efface l'EXIF d'origine,
-écrit puis relit les métadonnées XMP, met à jour l'index et les miniatures sans rescan, et déplace les originaux
+L'exécution produit les JPEG dans `library/<YYYY>/<YYYY-MM-DD - Label>/`, garde ou
+efface l'EXIF d'origine selon l'option de chaque photo, écrit puis relit les métadonnées saisies, met à jour l'index et les miniatures sans rescan, et déplace les originaux
 (RAW compris) et JSON vers `archive/<lot>/`. Le suivi montre les fichiers réussis, les échecs et les
 avertissements. Une photo en échec reste dans l'atelier avec son original. Les exports ne remplacent jamais un
 fichier existant ; la numérotation continue après le plus grand rang du dossier. Une date héritée est inscrite dans le
@@ -551,7 +550,7 @@ make geonames-import REFRESH=1           # retélécharge les fichiers (mise à 
 | `cities500.zip` (13 Mo) | Villes du monde de plus de 500 habitants (ou chefs-lieux), pour les voyages |
 | `admin2Codes.txt`, `admin1CodesASCII.txt`, `countryInfo.txt` | Département, région, pays : pour distinguer les homonymes |
 
-Les fichiers restent en cache dans `GALADRIEL_DATA/geonames/` ; l'import remplace les tables `geoplace` et `geoname`
+Les fichiers restent en cache dans `GALADRIEL_DATA/shared/geonames/` ; l'import remplace les tables `geoplace` et `geoname`
 (environ 300 000 lieux, une dizaine de secondes). `make db-rebuild` les réimporte depuis ce cache, avec les mêmes pays. Recherche par le début d'un nom, sans accents ni casse ; les variantes
 de nom (« Londres ») ne sont gardées que pour les villes de plus de 100 000 habitants. Ordre : nom exact, grandes villes,
 France, puis les plus peuplés. Vérification en ligne de commande : `cd backend && .venv/bin/python -m app.geo search Neuville`.
