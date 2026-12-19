@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { photos as nPhotos } from "../library/api";
 import { useKnownTags } from "../library/tags";
-import { atelier, dateFields, formatGroupDate, groupDate, PRESETS, presetOf, type CropRatio, type Group, type Preset, type RetouchOptions, type StartBody } from "./api";
+import { atelier, dateFields, formatGroupDate, groupDate, PRESETS, presetOf, type CropRatio, type Group, type Preset, type RawWb, type RetouchOptions, type StartBody } from "./api";
 import { badDate, DateInputs } from "./DateInputs";
 import { PlaceInput, type PlaceValue } from "./PlaceInput";
 import { TagZone } from "./TagZone";
@@ -15,6 +15,8 @@ const CROPS: { value: RetouchOptions["crop"]; name: string; sub: string }[] = [
   { value: "free", name: "Dynamique", sub: "quatre coins libres" },
 ];
 const RATIOS: (CropRatio | null)[] = [null, "3:2", "4:3", "1:1", "16:9"];
+const SOURCES = [["raw", "RAW"], ["jpeg", "JPEG"]] as const;
+const WBS: [RawWb, string][] = [["auto", "Auto"], ["camera", "Appareil"], ["daylight", "Jour"]];
 
 /** Options d'un groupe, au début de sa retouche (homelab#487) : toutes facultatives, elles valent pour toutes ses photos.
  * À l'ouverture : celles du groupe s'il en a, sinon le dernier préréglage choisi dans le lot, sinon Téléphone. */
@@ -26,6 +28,9 @@ export function OptionsDialog(p: { group: Group; preset: Preset | null; onClose:
   const [label, setLabel] = useState(g.label ?? "");
   const [place, setPlace] = useState<PlaceValue>({ place: g.place ?? "", geo: g.geo });
   const [tags, setTags] = useState(g.tags);
+  // Au premier passage seulement : ensuite le choix fait photo par photo n'est pas écrasé (homelab#503).
+  const raw = g.raw > 0 && !g.options;
+  const [develop, setDevelop] = useState<NonNullable<StartBody["develop"]>>({ source: "raw", wb: "auto" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const known = useKnownTags(true);
@@ -66,6 +71,7 @@ export function OptionsDialog(p: { group: Group; preset: Preset | null; onClose:
       body.geo = where ? place.geo : null;
     }
     if (tags !== g.tags) body.tags = tags;
+    if (raw) body.develop = develop;
     setBusy(true);
     setError(null);
     try {
@@ -152,6 +158,30 @@ export function OptionsDialog(p: { group: Group; preset: Preset | null; onClose:
                   Détecter les bords de la photo
                 </label>
               </section>
+              {raw && (
+                <section>
+                  <h3>Développement</h3>
+                  <span className="at-meta">{nPhotos(g.raw)} avec un RAW.</span>
+                  <div className="seg" role="radiogroup" aria-label="Fichier utilisé">
+                    {SOURCES.map(([v, name]) => (
+                      <label key={v} className={develop.source === v ? "on" : ""}>
+                        <input type="radio" name="source" checked={develop.source === v} onChange={() => setDevelop((d) => ({ ...d, source: v }))} />
+                        {name}
+                      </label>
+                    ))}
+                  </div>
+                  {develop.source === "raw" && (
+                    <div className="seg" role="radiogroup" aria-label="Balance des blancs">
+                      {WBS.map(([v, name]) => (
+                        <label key={v} className={develop.wb === v ? "on" : ""}>
+                          <input type="radio" name="wb" checked={develop.wb === v} onChange={() => setDevelop((d) => ({ ...d, wb: v }))} />
+                          {name}
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
             </div>
 
             <div className="at-options-col">
@@ -211,7 +241,7 @@ export function OptionsDialog(p: { group: Group; preset: Preset | null; onClose:
         {error && <p className="error">{error}</p>}
         <div className="dialog-actions at-options-foot">
           <span className="at-meta">
-            Au départ : {frame}. À l'export : {erase ? "EXIF effacé, photos ré-encodées" : "EXIF conservé, copie sans ré-encodage si la photo n'est pas retouchée"}.
+            Au départ : {frame}. À l'export : {erase ? "EXIF effacé, photos ré-encodées" : "EXIF conservé, copie sans ré-encodage si la photo n'est pas retouchée"}{raw && develop.source === "raw" && " ; les RAW sont développés"}.
           </span>
           <button type="button" className="btn" disabled={busy} onClick={() => close.current()}>Annuler</button>
           <button ref={submit} className="btn primary" disabled={busy || dateBad}>{busy ? "Enregistrement…" : "Commencer la retouche"}</button>

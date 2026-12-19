@@ -67,7 +67,6 @@ kbd { font-family: ui-monospace, Menlo, monospace; font-size: 11px; padding: 1px
 .at-nav.prev { left: 16px; }
 .at-nav.next { right: 16px; }
 .at-keys { flex: none; padding: 6px 20px 0; display: flex; gap: 16px; justify-content: center; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
-.at-strip { flex: none; padding: 8px 20px 12px; display: flex; gap: 6px; justify-content: center; overflow: hidden; }
 .at-thumb {
   flex: none; position: relative; width: 80px; height: 60px; padding: 0; border-radius: 4px; overflow: hidden;
   border: 2px solid transparent; background: var(--field); opacity: .6; cursor: pointer;
@@ -87,8 +86,7 @@ kbd { font-family: ui-monospace, Menlo, monospace; font-size: 11px; padding: 1px
 }
 .at-block { display: flex; flex-direction: column; gap: 8px; }
 .at-tags { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; min-height: 26px; }
-.at-next { flex: 1; justify-content: center; height: 46px; font-size: 15px; }
-.at-vside .at-row > .btn:not(.at-next):not(.small) { height: 46px; }
+.at-next { flex: none; justify-content: center; height: 46px; font-size: 15px; }
 
 @media (max-width: 900px) {
   .at-verify { height: auto; }
@@ -182,6 +180,7 @@ p.at-warn { margin: 0; }
 .at-tool { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 .at-tool.full { color: #b9a6ff; }
 .at-tool.aside { color: #f0a58a; }
+.at-tool.info { color: var(--accent); font: italic 700 15px Georgia, serif; }
 .at-tool:hover { border-color: var(--accent); color: var(--accent); }
 .at-tile-ok { position: absolute; right: 6px; bottom: 6px; width: 20px; height: 20px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-size: 12px; font-weight: 700; display: flex; align-items: center; justify-content: center; }
 .at-mfoot {
@@ -214,6 +213,13 @@ p.at-warn { margin: 0; }
 .at-tile.locked { cursor: default; }
 .at-sort-side { width: 360px; padding: 16px; gap: 12px; }
 .at-sort-side > * { flex: none; }
+/* « Nouveau groupe » reste en haut : seule la suite de la colonne défile. */
+.at-sort-scroll { display: flex; flex-direction: column; gap: 12px; }
+@media (min-width: 901px) {
+  .at-sort-side { overflow: hidden; }
+  .at-sort-side > .at-sort-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+  .at-sort-scroll > * { flex: none; }
+}
 .at-newzone {
   min-height: 108px; padding: 12px; border-radius: 12px; border: 2px dashed #5a4b2a; background: #17150f; color: inherit; font: inherit; cursor: pointer;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
@@ -354,12 +360,8 @@ p.at-warn { margin: 0; }
 .at-keys-hint { flex-basis: 100%; text-align: center; }
 .at-vside .pe-actions { margin-top: 0; position: sticky; bottom: -18px; margin-bottom: -18px; padding-bottom: 18px; background: var(--surface); }
 .at-vside .pe-buttons .btn { height: 46px; }
-.at-vside .pe-buttons .btn.at-prev-tags { display: block; height: 34px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-
-.at-toolbar .at-tb-end { margin-left: auto; }
-/* Bouton coloré sur fond noir (Groupes du lot). */
-.at-toolbar .at-tb-btn { background: #000; color: var(--accent); border: 1px solid var(--accent); font-weight: 600; }
-.at-toolbar .at-tb-btn:hover:not(:disabled) { background: #17150f; }
+.at-vside .at-prev-tags { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.at-vside .at-reset-btn { align-self: center; margin-top: 6px; }
 
 /* ouverture d'un lot en tâche de fond (homelab#475) */
 .at-job { display: flex; flex-direction: column; gap: 4px; min-width: 220px; }
@@ -375,7 +377,7 @@ p.at-warn { margin: 0; }
 .at-arrival h2 { margin: 0 0 4px; font-size: 18px; }
 .at-arrival-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .at-arrival .at-grow { display: flex; flex-direction: column; gap: 4px; }
-.at-strip { overflow: hidden; }
+.at-strip { flex: none; padding: 8px 20px 12px; display: flex; gap: 6px; justify-content: center; overflow: hidden; }
 .at-strip-track { display: flex; width: max-content; animation: at-strip 30s linear infinite; }
 .at-strip-track .tile { width: 96px; height: 96px; flex: none; margin-right: 8px; border-radius: 6px; }
 @keyframes at-strip { from { transform: translateX(0); } to { transform: translateX(-50%); } }
@@ -487,3 +489,25 @@ button.at-tile { padding: 0; border: 0; font: inherit; color: inherit; }
 .at-export-cover { position: relative; flex: none; width: 56px; height: 56px; border-radius: 5px; overflow: hidden; background: var(--field); }
 .at-export-cover img { width: 100%; height: 100%; object-fit: cover; }
 .btn.at-fix { border-color: var(--accent); color: var(--accent); }
+
+/* Bandeau de vignettes de Retoucher (homelab#504). */
+.at-thumbs { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 12px 12px; }
+.at-thumbs-track { flex: 1; min-width: 0; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: thin; }
+.at-thumbs-track > :first-child { margin-left: auto; }
+.at-thumbs-track > :last-child { margin-right: auto; }
+.at-thumbs-nav { flex: none; width: 30px; height: 60px; padding: 0; border-radius: 6px; border: 1px solid var(--line-3); background: none; cursor: pointer; font-size: 20px; line-height: 1; }
+.at-thumbs-nav:hover { border-color: var(--accent); color: var(--accent); }
+
+/* Aperçu d'un lot (homelab#502). */
+button.at-cover { padding: 0; border: 0; background: none; cursor: pointer; }
+.dialog.at-preview { width: calc(100vw - 48px); max-width: 1600px; height: calc(100vh - 48px); }
+.at-preview-body { flex: 1; min-height: 0; display: flex; gap: 16px; }
+.at-preview-thumbs { flex: none; width: 280px; overflow-y: auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; align-content: start; }
+.at-preview-thumbs .at-thumb { width: auto; height: auto; aspect-ratio: 4 / 3; }
+.at-preview-view { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; background: #0a0b0d; border-radius: 8px; container-type: size; }
+.at-preview-view img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.at-preview-view img.turned { max-width: 100cqh; max-height: 100cqw; }
+@media (max-width: 700px) {
+  .at-preview-body { flex-direction: column-reverse; }
+  .at-preview-thumbs { width: auto; height: 140px; }
+}

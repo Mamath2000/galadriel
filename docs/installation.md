@@ -75,6 +75,8 @@ Hub (`mathmath350/galadriel`) au lieu de la construire.
 6. **Ne déposer dans `instances/<id>/library/` qu'une copie de la base de photos.** L'application écrit dans la
    bibliothèque (tags, dates, renommages, exports) : on ne teste pas sur l'original.
 7. Premier scan : `docker compose exec galadriel python -m app.library scan --instance <id>`.
+8. Lieux GeoNames (coordonnées GPS des lieux), une fois : `docker compose exec galadriel python -m app.geo import`, voir
+   [Lieux GeoNames](atelier.md#lieux-geonames).
 
 Le conteneur tourne avec l'utilisateur d'Unraid (`99:100`, `nobody:users`), sans capacité Linux et avec un système de
 fichiers en lecture seule : les fichiers créés dans les partages restent à l'utilisateur d'Unraid. La racine des données

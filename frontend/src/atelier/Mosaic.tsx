@@ -26,20 +26,24 @@ export function useGroup(id: string) {
   const [group, setGroup] = useState<Group | null>(null);
   const [list, setList] = useState<AtelierPhoto[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    atelier
-      .group(id)
-      .then((r) => {
+  /** Relit le groupe ; rend ses photos. */
+  const reload = useCallback(
+    () =>
+      atelier.group(id).then((r) => {
         setGroup(r.group);
         setList(r.photos);
-      })
-      .catch((e) => setError((e as Error).message));
-  }, [id]);
+        return r.photos;
+      }),
+    [id],
+  );
+  useEffect(() => {
+    reload().catch((e) => setError((e as Error).message));
+  }, [reload]);
   /** Remplace une photo de la liste (réponse du serveur ou modification affichée tout de suite). */
   const put = useCallback((id: string, patch: Partial<AtelierPhoto>) => {
     setList((l) => l && l.map((p) => (p.id === id ? { ...p, ...patch } : p)));
   }, []);
-  return { group, list, error, setError, put };
+  return { group, list, error, setError, put, reload };
 }
 
 const SIZE_KEY = "galadriel.atelier.tile";
@@ -88,6 +92,13 @@ export function TileImage({ photo }: { photo: AtelierPhoto }) {
   );
 }
 
+export const Loupe = () => (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+    <circle cx="10.5" cy="10.5" r="6.5" />
+    <path d="M15.5 15.5L21 21" />
+  </svg>
+);
+
 /** Photos du lot en zone d'attente (homelab#491) : hors de tout groupe, elles ne se voient que dans Groupes. */
 export function WaitingNote({ n }: { n: number }) {
   return (
@@ -105,6 +116,7 @@ export function Lightbox(p: {
   onClose: () => void;
   onKey?: (e: KeyboardEvent, photo: AtelierPhoto) => boolean; // vrai si la touche est traitée
   actions?: (photo: AtelierPhoto) => React.ReactNode;
+  src?: (photo: AtelierPhoto) => string; // image déjà rendue ; absent : l'original, sens et noir et blanc appliqués ici
 }) {
   const photo = p.list[p.index];
   useEffect(() => {
@@ -130,13 +142,17 @@ export function Lightbox(p: {
         <button className="icon-btn" aria-label="Fermer" onClick={p.onClose}>×</button>
       </div>
       <div className="at-lb-image">
-        <img
-          src={atelier.image(photo.id)}
-          alt=""
-          className={photo.rotate % 180 ? "turned" : undefined}
-          style={{ transform: photoTransform(photo), filter: photo.bw ? "grayscale(1)" : undefined }}
-          onClick={(e) => e.stopPropagation()}
-        />
+        {p.src ? (
+          <img src={p.src(photo)} alt="" onClick={(e) => e.stopPropagation()} />
+        ) : (
+          <img
+            src={atelier.image(photo.id)}
+            alt=""
+            className={photo.rotate % 180 ? "turned" : undefined}
+            style={{ transform: photoTransform(photo), filter: photo.bw ? "grayscale(1)" : undefined }}
+            onClick={(e) => e.stopPropagation()}
+          />
+        )}
         <button className="at-nav prev" aria-label="Photo précédente" disabled={p.index === 0} onClick={(e) => { e.stopPropagation(); p.onIndex(p.index - 1); }}>‹</button>
         <button className="at-nav next" aria-label="Photo suivante" disabled={p.index === p.list.length - 1} onClick={(e) => { e.stopPropagation(); p.onIndex(p.index + 1); }}>›</button>
       </div>

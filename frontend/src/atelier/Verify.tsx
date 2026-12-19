@@ -32,13 +32,12 @@ const WBS: { value: RawWb; label: string; title: string }[] = [
 /** Export sans ré-encodage : EXIF gardé, JPEG, ni recadré ni en noir et blanc. */
 const copiesAsIs = (p: AtelierPhoto) => p.kind === "phone" && (p.source ?? (p.has_jpeg ? "jpeg" : "raw")) === "jpeg" && !p.corners && !p.bw;
 const fmtEv = (ev: number) => (ev === 0 ? "0 EV" : `${ev > 0 ? "+" : "−"}${Math.abs(ev).toString().replace(".", ",")} EV`);
-const STRIP = 6; // vignettes de part et d'autre de la photo courante
 
-/** Atelier, étape 3 : un groupe photo par photo, dans son ordre — cadre, couleurs, propriétés, tags.
- * « Valider, suivante » rend la photo vérifiée : seules les vérifiées s'exportent. Une photo jamais recadrée part du cadre
+/** Atelier, étape 3 : un groupe photo par photo, dans son ordre — cadre, couleurs, propriétés, tags. Rien n'est envoyé
+ * pendant la retouche d'une photo : on enregistre en la quittant (homelab#498). « Valider, suivante » rend la photo vérifiée : seules les vérifiées s'exportent. Une photo jamais recadrée part du cadre
  * que donnent les options du groupe (homelab#488) ; un cadre existant n'est jamais recalculé. */
 export function Verify({ id, group: gid, n }: { id: string; group: string; n?: number }) {
-  const { group, list, error, setError, put } = useGroup(gid);
+  const { group, list, error, setError, put, reload } = useGroup(gid);
   const [idx, setIdx] = useState<number | null>(null); // rang dans le groupe
   const [resetting, setResetting] = useState<{ busy: boolean; error: string | null } | null>(null); // annuler la retouche ?
   const [natural, setNatural] = useState<{ id: string; size: [number, number] } | null>(null);
@@ -52,7 +51,8 @@ export function Verify({ id, group: gid, n }: { id: string; group: string; n?: n
   const [exif, setExif] = useState(false); // toutes les données EXIF (homelab#489)
   const loaded = useKnownTags(true);
   const known = useMemo(() => withUsedTags(loaded, list?.flatMap((p) => p.tags) ?? []), [loaded, list]);
-  const saver = useSaver(useCallback((p: AtelierPhoto, still: PhotoPatch | undefined) => put(p.id, { ...p, ...still }), [put]));
+  const saver = useSaver(useCallback((p: AtelierPhoto, still: PhotoPatch | undefined) => put(p.id, { ...p, ...still }), [put]), null);
+  const [copying, setCopying] = useState(false);
 
   const keptIdx = list?.map((p, i) => (p.state !== "discarded" ? i : -1)).filter((i) => i >= 0) ?? [];
   // Photo de départ : le rang demandé (ou la suivante gardée), sinon la première à valider.
@@ -209,8 +209,17 @@ export function Verify({ id, group: gid, n }: { id: string; group: string; n?: n
     if (!photo || photo.error || toFrame || !commitDraft()) return;
     if (photo.state !== "checked") patch = { ...patch, state: "checked" };
     if (Object.keys(patch).length) edit(patch);
-    if (pos < keptIdx.length - 1) step(1);
+    // La prochaine à valider : après celle-ci, sinon depuis le début du groupe.
+    const todo = keptIdx.filter((i) => i !== idx && list?.[i].state === "todo");
+    const next = todo.find((i) => i > (idx ?? 0)) ?? todo[0];
+    if (next !== undefined) go(next);
     else saver.flush();
+  };
+  /** Le bouton principal et Entrée : valider, puis fermer quand tout l'est. */
+  const primary = (patch: PhotoPatch = {}) => {
+    const done = keptIdx.every((i) => list?.[i].state === "checked");
+    if (done && !Object.keys(patch).length) void open({ name: "atelier-edit", id });
+    else validate(patch);
   };
   /** Loupe : enregistre d'abord, pour que l'aperçu montre exactement l'état courant. */
   const openPreview = async () => {
@@ -222,6 +231,25 @@ export function Verify({ id, group: gid, n }: { id: string; group: string; n?: n
     if (!photo || photo.error || !commitDraft()) return;
     edit({ state: "discarded" });
     go(keptIdx[pos + 1] ?? keptIdx[pos - 1]);
+    saver.flush(); // dernière photo du groupe : aucune autre où aller
+  };
+  /** Double la photo et ouvre la copie, à recadrer (homelab#495). */
+  const duplicate = async () => {
+    if (!photo || photo.error || toFrame || copying || !commitDraft()) return;
+    setCopying(true);
+    try {
+      await saver.flush();
+      const copy = await atelier.duplicate(photo.id);
+      const i = (await reload()).findIndex((p) => p.id === copy.id);
+      if (i >= 0) {
+        setIdx(i);
+        history.replaceState(null, "", href({ name: "atelier-edit", id, group: gid, n: i }));
+      }
+      setError(null);
+    } catch (e) {
+      setError((e as Error).message);
+    }
+    setCopying(false);
   };
 
   // Raccourcis : ignorés dans un champ de saisie et avec Ctrl / Alt / Cmd.
@@ -233,7 +261,7 @@ export function Verify({ id, group: gid, n }: { id: string; group: string; n?: n
       const k = e.key;
       if (k === "ArrowLeft") step(-1);
       else if (k === "ArrowRight") step(1);
-      else if (k === "Enter") validate(e.shiftKey ? addPrevTags() : {});
+      else if (k === "Enter") !e.repeat && primary(e.shiftKey ? addPrevTags() : {});
       else if (k === "x" || k === "X") putAside();
       else if ((k === "b" || k === "B") && photo) edit({ bw: !photo.bw });
       else if (k === "t" || k === "T") tagInput.current?.focus();
@@ -247,24 +275,15 @@ export function Verify({ id, group: gid, n }: { id: string; group: string; n?: n
   });
 
   /** Change d'écran une fois tout enregistré : l'écran suivant relit l'atelier. */
-  const leave = (route: Route) => async (e: React.MouseEvent) => {
-    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
-    e.preventDefault();
+  const open = async (route: Route) => {
     if (!commitDraft()) return;
     await saver.flush();
     location.hash = href(route);
   };
-  /** Valide les photos restantes sans les ouvrir, puis revient aux groupes du lot. */
-  const checkAll = async (left: number) => {
-    if (!commitDraft() || !confirm(checkAllText(left))) return;
-    await saver.flush();
-    try {
-      const { failed } = await atelier.checkGroup(gid);
-      if (failed.length) setError(`${failed.length} photo(s) non validée(s) : ${failed[0].error}`);
-      else location.hash = href({ name: "atelier-edit", id });
-    } catch (e) {
-      setError((e as Error).message);
-    }
+  const leave = (route: Route) => async (e: React.MouseEvent) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    await open(route);
   };
   const reset = async () => {
     setResetting({ busy: true, error: null });
@@ -295,7 +314,7 @@ export function Verify({ id, group: gid, n }: { id: string; group: string; n?: n
   const kept = keptIdx.map((i) => list[i]);
   const checked = kept.filter((p) => p.state === "checked").length;
   const allDone = checked === kept.length;
-  const strip = kept.slice(Math.max(0, pos - STRIP), pos + STRIP + 1);
+  const others = kept.some((p) => p.id !== photo.id && p.state === "todo"); // d'autres restent à valider
   const prevNew = prev ? newTags(prev, photo) : [];
 
   // Rotation et miroirs : même logique que l'éditeur de la bibliothèque (le miroir est appliqué après la rotation).
@@ -318,9 +337,7 @@ export function Verify({ id, group: gid, n }: { id: string; group: string; n?: n
             </span>
           </div>
           <div className="at-grow" />
-          {saver.label && <span className={`at-save${saver.status === "error" ? " error" : ""}`} role="status">{saver.label}</span>}
-          {!allDone && <button className="btn small" title="Pour les photos qu'on ne retouche pas" onClick={() => checkAll(kept.length - checked)}>Valider tout le groupe</button>}
-          <button className="btn small" onClick={() => setResetting({ busy: false, error: null })}>Annuler la retouche…</button>
+          {saver.status === "error" && <span className="at-save error" role="alert">{saver.label}</span>}
         </header>
 
         <div className="at-vbody">
@@ -366,11 +383,6 @@ export function Verify({ id, group: gid, n }: { id: string; group: string; n?: n
               <button className={`pe-chip${photo.bw ? " on" : ""}`} role="switch" aria-checked={photo.bw} disabled={!editable} onClick={() => edit({ bw: !photo.bw })}>
                 Noir et blanc
               </button>
-              {allDone && (
-                <a className="btn at-tb-btn at-tb-end" href={href({ name: "atelier-edit", id })} title="Toutes les photos du groupe sont validées" onClick={leave({ name: "atelier-edit", id })}>
-                  Groupe validé : groupes du lot →
-                </a>
-              )}
             </div>
 
             <div className="at-vimage">
@@ -412,24 +424,24 @@ export function Verify({ id, group: gid, n }: { id: string; group: string; n?: n
               <span><kbd>P</kbd> tags de la précédente</span>
               <span><kbd>Maj+Entrée</kbd> les reprendre et valider</span>
             </div>
-            <div className="at-strip">
-              {strip.map((p, k) => (
+            <Strip current={photo.id}>
+              {kept.map((p, k) => (
                 <Fragment key={p.id}>
-                {photo.kind === "phone" && (k === 0 || strip[k - 1].taken?.slice(0, 10) !== p.taken?.slice(0, 10)) && (
-                  <span className="at-strip-day">{shortDay(p.taken)}</span>
-                )}
-                <button
-                  className={`at-thumb${p.id === photo.id ? " on" : ""}`}
-                  onClick={() => go(list.indexOf(p))}
-                  aria-label={`Photo ${kept.indexOf(p) + 1}, ${STATE_LABEL[p.state].toLowerCase()}`}
-                  aria-current={p.id === photo.id ? "true" : undefined}
-                >
-                  <TileImage photo={p} />
-                  {p.state === "checked" && <span className="badge ok" aria-hidden="true">✓</span>}
-                </button>
+                  {photo.kind === "phone" && (k === 0 || kept[k - 1].taken?.slice(0, 10) !== p.taken?.slice(0, 10)) && (
+                    <span className="at-strip-day">{shortDay(p.taken)}</span>
+                  )}
+                  <button
+                    className={`at-thumb${p.id === photo.id ? " on" : ""}`}
+                    onClick={() => go(list.indexOf(p))}
+                    aria-label={`Photo ${k + 1}, ${STATE_LABEL[p.state].toLowerCase()}`}
+                    aria-current={p.id === photo.id ? "true" : undefined}
+                  >
+                    <TileImage photo={p} />
+                    {p.state === "checked" && <span className="badge ok" aria-hidden="true">✓</span>}
+                  </button>
                 </Fragment>
               ))}
-            </div>
+            </Strip>
           </section>
 
           <aside className="at-vside" aria-label="Informations et réglages de la photo">
@@ -452,6 +464,14 @@ export function Verify({ id, group: gid, n }: { id: string; group: string; n?: n
             <div className="at-block">
               <h2>Tags</h2>
               <TagZone id="photo" value={photo.tags} onChange={setTags} known={known} inherited={sharedMeta(photo).tags} disabled={!editable} input={tagInput} />
+              <button
+                className="btn small at-prev-tags"
+                disabled={!editable || !prevNew.length}
+                onClick={samePrev}
+                title={prevNew.length ? `${prevNew.map((t) => t.name).join(", ")} (P ; Maj+Entrée : reprendre et valider)` : "Aucun tag à reprendre de la photo précédente"}
+              >
+                Tags de la précédente{prevNew.length > 0 && ` : ${prevNew.map((t) => t.name).join(", ")}`}
+              </button>
               {photo.group && sharedMeta(photo).tags.length > 0 && (
                 <span className="at-meta">
                   {photo.inherited?.tags.length ? "Tags grisés : gardés de son ancien groupe." : `Tags grisés : ceux du groupe « ${photo.group.name} », appliqués à toutes ses photos.`}
@@ -466,7 +486,10 @@ export function Verify({ id, group: gid, n }: { id: string; group: string; n?: n
                   <div className="seg" role="radiogroup" aria-label="Fichier utilisé">
                     {(["jpeg", "raw"] as const).map((v) => (
                       <label key={v} className={source === v ? "on" : ""} title={v === "jpeg" ? "Le JPEG de l'appareil" : "Le RAW, développé ici"}>
-                        <input type="radio" name="source" checked={source === v} disabled={!editable} onChange={() => edit({ source: v })} />
+                        <input type="radio" name="source" checked={source === v} disabled={!editable} onChange={() => {
+                          edit({ source: v });
+                          saver.flush(); // l'aperçu est calculé par le serveur sur le fichier choisi
+                        }} />
                         {v === "jpeg" ? "JPEG" : "RAW"}
                       </label>
                     ))}
@@ -509,22 +532,16 @@ export function Verify({ id, group: gid, n }: { id: string; group: string; n?: n
 
             <div className="at-grow" />
             <div className="pe-actions">
+              <button className="btn primary at-next" disabled={!allDone && (!editable || toFrame)} onClick={() => primary()}>
+                {allDone ? "Fermer" : toFrame && options.detect ? "Détection des bords…" : others ? "Valider, suivante →" : "Valider"}
+              </button>
               <div className="pe-buttons">
-                <button className="btn" disabled={!editable} onClick={putAside}>Mettre de côté</button>
-                <button className="btn primary at-next" disabled={!editable || toFrame} onClick={() => validate()}>
-                  {toFrame && options.detect ? "Détection des bords…" : pos < kept.length - 1 ? "Valider, suivante →" : photo.state === "checked" ? "Validée" : "Valider"}
+                <button className="btn" disabled={!editable || toFrame || copying} onClick={duplicate} title="Copie de la photo, pour recadrer une partie en gardant celle-ci">
+                  {copying ? "Duplication…" : "Dupliquer"}
                 </button>
+                <button className="btn" disabled={!editable} onClick={putAside} title="Raccourci : X">Mettre de côté</button>
               </div>
-              <div className="pe-buttons">
-                <button
-                  className="btn at-prev-tags"
-                  disabled={!editable || !prevNew.length}
-                  onClick={samePrev}
-                  title={prevNew.length ? `${prevNew.map((t) => t.name).join(", ")} (P ; Maj+Entrée : reprendre et valider)` : "Aucun tag à reprendre de la photo précédente"}
-                >
-                  Tags de la précédente{prevNew.length > 0 && ` : ${prevNew.map((t) => t.name).join(", ")}`}
-                </button>
-              </div>
+              <button className="btn small at-reset-btn" onClick={() => setResetting({ busy: false, error: null })}>Annuler la retouche du groupe…</button>
             </div>
           </aside>
         </div>
@@ -538,12 +555,36 @@ export function Verify({ id, group: gid, n }: { id: string; group: string; n?: n
   );
 }
 
-/** Confirmation de « Valider tout le groupe ». */
-export const checkAllText = (n: number) =>
-  `Valider ${n > 1 ? `les ${n} photos restantes` : "la photo restante"} sans ${n > 1 ? "les" : "l'"} ouvrir ? Une photo jamais recadrée reste entière.`;
-
 /** Tags de `from` que `to` n'a pas encore, ni par elle-même ni par son groupe. */
 function newTags(from: AtelierPhoto, to: AtelierPhoto): TagRef[] {
   const has = new Set([...to.tags, ...sharedMeta(to).tags].map((t) => t.name.toLowerCase()));
   return from.tags.filter((t) => !has.has(t.name.toLowerCase()));
+}
+
+/** Toutes les vignettes du groupe, défilantes : boutons, molette ; la photo courante reste en vue (homelab#504). */
+function Strip({ current, children }: { current: string; children: React.ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const el = box.current;
+    const on = el?.querySelector<HTMLElement>('[aria-current="true"]');
+    if (el && on) el.scrollLeft += on.getBoundingClientRect().left - el.getBoundingClientRect().left - (el.clientWidth - on.offsetWidth) / 2;
+  }, [current]);
+  useEffect(() => {
+    const el = box.current!;
+    const wheel = (e: WheelEvent) => {
+      if (Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+      e.preventDefault();
+      el.scrollLeft += e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, []);
+  const page = (d: -1 | 1) => box.current?.scrollBy({ left: d * box.current.clientWidth * 0.8, behavior: "smooth" });
+  return (
+    <div className="at-thumbs">
+      <button className="at-thumbs-nav" aria-label="Vignettes précédentes" onClick={() => page(-1)}>‹</button>
+      <div className="at-thumbs-track" ref={box}>{children}</div>
+      <button className="at-thumbs-nav" aria-label="Vignettes suivantes" onClick={() => page(1)}>›</button>
+    </div>
+  );
 }

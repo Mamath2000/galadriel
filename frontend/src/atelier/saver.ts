@@ -3,9 +3,15 @@ import { atelier, type AtelierPhoto, type PhotoPatch } from "./api";
 
 export type SaveStatus = "idle" | "saving" | "saved" | "error";
 
-/** Enregistrement au fil de l'eau : modifications regroupées par photo, envoyées `delay` ms après la dernière (ou tout
- * de suite avec `flush`), dans l'ordre. La réponse du serveur fait foi, sauf pour les champs modifiés depuis l'envoi. */
-export function useSaver(onSaved: (p: AtelierPhoto, stillPending: PhotoPatch | undefined) => void, delay = 400) {
+/** Envois en cours, tous écrans confondus : les lectures de l'atelier les attendent (`saved`), l'écran suivant ne lit donc
+ * jamais un état d'avant le dernier enregistrement. */
+let writes: Promise<unknown> = Promise.resolve();
+export const saved = () => writes;
+
+/** Enregistrement différé : modifications regroupées par photo, envoyées dans l'ordre par `flush`, ou `delay` ms après la
+ * dernière (`null` : seulement par `flush`). La réponse du serveur fait foi, sauf pour les champs modifiés depuis
+ * l'envoi. */
+export function useSaver(onSaved: (p: AtelierPhoto, stillPending: PhotoPatch | undefined) => void, delay: number | null = 400) {
   const pending = useRef(new Map<string, PhotoPatch>());
   const timer = useRef<number>();
   const chain = useRef<Promise<void>>(Promise.resolve());
@@ -33,6 +39,7 @@ export function useSaver(onSaved: (p: AtelierPhoto, stillPending: PhotoPatch | u
           }
         }
       });
+      writes = Promise.all([writes, chain.current]);
     }
     return chain.current;
   }, []);
@@ -41,7 +48,7 @@ export function useSaver(onSaved: (p: AtelierPhoto, stillPending: PhotoPatch | u
     (id: string, patch: PhotoPatch) => {
       pending.current.set(id, { ...pending.current.get(id), ...patch });
       window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(flush, delay);
+      if (delay !== null) timer.current = window.setTimeout(flush, delay);
     },
     [flush, delay],
   );
@@ -49,8 +56,10 @@ export function useSaver(onSaved: (p: AtelierPhoto, stillPending: PhotoPatch | u
   useEffect(() => {
     const hide = () => document.visibilityState === "hidden" && flush();
     document.addEventListener("visibilitychange", hide);
+    addEventListener("pagehide", flush); // page fermée ou rechargée
     return () => {
       document.removeEventListener("visibilitychange", hide);
+      removeEventListener("pagehide", flush);
       flush();
     };
   }, [flush]);

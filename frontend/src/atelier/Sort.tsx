@@ -4,8 +4,9 @@ import { href } from "../router";
 import { atelier, formatGroupDate, type AtelierPhoto, type Group, type LotDetail } from "./api";
 import "./atelier.css";
 import { useDrag } from "./drag";
+import { ExifDialog } from "./ExifDialog";
 import { JobBar, useJobs } from "./jobs";
-import { Lightbox, rememberLot, TileImage, TileSize, useTileSize, WaitingNote } from "./Mosaic";
+import { Lightbox, Loupe, rememberLot, TileImage, TileSize, useTileSize, WaitingNote } from "./Mosaic";
 import { ResetDialog } from "./ResetDialog";
 import { useSaver } from "./saver";
 import { Steps } from "./Steps";
@@ -31,6 +32,7 @@ export function Sort({ id, group }: { id: string; group?: string }) {
   const [anchor, setAnchor] = useState<string | null>(null);
   const { drag, over, grab, zone } = useDrag(); // zones : NEW, ASIDE, identifiant de groupe ou de photo, "end"
   const [zoom, setZoom] = useState<number | null>(null);
+  const [exif, setExif] = useState<AtelierPhoto | null>(null);
   const [resetting, setResetting] = useState(false); // annuler la retouche du groupe affiché ?
   const [naming, setNaming] = useState<{ gid: string; at: "head" | "card" } | null>(null); // groupe en train d'être nommé
   const [version, setVersion] = useState(0);
@@ -214,7 +216,7 @@ export function Sort({ id, group }: { id: string; group?: string }) {
   /** Les flèches et X valent pour toute la sélection, ou pour la photo qui a le focus si elle n'en fait pas partie. */
   const onKey = (e: KeyboardEvent) => {
     const el = e.target as HTMLElement;
-    if (zoom !== null || resetting || el.closest("input, textarea, select")) return;
+    if (zoom !== null || exif || resetting || el.closest("input, textarea, select")) return;
     const k = e.key;
     if (e.ctrlKey || e.metaKey) {
       if (k.toLowerCase() !== "a" || e.altKey || e.shiftKey || locked) return;
@@ -243,13 +245,15 @@ export function Sort({ id, group }: { id: string; group?: string }) {
     return () => removeEventListener("keydown", on);
   }, []);
 
+  /** Plusieurs groupes : Retoucher s'ouvre sur leur liste ; un seul : directement sur lui. */
+  const retouch = () => href({ name: "atelier-edit", id, group: groups.length === 1 && cur ? rid(cur.id) : undefined });
   /** Retoucher s'ouvre une fois tout enregistré : le groupe y est relu. */
   const goRetouch = async (e: React.MouseEvent) => {
-    if (e.ctrlKey || e.metaKey || e.shiftKey || !cur) return;
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
     e.preventDefault();
     await chain.current;
     await saver.flush();
-    location.hash = href({ name: "atelier-edit", id, group: rid(cur.id) });
+    location.hash = retouch();
   };
 
   if (!data) return <><Steps current="sort" lotId={id} />{error && <main className="page"><p className="error">{error}</p></main>}</>;
@@ -279,10 +283,10 @@ export function Sort({ id, group }: { id: string; group?: string }) {
         <span className="at-num">{i + 1}</span>
         <span className="at-tile-tools" onClick={(e) => e.stopPropagation()}>
           <button className="at-tool full" aria-label={`Agrandir ${p.name}`} title="Agrandir" onClick={() => setZoom(i)}>
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-              <circle cx="10.5" cy="10.5" r="6.5" />
-              <path d="M15.5 15.5L21 21" />
-            </svg>
+            <Loupe />
+          </button>
+          <button className="at-tool info" aria-label={`Données EXIF de ${p.name}`} title="Données EXIF" onClick={() => setExif(p)}>
+            i
           </button>
           {free && (
             <button className="at-tool aside" aria-label={`Mettre ${p.name} de côté`} title="Mettre de côté" onClick={() => place([p.id], ASIDE)}>
@@ -325,7 +329,7 @@ export function Sort({ id, group }: { id: string; group?: string }) {
             {saver.label && <span className={`at-save${saver.status === "error" ? " error" : ""}`} role="status">{saver.label}</span>}
             {thumbs && <JobBar job={thumbs} />}
             <TileSize size={size} onChange={setSize} />
-            {cur && <a className="btn primary" href={href({ name: "atelier-edit", id, group: rid(cur.id) })} onClick={goRetouch}>{cur.started ? (cur.unchecked ? "Continuer la retouche →" : "Revoir la retouche →") : "Retoucher ce groupe →"}</a>}
+            {cur && <a className="btn primary" href={retouch()} onClick={goRetouch}>Suite : retoucher →</a>}
           </header>
           {error && <p className="error at-sort-note">{error}</p>}
           {waiting > 0 && <p className="at-meta at-sort-note"><WaitingNote n={waiting} /></p>}
@@ -386,6 +390,7 @@ export function Sort({ id, group }: { id: string; group?: string }) {
                   : "Déposer ici une photo ou la sélection"}
             </span>
           </button>
+          <div className="at-sort-scroll">
           <div className="at-section-head">
             <h2>Groupes du lot</h2>
             <span>{fmt(groups.length)} · {nPhotos(total)}</span>
@@ -465,6 +470,7 @@ export function Sort({ id, group }: { id: string; group?: string }) {
             )}
             <span className="at-meta">{aside.length ? "Non exportées. Cliquer ou glisser pour reprendre une photo." : "Glisser une photo ici pour l'écarter."}</span>
           </section>
+          </div>
         </aside>
       </div>
 
@@ -480,6 +486,7 @@ export function Sort({ id, group }: { id: string; group?: string }) {
           }}
         />
       )}
+      {exif && <ExifDialog photo={exif} onClose={() => setExif(null)} />}
       {zoom !== null && shown.length > 0 && (
         <Lightbox
           list={shown}
@@ -541,7 +548,7 @@ function NameField(p: { group: Group; onSave: (text: string) => void; onCancel: 
 /** Groupe tout juste créé, en attendant la réponse du serveur. */
 const BLANK: Group = {
   id: NEW, name: "Nouveau groupe", path: null, start: false, date: null, date_origin: null, label: null, options: null, place: null, geo: null,
-  tags: [], photos: [], missing: [], started: false, unchecked: 0, lots: 1, exists: false, first: 1, blocked: [],
+  tags: [], photos: [], missing: [], started: false, unchecked: 0, lots: 1, raw: 0, exists: false, first: 1, blocked: [],
 };
 
 const dateOf = (g: Group) =>

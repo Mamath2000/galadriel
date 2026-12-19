@@ -550,6 +550,17 @@ make geonames-import REFRESH=1           # retélécharge les fichiers (mise à 
 | `cities500.zip` (13 Mo) | Villes du monde de plus de 500 habitants (ou chefs-lieux), pour les voyages |
 | `admin2Codes.txt`, `admin1CodesASCII.txt`, `countryInfo.txt` | Département, région, pays : pour distinguer les homonymes |
 
+Sur Unraid, l'import se lance dans le conteneur, depuis le poste de dev (mêmes `COUNTRIES` et `REFRESH`) :
+
+```bash
+make geonames-import-unraid
+# ou sur le serveur, dans le dossier du compose :
+docker compose exec galadriel python -m app.geo import
+```
+
+L'image n'importe rien au démarrage : à faire une fois après la première installation. Le conteneur doit pouvoir joindre
+`download.geonames.org` ; aucun redémarrage n'est nécessaire.
+
 Les fichiers restent en cache dans `GALADRIEL_DATA/shared/geonames/` ; l'import remplace les tables `geoplace` et `geoname`
 (environ 300 000 lieux, une dizaine de secondes). `make db-rebuild` les réimporte depuis ce cache, avec les mêmes pays. Recherche par le début d'un nom, sans accents ni casse ; les variantes
 de nom (« Londres ») ne sont gardées que pour les villes de plus de 100 000 habitants. Ordre : nom exact, grandes villes,

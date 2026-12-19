@@ -1,4 +1,5 @@
 import { call, json, type TagRef } from "../library/api";
+import { saved } from "./saver";
 
 export type Point = [number, number];
 export type PhotoState = "todo" | "checked" | "discarded";
@@ -212,6 +213,7 @@ export interface Group {
   started: boolean; // retouche commencée (options choisies, une photo validée) : ne se modifie plus dans Trier
   unchecked: number;
   lots: number;
+  raw: number; // photos qui ont un RAW
   exists: boolean; // dossier déjà dans la bibliothèque
   first: number; // premier numéro de fichier à l'export (la numérotation continue dans un dossier existant)
   blocked: string[]; // ce qui empêche l'export (nom ou date manquants…) ; vide : exportable
@@ -304,6 +306,8 @@ export interface GroupBody {
 export interface StartBody extends GroupBody {
   options: RetouchOptions;
   preset?: Preset | null;
+  /** Fichier et balance des photos qui ont un RAW ; absent : inchangés. */
+  develop?: { source: "jpeg" | "raw"; wb: RawWb };
 }
 
 /** Photos déplacées : `keep` (par défaut) : elles gardent date, lieu et tags saisis de leur ancien groupe. */
@@ -318,33 +322,37 @@ export interface AtelierTag extends TagRef {
 
 const base = "/api/atelier";
 
+/** Lecture de ce que les écrans modifient : après les enregistrements en cours. */
+const read = <T,>(url: string) => saved().then(() => call<T>(url));
+
 export const atelier = {
   inbox: () => call<InboxLot[]>(`${base}/inbox`),
   analyze: () => call<OpenJob>(`${base}/inbox/analyze`, { method: "POST" }),
   jobs: () => call<{ jobs: OpenJob[] }>(`${base}/jobs`),
   sortLotByDate: (id: string) =>
     call<{ lot: LotSummary; photos: AtelierPhoto[] }>(`${base}/lots/${id}/sort-by-date`, { method: "POST" }),
-  lots: () => call<{ lots: LotSummary[]; plan_error: string | null }>(`${base}/lots`),
+  lots: () => read<{ lots: LotSummary[]; plan_error: string | null }>(`${base}/lots`),
   lot: (id: string) =>
-    call<LotDetail>(`${base}/lots/${id}`),
+    read<LotDetail>(`${base}/lots/${id}`),
   archiveLot: (id: string) =>
     call<{ archived: number; warnings: string[] }>(`${base}/lots/${id}/archive`, { method: "POST" }),
-  patch: (id: string, patch: PhotoPatch) => call<AtelierPhoto>(`${base}/photos/${id}`, json("PATCH", patch)),
+  /** `keepalive` : l'envoi aboutit même si la page se ferme. */
+  patch: (id: string, patch: PhotoPatch) => call<AtelierPhoto>(`${base}/photos/${id}`, { ...json("PATCH", patch), keepalive: true }),
+  /** Double une photo : la copie suit l'originale dans son groupe, avec ses réglages, à valider. */
+  duplicate: (id: string) => call<AtelierPhoto>(`${base}/photos/${id}/duplicate`, { method: "POST" }),
   /** Met des photos de côté d'un coup ; `addToGroup` et `createGroup` les reprennent. */
   discard: (ids: string[]) => call<{ discarded: number }>(`${base}/photos/discard`, json("POST", { ids })),
   detect: (id: string, mode?: DetectMode) =>
     call<{ corners: Point[] | null }>(`${base}/photos/${id}/detect${mode ? `?mode=${mode}` : ""}`, { method: "POST" }),
   exif: (id: string) => call<PhotoExifData>(`${base}/photos/${id}/exif`),
   tags: () => call<AtelierTag[]>(`${base}/tags`),
-  plan: () => call<{ groups: Group[]; waiting: string[]; plan_error: string | null }>(`${base}/plan`),
+  plan: () => read<{ groups: Group[]; waiting: string[]; plan_error: string | null }>(`${base}/plan`),
   photos: (state?: PhotoState) =>
-    call<{ photos: AtelierPhoto[]; plan_error: string | null }>(`${base}/photos${state ? `?state=${state}` : ""}`),
-  group: (id: string) => call<{ group: Group; photos: AtelierPhoto[] }>(`${base}/groups/${id}`),
+    read<{ photos: AtelierPhoto[]; plan_error: string | null }>(`${base}/photos${state ? `?state=${state}` : ""}`),
+  group: (id: string) => read<{ group: Group; photos: AtelierPhoto[] }>(`${base}/groups/${id}`),
   createGroup: (body: NewGroupBody) => call<Group>(`${base}/groups`, json("POST", body)),
   editGroup: (id: string, body: GroupBody) => call<Group>(`${base}/groups/${id}`, json("PATCH", body)),
   startGroup: (id: string, body: StartBody) => call<Group>(`${base}/groups/${id}/start`, json("POST", body)),
-  /** Valide d'un coup les photos du groupe pas encore retouchées ; ses options doivent être choisies. */
-  checkGroup: (id: string) => call<{ updated: number; failed: { id: string; error: string }[] }>(`${base}/groups/${id}/check`, { method: "POST" }),
   /** Réunit des groupes validés dans celui-ci ; `keep` : leurs photos gardent date, lieu et tags de leur groupe. */
   mergeGroups: (id: string, groups: string[], keep: boolean) => call<Group>(`${base}/groups/${id}/merge`, json("POST", { groups, keep })),
   /** Annule la retouche : le groupe revient à l'étape Trier et grouper, séparé par lot s'il en réunit plusieurs. */

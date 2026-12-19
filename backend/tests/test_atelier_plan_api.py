@@ -196,3 +196,41 @@ def test_invalid_group_message_is_readable(client, photos):
         json={"date": "1972", "label": "A", "tags": [{"name": "Ninette", "category": "person", "count": 3}]},
     )
     assert r.status_code == 422 and r.json()["detail"] == "tags.0.count : champ inconnu"
+
+
+def test_duplicate(paths, client, photos):
+    g = new_group(client, photos=[photos["a1"], photos["a2"]])
+    original = paths.atelier / LOT_A / "a1.jpg"
+    before = original.read_bytes()
+    r = client.post(f"/api/atelier/photos/{photos['a1']}/duplicate")
+    assert r.status_code == 201, r.text
+    copy = r.json()
+    assert copy["name"] == "a1-copie" and copy["state"] == "todo" and copy["group"]["id"] == g["id"]
+    assert client.get(f"/api/atelier/groups/{g['id']}").json()["group"]["photos"] == [
+        photos["a1"],
+        copy["id"],
+        photos["a2"],
+    ]
+    assert (paths.atelier / LOT_A / "a1-copie.jpg").read_bytes() == before == original.read_bytes()
+    again = client.post(f"/api/atelier/photos/{photos['a1']}/duplicate").json()
+    assert again["name"] == "a1-copie2"
+
+
+def test_duplicate_refused_when_aside(client, photos):
+    client.patch(f"/api/atelier/photos/{photos['a3']}", json={"state": "discarded"})
+    assert client.post(f"/api/atelier/photos/{photos['a3']}/duplicate").status_code == 409
+
+
+def test_start_develops_raw(paths, client, photos):
+    (paths.atelier / LOT_A / "a1.dng").write_bytes(b"raw")
+    g = new_group(client, photos=[photos["a1"], photos["a2"]])
+    client.post(f"/api/atelier/groups/{g['id']}/reset")
+    assert client.get(f"/api/atelier/groups/{g['id']}").json()["group"]["raw"] == 1
+    options = {"exif": "erase", "write_date": True, "gps": "replace", "crop": "fixed", "ratio": None, "detect": True}
+    body = {"options": options, "develop": {"source": "raw", "wb": "auto"}}
+    r = client.post(f"/api/atelier/groups/{g['id']}/start", json=body)
+    assert r.status_code == 200, r.text
+    a1 = client.get(f"/api/atelier/photos/{photos['a1']}").json()
+    a2 = client.get(f"/api/atelier/photos/{photos['a2']}").json()
+    assert a1["source"] == "raw" and a1["raw"] == {"wb": "auto"}
+    assert a2["source"] is None and a2["raw"] == {}

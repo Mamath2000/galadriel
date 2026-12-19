@@ -4,8 +4,18 @@ Format inspiré de [Keep a Changelog](https://keepachangelog.com/fr/1.1.0/). L'h
 
 ## Non publié
 
+### Modifié
+
+- **Atelier, Retoucher plus fluide** : plus rien n'est enregistré pendant la retouche d'une photo, seulement en la quittant. (homelab#498)
+- **Atelier, boutons de Retoucher** : actions regroupées en bas du panneau ; « Valider, suivante » passe à la prochaine photo à valider, puis le bouton devient « Fermer ». « Valider tout le groupe » est retiré. (homelab#499, homelab#500)
+- **Atelier, Trier et grouper** : « Suite : retoucher » ouvre la liste des groupes quand le lot en a plusieurs ; « Nouveau groupe » reste en haut de la colonne. (homelab#494, homelab#497)
+- **Atelier, vignettes de Retoucher** : toutes les photos du groupe, avec défilement. (homelab#504)
+
 ### Ajouté
 
+- **Atelier, dupliquer une photo** : dans Retoucher, « Dupliquer » crée une copie à la suite, dans le même groupe, à valider, pour recadrer une partie en gardant la photo entière. Les fichiers sont liés, jamais modifiés. Route `POST /api/atelier/photos/{id}/duplicate`. (homelab#495)
+- **Atelier, voir les photos** : aperçu d'un lot entier depuis l'écran Lots ; données EXIF (i) sur les vignettes de Trier et grouper ; (i) et loupe sur celles de Groupes. (homelab#496, homelab#501, homelab#502)
+- **Atelier, RAW et balance Auto proposés** : au début de la retouche d'un groupe qui a des RAW, la boîte de dialogue propose le RAW en balance des blancs Auto. (homelab#503)
 - **Atelier, toutes les données EXIF** : dans Retoucher, le bouton (i) ou la touche I ouvre les données EXIF complètes de la photo, en lecture seule : prise de vue, appareil, position et fichier, puis toutes les autres, repliées. Route `GET /api/atelier/photos/{id}/exif`. (homelab#489)
 - **Atelier, zone d'attente** : dans Groupes, on glisse une photo, ou toute la sélection, d'un groupe vers un autre, vers un nouveau, ou vers un bandeau en bas de l'écran, d'où elle se repose plus tard dans le groupe voulu. Les photos en attente gardent le souvenir du groupe quitté, restent dans l'atelier et ne sont pas exportées. Le choix « Garder leurs propriétés » ou « Prendre celles du groupe » passe dans ce bandeau. Un groupe vidé accepte de nouveau des photos. `plan.json` gagne le champ `waiting`, qu'une version antérieure ne sait pas lire. Route `POST /api/atelier/waiting`. Voir [Atelier](docs/atelier.md#écrans). (homelab#491)
 - **Atelier, écran « Groupes »** (remplace Regrouper et Exporter) : les groupes validés de tous les lots, en cartes. On y modifie nom, date, lieu et tags, on fusionne des groupes, on en crée un avec des photos choisies, puis on exporte après un récapitulatif ; un nom et une année sont alors obligatoires. Modifier un groupe vaut pour toutes ses photos, sauf ce qui a été saisi sur l'une d'elles. Des photos du téléphone réunies à des numérisations gardent la date et le GPS de leur EXIF. Le serveur refuse désormais de changer l'EXIF ou le cadre d'un groupe en retouche, ou d'en déplacer les photos avant qu'elles soient toutes validées. « Valider tout le lot » devient « Valider tout le groupe », dans Retoucher. Routes `POST /api/atelier/groups/{gid}/merge` et `…/check` ; `POST /api/atelier/lots/{lid}/check` et le champ `ungrouped` des lots disparaissent. Voir [Atelier](docs/atelier.md#écrans). (homelab#490)

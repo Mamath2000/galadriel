@@ -4,9 +4,10 @@ import { href } from "../router";
 import { atelier, groupLine, isDone, missingText, type AtelierPhoto, type Group, type LotSummary, type RunStatus } from "./api";
 import "./atelier.css";
 import { useDrag } from "./drag";
+import { ExifDialog } from "./ExifDialog";
 import { ExportDialog, RunReport } from "./Export";
 import { GroupEdit } from "./GroupEdit";
-import { TileImage } from "./Mosaic";
+import { Lightbox, Loupe, TileImage } from "./Mosaic";
 import { ResetDialog } from "./ResetDialog";
 import { Steps } from "./Steps";
 import { Tray } from "./Tray";
@@ -47,6 +48,8 @@ export function Groups({ onDone }: { onDone: () => void }) {
   const [editing, setEditing] = useState<string | null>(null);
   const { drag, over, grab, zone } = useDrag();
   const [exporting, setExporting] = useState(false);
+  const [zoom, setZoom] = useState<{ list: string[]; index: number } | null>(null); // photo en grand, dans sa liste
+  const [exif, setExif] = useState<AtelierPhoto | null>(null);
   const [resetting, setResetting] = useState<{ group: Group; busy: boolean; error: string | null } | null>(null);
 
   const seq = useRef(0);
@@ -184,13 +187,21 @@ export function Groups({ onDone }: { onDone: () => void }) {
         title={x.name}
         onClick={(e) => pick(e.shiftKey)}
         onKeyDown={(e) => {
-          if (e.key !== "Enter" && e.key !== " ") return;
+          if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return;
           e.preventDefault();
           pick(e.shiftKey);
         }}
         {...grab(frozen ? [] : on ? sel : [x.id])}
       >
         <TileImage photo={x} />
+        <span className="at-tile-tools" onClick={(e) => e.stopPropagation()}>
+          <button className="at-tool full" aria-label={`Agrandir ${x.name}`} title="Agrandir" onClick={() => setZoom({ list, index: list.indexOf(x.id) })}>
+            <Loupe />
+          </button>
+          <button className="at-tool info" aria-label={`Données EXIF de ${x.name}`} title="Données EXIF" onClick={() => setExif(x)}>
+            i
+          </button>
+        </span>
         {(x.date || x.place || x.inherited) && <span className="at-owndot" title={x.date || x.place ? "A ses propres valeurs" : "Garde des valeurs de son ancien groupe"} />}
         {on && <span className="at-tile-ok" aria-hidden="true">✓</span>}
       </div>
@@ -322,6 +333,16 @@ export function Groups({ onDone }: { onDone: () => void }) {
         </div>
       </div>
 
+      {exif && <ExifDialog photo={exif} onClose={() => setExif(null)} />}
+      {zoom && (
+        <Lightbox
+          list={photosOf(zoom.list)}
+          index={zoom.index}
+          onIndex={(index) => setZoom({ ...zoom, index })}
+          onClose={() => setZoom(null)}
+          src={(x) => atelier.rendered(x.id, version)}
+        />
+      )}
       {exporting && (
         <ExportDialog
           scope={scope}

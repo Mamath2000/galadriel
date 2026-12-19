@@ -1,6 +1,6 @@
 # Makefile pour Galadriel — `make` ou `make help` liste les commandes
 .PHONY: help install dev start stop logs demo lint fmt test build check audit clean version \
-        docker-build docker-prune hardened-pin docker-release docker-release-minor docker-release-major docker-promote docker-direct publish \
+        docker-build docker-prune hardened-pin docker-release docker-release-minor docker-release-major docker-promote docker-direct publish geonames-import-unraid \
         db-upgrade db-check db-revision db-reset db-export db-import db-rebuild scan bench geonames-import \
         console instance-create instance-list account-reset manager-create manager-reset
 .DEFAULT_GOAL := help
@@ -230,3 +230,6 @@ publish: ## Unraid : récupère l'image mathmath350/galadriel:dev (tag suivi, sa
 	@! $(call UNRAID_RUN,cat $(UNRAID_COMPOSE)) | sed 's/#.*//' | grep -q 'mathmath350/galadriel:dev@sha256:' || \
 		{ echo "image épinglée par empreinte dans le compose du serveur : retirer @sha256:… pour suivre :dev, rien modifié" >&2; exit 1; }
 	$(call UNRAID_RUN,docker compose -f $(UNRAID_COMPOSE) pull galadriel && docker compose -f $(UNRAID_COMPOSE) up -d && docker compose -f $(UNRAID_COMPOSE) ps && docker image prune -f)
+
+geonames-import-unraid: ## Unraid : importe les lieux GeoNames dans le conteneur galadriel : make geonames-import-unraid [COUNTRIES=FR,BE] [REFRESH=1]
+	$(call UNRAID_RUN,docker compose -f $(UNRAID_COMPOSE) exec -T galadriel python -m app.geo import --countries=$(COUNTRIES) --cities=$(CITIES) $(if $(filter 1,$(REFRESH)),--refresh))

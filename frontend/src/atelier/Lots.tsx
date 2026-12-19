@@ -5,6 +5,7 @@ import { href, type Route } from "../router";
 import { atelier, type InboxLot, type LotSummary, type OpenJob, type OpenResult } from "./api";
 import "./atelier.css";
 import { rememberLot } from "./Mosaic";
+import { LotPreview } from "./LotPreview";
 import { JobBar, useJobs } from "./jobs";
 import { Steps } from "./Steps";
 
@@ -210,6 +211,7 @@ function LotRow({ lot, fresh, job, onChanged, onNote }: { lot: LotSummary; fresh
   };
   const [archiving, setArchiving] = useState(false);
   const [confirming, setConfirming] = useState(false);
+  const [previewing, setPreviewing] = useState(false);
   const archive = async () => {
     setArchiving(true);
     try {
@@ -228,9 +230,9 @@ function LotRow({ lot, fresh, job, onChanged, onNote }: { lot: LotSummary; fresh
   const kept = lot.total - lot.discarded;
   return (
     <div className={`at-lot${fresh ? " fresh" : ""}`}>
-      <div className="at-cover" aria-hidden="true">
+      <button className="at-cover" aria-label={`Aperçu des photos de « ${lot.name} »`} title="Aperçu des photos" onClick={() => setPreviewing(true)}>
         {[0, 1, 2, 3].map((i) => (lot.cover[i] ? <Tile key={i} src={atelier.thumb(lot.cover[i].id, lot.cover[i].v)} /> : <div key={i} className="tile" />))}
-      </div>
+      </button>
       <div className="at-grow">
         <div className="at-line">
           <span className="at-name">{lot.name}</span>
@@ -254,6 +256,7 @@ function LotRow({ lot, fresh, job, onChanged, onNote }: { lot: LotSummary; fresh
         {job && <JobBar job={job} />}
       </div>
       <div className="at-row">
+        <button className="btn" onClick={() => setPreviewing(true)}>Aperçu</button>
         {lot.checked === 0 && (
           <button className="btn" onClick={() => setConfirming(true)} disabled={archiving || !!job} title="Archiver tout le lot sans l'exporter">
             Archiver
@@ -274,6 +277,17 @@ function LotRow({ lot, fresh, job, onChanged, onNote }: { lot: LotSummary; fresh
           </a>
         )}
       </div>
+      {previewing && (
+        <LotPreview
+          lot={lot}
+          onClose={() => setPreviewing(false)}
+          action={
+            <a className="btn primary" href={href(done ? { name: "atelier-lot", id: lot.id } : resume(lot))} onClick={() => rememberLot(lot.id)}>
+              {done ? "Revoir le lot" : "Traiter le lot"}
+            </a>
+          }
+        />
+      )}
       {confirming && <ArchiveDialog lot={lot} busy={archiving} onClose={() => setConfirming(false)} onConfirm={archive} />}
     </div>
   );

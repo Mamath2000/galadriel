@@ -6,10 +6,13 @@ Les lots et les photos sont désignés par une empreinte (`lot_id`, `photo_id`),
 from __future__ import annotations
 
 import io
+import os
+import shutil
 from bisect import bisect_right
 from collections import Counter
 from collections.abc import Callable
 from datetime import datetime
+from itertools import count
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -29,7 +32,7 @@ from ..metadata import exiftool_available
 from . import exif as exif_data
 from .execute import Busy, PlanRun, Prepared, blockers, is_ready, next_rank
 from .files import CropRatio, InvalidFile, PhotoEntry, PhotoFile, PhotoState, PhotoTag, Source, normalize_raw
-from .groups import Geo, Group, PartialDate, Plan, RetouchOptions, Waiting
+from .groups import Geo, Group, PartialDate, Plan, RetouchOptions, Waiting, check_photo_key
 from .inbox import Inbox, lot_id, raw_pairs
 from .jobs import Job, Jobs
 from .previews import Previews, sneak_peek
@@ -101,11 +104,21 @@ class NewGroupBody(GroupBody):
     keep: bool = True  # voir `MoveBody`
 
 
+class DevelopBody(BaseModel):
+    """Développement proposé au début de la retouche aux photos qui ont un RAW (homelab#503)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    source: Source = Source.RAW
+    wb: Literal["camera", "auto", "daylight"] = "auto"
+
+
 class StartBody(GroupBody):
     """Début de la retouche d'un groupe : ses options, et les valeurs qu'on lui donne (champs absents : inchangés)."""
 
     options: RetouchOptions
     preset: Literal["phone", "scans"] | None = None  # dernier préréglage choisi, proposé aux autres groupes du lot
+    develop: DevelopBody | None = None  # fichier et balance des photos qui ont un RAW ; absent : inchangés
 
 
 class PhotoIds(BaseModel):
@@ -271,6 +284,7 @@ def _group_out(g: Group, entries: dict[str, PhotoEntry], library: Path, when: Gr
         "started": _started(g, present),  # retouche commencée : ne se modifie plus dans Trier
         "unchecked": sum(e.data.state != PhotoState.CHECKED for e in present),
         "lots": len({e.lot for e in present}),
+        "raw": sum(e.raw_file is not None for e in present),  # photos qui ont un RAW (homelab#503)
         "exists": folder is not None and folder.is_dir(),  # dossier déjà dans la bibliothèque
         "first": next_rank(folder, named.name) if folder else 1,  # premier numéro de fichier à l'export
         "blocked": blocked,
@@ -618,6 +632,53 @@ def create_router(
             remember(data.place, data.geo)
         return photo_out(e)
 
+    @r.post("/photos/{uid}/duplicate", status_code=201)
+    def duplicate_photo(uid: str):
+        """Double une photo (homelab#495), pour en garder le cadrage entier et recadrer une partie : ses images sont
+        liées (copiées si le disque ne le permet pas), jamais modifiées ; la copie reprend ses réglages, reste à valider
+        et la suit dans son groupe."""
+        e = find(uid)
+        if e.error:
+            raise HTTPException(409, f"JSON illisible, à corriger à la main : {e.error}")
+        if runner.running:
+            raise HTTPException(409, "un export est en cours : réessayez quand il sera terminé")
+        if read_plan_or_409().group_of(e.key) is None:
+            raise HTTPException(409, "seule une photo d'un groupe se duplique")
+        lot = e.images[0].parent
+        taken = {p.stem.casefold() for p in lot.iterdir()}
+        stem = next(s for n in count(1) if (s := f"{e.stem}-copie{n if n > 1 else ''}").casefold() not in taken)
+        key = f"{e.lot}/{stem}"
+        made: list[Path] = []
+        try:
+            check_photo_key(key)
+            for src in e.images:
+                dest = lot / f"{stem}{src.suffix}"
+                _twin(src, dest)
+                made.append(dest)
+            atelier.invalidate(e.lot)
+            state = PhotoState.TODO if e.data.state == PhotoState.CHECKED else e.data.state
+            atelier.write_photo(key, e.data.model_copy(update={"state": state}))
+        except (OSError, ValueError) as err:
+            for p in made:
+                p.unlink(missing_ok=True)
+            atelier.invalidate(e.lot)
+            raise HTTPException(409, f"duplication impossible : {err}") from None
+
+        def fn(pl: Plan) -> None:
+            g = pl.group_of(e.key)
+            if g is None:
+                raise HTTPException(409, "photo déplacée entre-temps : rechargez la page")
+            take_out(pl, {key}, g)  # `arrange` l'a mise au groupe de départ
+            g.photos[:] = [k for k in g.photos if k != key]
+            g.photos.insert(g.photos.index(e.key) + 1, key)
+            stems = [x.stem for x in atelier.photos(e.lot)]
+            order = [s for s in pl.ordered(e.lot, stems) if s != stem]
+            order.insert(order.index(e.stem) + 1, stem)
+            pl.lots[e.lot] = order
+
+        change(fn)
+        return photo_out(atelier.photo(key))
+
     @r.post("/photos/discard")
     def discard_photos(req: PhotoIds):
         """Met des photos de côté d'un coup (étape Trier) : comme `state: discarded` sur chacune, en une seule écriture
@@ -752,7 +813,7 @@ def create_router(
 
     def build_group(body: GroupBody, base: Group | None = None) -> Group:
         """Groupe validé (date, label, chemin) ; valeur invalide : 422."""
-        fields = body.model_dump(exclude_unset=True, exclude={"photos", "keep", "preset"})
+        fields = body.model_dump(exclude_unset=True, exclude={"photos", "keep", "preset", "develop"})
         try:
             if "date" in fields:
                 fields["date"] = PartialDate.parse(fields["date"]) if fields["date"] else None
@@ -933,7 +994,12 @@ def create_router(
             if stage(pl.groups[i], index) != "open":
                 raise HTTPException(409, "retouche déjà commencée : annulez-la pour changer ses options")
             replace(pl, i, g)
-            rewrite(g, index, lambda data: started(data, g, entered))
+            for e in (index[k] for k in g.photos if k in index and not index[k].error):
+                data = started(e.data, g, entered)
+                if body.develop and e.raw_file:
+                    data = developed(data, body.develop, has_jpeg=e.jpeg is not None)
+                if data != e.data:
+                    atelier.write_photo(e.key, data)
             if body.preset:
                 pl.presets |= dict.fromkeys(g.lots, body.preset)
 
@@ -1223,6 +1289,25 @@ def _file_date(e: PhotoEntry) -> datetime | None:
     """Date de modification du fichier dont on lit l'EXIF, lue dans l'index de l'atelier (homelab#479)."""
     stamp = e.stamps.get(source_of(e).name)
     return datetime.fromtimestamp(stamp[1] / 1e9) if stamp else None
+
+
+def developed(data: PhotoFile, develop: DevelopBody, *, has_jpeg: bool) -> PhotoFile:
+    """Photo avec le fichier et la balance demandés ; sans JPEG, le RAW est déjà le seul fichier."""
+    source = develop.source if has_jpeg else None
+    wb = develop.wb if source != Source.JPEG else "camera"
+    return data.model_copy(update={"source": source, "raw": normalize_raw({**data.raw, "wb": wb})})
+
+
+def _twin(src: Path, dest: Path) -> None:
+    """`dest`, même image que `src`, sans rien écraser : lien dur, sinon copie avec sa date."""
+    try:
+        os.link(src, dest)
+    except FileExistsError:
+        raise
+    except OSError:  # système de fichiers sans liens durs
+        with src.open("rb") as a, dest.open("xb") as b:
+            shutil.copyfileobj(a, b)
+        shutil.copystat(src, dest)
 
 
 def _remove(plan: Plan, key: str) -> None:
