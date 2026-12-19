@@ -3,8 +3,9 @@ import { fmt, photos as nPhotos } from "../library/api";
 import { href } from "../router";
 import { atelier, formatGroupDate, type AtelierPhoto, type Group, type LotDetail } from "./api";
 import "./atelier.css";
+import { useDrag } from "./drag";
 import { JobBar, useJobs } from "./jobs";
-import { Lightbox, rememberLot, TileImage, TileSize, useTileSize } from "./Mosaic";
+import { Lightbox, rememberLot, TileImage, TileSize, useTileSize, WaitingNote } from "./Mosaic";
 import { ResetDialog } from "./ResetDialog";
 import { useSaver } from "./saver";
 import { Steps } from "./Steps";
@@ -28,8 +29,7 @@ export function Sort({ id, group }: { id: string; group?: string }) {
   const [open, setOpen] = useState<string | null>(group ?? null); // groupe affiché
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [anchor, setAnchor] = useState<string | null>(null);
-  const [drag, setDrag] = useState<string[]>([]);
-  const [over, setOver] = useState<string | null>(null); // NEW, ASIDE, identifiant de groupe ou de photo, "end"
+  const { drag, over, grab, zone } = useDrag(); // zones : NEW, ASIDE, identifiant de groupe ou de photo, "end"
   const [zoom, setZoom] = useState<number | null>(null);
   const [resetting, setResetting] = useState(false); // annuler la retouche du groupe affiché ?
   const [naming, setNaming] = useState<{ gid: string; at: "head" | "card" } | null>(null); // groupe en train d'être nommé
@@ -96,6 +96,7 @@ export function Sort({ id, group }: { id: string; group?: string }) {
   const locked = !!cur && fixed(cur);
   const shown = (cur?.photos ?? []).map((x) => byId.get(x)).filter((p): p is AtelierPhoto => !!p); // celles du lot
   const aside = data?.photos.filter((p) => p.state === "discarded") ?? [];
+  const waiting = data?.photos.filter((p) => p.waiting).length ?? 0;
   const picked = shown.filter((p) => selected.has(p.id)).map((p) => p.id); // dans l'ordre du groupe
   const usable = (ids: string[]) => ids.filter((x) => !byId.get(x)?.error);
 
@@ -242,40 +243,6 @@ export function Sort({ id, group }: { id: string; group?: string }) {
     return () => removeEventListener("keydown", on);
   }, []);
 
-  // --- glisser-déposer ---
-  const grab = (ids: string[]) => ({
-    draggable: ids.length > 0,
-    onDragStart: (e: React.DragEvent) => {
-      e.dataTransfer.effectAllowed = "move";
-      e.dataTransfer.setData("text/plain", ids.join(" "));
-      setDrag(ids);
-    },
-    onDragEnd: () => {
-      setDrag([]);
-      setOver(null);
-    },
-  });
-  /** Zone où déposer : `key` la met en évidence. Sans effet si on n'y glisse pas des photos. */
-  const zone = (key: string, drop: (ids: string[]) => void, allowed = true) => ({
-    onDragOver: (e: React.DragEvent) => {
-      if (!drag.length) return;
-      e.stopPropagation();
-      if (allowed) e.preventDefault();
-      const now = allowed ? key : null;
-      if (over !== now) setOver(now);
-    },
-    onDragLeave: (e: React.DragEvent) => {
-      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver((o) => (o === key ? null : o));
-    },
-    onDrop: (e: React.DragEvent) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (drag.length && allowed) drop(drag);
-      setDrag([]);
-      setOver(null);
-    },
-  });
-
   /** Retoucher s'ouvre une fois tout enregistré : le groupe y est relu. */
   const goRetouch = async (e: React.MouseEvent) => {
     if (e.ctrlKey || e.metaKey || e.shiftKey || !cur) return;
@@ -352,7 +319,7 @@ export function Sort({ id, group }: { id: string; group?: string }) {
               <span className="at-meta">
                 {cur
                   ? `Lot ${data.lot.name} · ${nPhotos(shown.length)}${shared(cur) ? ` de ce lot sur ${fmt(cur.photos.length)}` : ""} · ${dateOf(cur)}`
-                  : "Toutes les photos sont mises de côté"}
+                  : waiting ? "Plus aucun groupe dans ce lot" : "Toutes les photos sont mises de côté"}
               </span>
             </div>
             {saver.label && <span className={`at-save${saver.status === "error" ? " error" : ""}`} role="status">{saver.label}</span>}
@@ -361,6 +328,7 @@ export function Sort({ id, group }: { id: string; group?: string }) {
             {cur && <a className="btn primary" href={href({ name: "atelier-edit", id, group: rid(cur.id) })} onClick={goRetouch}>{cur.started ? (cur.unchecked ? "Continuer la retouche →" : "Revoir la retouche →") : "Retoucher ce groupe →"}</a>}
           </header>
           {error && <p className="error at-sort-note">{error}</p>}
+          {waiting > 0 && <p className="at-meta at-sort-note"><WaitingNote n={waiting} /></p>}
           {cur && locked && (
             <p className="at-inbox at-sort-note">
               <span className="at-grow">
@@ -377,7 +345,7 @@ export function Sort({ id, group }: { id: string; group?: string }) {
             {...zone("end", (ids) => (cur ? place(ids, cur.id) : ids.forEach(takeBack)), !locked)}
           >
             {shown.map(tile)}
-            {!cur && <div className="at-empty">Glissez ou cliquez une photo mise de côté pour la reprendre.</div>}
+            {!cur && aside.length > 0 && <div className="at-empty">Glissez ou cliquez une photo mise de côté pour la reprendre.</div>}
           </section>
 
           <footer className="at-mfoot">

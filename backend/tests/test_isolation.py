@@ -248,6 +248,7 @@ def bodies(w: dict) -> dict[tuple[str, str], dict]:
         ("POST", "/api/atelier/groups/{gid}/start"): {"options": {}, "label": "retouche", "date": "1991"},
         ("PATCH", "/api/atelier/photos/{uid}"): {"place": "intrus", "geo": {"lat": 1.0, "lon": 1.0}},
         ("POST", "/api/atelier/photos/discard"): {"ids": pids[:1]},
+        ("POST", "/api/atelier/waiting"): {"ids": pids[2:]},
         ("POST", "/api/atelier/inbox/analyze"): {},
         ("PUT", "/api/account/notifications"): {"inbox": False},
         ("PUT", "/api/settings/sync"): {"enabled": True},
@@ -293,6 +294,7 @@ def test_no_write_reaches_another_instance(twins, ids_of):
     last[("POST", "/api/atelier/groups/{gid}/reset")] = -1  # avant de choisir les options
     last[("POST", "/api/atelier/groups/{gid}/check")] = 0.5  # les options choisies
     last[("POST", "/api/atelier/groups/{gid}/merge")] = 0.6  # le groupe validé
+    last[("POST", "/api/atelier/waiting")] = 0.7
     last[("POST", "/api/atelier/lots/{lid}/archive")] = 1.5  # après l'analyse, et les autres écritures du lot
     writes = sorted(
         (op for op in operations(app, B) - SKIP if op[0] != "GET"),

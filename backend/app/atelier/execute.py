@@ -109,7 +109,7 @@ def next_rank(folder: Path, name: str) -> int:
 
 def blockers(plan: Plan, dates: dict[str, GroupDate]) -> dict[str, list[str]]:
     """Ce qui empêche l'export de chaque groupe : options jamais choisies (l'EXIF serait effacé sans l'avoir demandé),
-    nom ou date manquants, dossier visé aussi par un autre groupe."""
+    nom ou date manquants, dossier visé aussi par un autre groupe (un groupe vide n'exporte rien : il ne gêne pas)."""
     out: dict[str, list[str]] = {g.id: [] for g in plan.groups}
     folders: dict[str, list[Group]] = {}
     for g in plan.groups:
@@ -120,12 +120,15 @@ def blockers(plan: Plan, dates: dict[str, GroupDate]) -> dict[str, list[str]]:
             out[g.id].append("nom manquant")
         if not g.date:
             out[g.id].append("date manquante (l'année au moins)")
-        if g.complete:
+        if g.complete and g.photos:
             folders.setdefault(g.path.as_posix().casefold(), []).append(g)
     for same in folders.values():
         if len(same) > 1:
             for g in same:
-                out[g.id].append("un autre groupe vise le même dossier : changez un nom ou une date, ou réunissez-les")
+                lots = ", ".join(sorted({lot for x in same if x.id != g.id for lot in x.lots}))
+                out[g.id].append(
+                    f"un autre groupe (lot {lots}) vise le même dossier : changez un nom ou une date, ou réunissez-les"
+                )
     return out
 
 

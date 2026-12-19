@@ -36,7 +36,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 from ..images import DETECT_MODES, RAW_EV_MAX, RAW_EXTS, RAW_WB, is_supported
-from .groups import CropRatio, Exif, Geo, PartialDate, PhotoTag, Plan, check_photo_key
+from .groups import CropRatio, Exif, Geo, PartialDate, PhotoTag, Plan, Waiting, check_photo_key
 
 PHOTO_VERSION = 1
 PLAN_FILE = "plan.json"
@@ -501,9 +501,11 @@ class Atelier:
         """Plan où chaque photo a un groupe (`Plan.settle`), pour l'affichage : rien n'est écrit, les groupes de départ
         le seront à la prochaine modification (`arrange`). Partagé, comme `read_plan`."""
         plan, kept = self.read_plan(), self.kept()
-        if plan.is_settled(kept):
+        waiting = self._waiting(plan)
+        if len(waiting) == len(plan.waiting) and plan.is_settled(kept):
             return plan
         draft = Plan.model_validate(plan.model_dump())
+        draft.waiting[:] = waiting
         draft.settle(kept)
         return draft.freeze()
 
@@ -511,12 +513,29 @@ class Atelier:
         """`update_plan` pour les écrans : `change` reçoit un plan où chaque photo a un groupe, et celles qu'il laisse
         sans groupe reviennent à leur groupe de départ."""
 
-        def fn(plan: Plan) -> None:
+        def settle(plan: Plan) -> None:
+            plan.waiting[:] = self._waiting(plan)
             plan.settle(self.kept())
+
+        def fn(plan: Plan) -> None:
+            settle(plan)
             change(plan)
-            plan.settle(self.kept())  # relu : `change` a pu écarter ou reprendre des photos
+            settle(plan)  # relu : `change` a pu écarter ou reprendre des photos
 
         return self.update_plan(fn)
+
+    def _waiting(self, plan: Plan) -> list[Waiting]:
+        """Photos en attente encore là et validées ; une autre (JSON modifié à la main, fichier retiré) retourne au
+        groupe de départ de son lot, où on la voit."""
+        out = []
+        for w in plan.waiting:
+            try:
+                e = self.photo(w.photo)
+            except (ValueError, FileNotFoundError):
+                continue
+            if e.data.state == PhotoState.CHECKED and not e.error:
+                out.append(w)
+        return out
 
     def _keep_old_plan(self) -> None:
         """Copie un plan de version antérieure avant de le réécrire : un retour à l'ancienne version reste possible."""

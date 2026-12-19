@@ -144,8 +144,10 @@ export interface AtelierPhoto {
     geo: Geo | null;
     geo_from: ValueSource | null;
   };
-  /** Null : photo mise de côté. `start` : groupe de départ du lot ; `date` : saisie ou héritée de la première photo. */
+  /** Null : photo mise de côté ou en attente. `start` : groupe de départ du lot ; `date` : saisie ou héritée de la première photo. */
   group: { id: string; name: string; start: boolean; date: string | null; place: string | null; geo: Geo | null; tags: TagRef[] } | null;
+  /** Photo sortie de son groupe, en zone d'attente (homelab#491) : le groupe quitté. */
+  waiting: { group: string; name: string } | null;
   error: string | null; // JSON illisible
 }
 
@@ -326,7 +328,7 @@ export const atelier = {
   detect: (id: string, mode?: DetectMode) =>
     call<{ corners: Point[] | null }>(`${base}/photos/${id}/detect${mode ? `?mode=${mode}` : ""}`, { method: "POST" }),
   tags: () => call<AtelierTag[]>(`${base}/tags`),
-  plan: () => call<{ groups: Group[]; plan_error: string | null }>(`${base}/plan`),
+  plan: () => call<{ groups: Group[]; waiting: string[]; plan_error: string | null }>(`${base}/plan`),
   photos: (state?: PhotoState) =>
     call<{ photos: AtelierPhoto[]; plan_error: string | null }>(`${base}/photos${state ? `?state=${state}` : ""}`),
   group: (id: string) => call<{ group: Group; photos: AtelierPhoto[] }>(`${base}/groups/${id}`),
@@ -344,6 +346,8 @@ export const atelier = {
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).detail ?? r.statusText);
   },
   addToGroup: (id: string, ids: string[], keep = true) => call<Group>(`${base}/groups/${id}/photos`, json("POST", { ids, keep })),
+  /** Sort des photos de leurs groupes validés, vers la zone d'attente ; `addToGroup` et `createGroup` les reposent. */
+  putWaiting: (ids: string[]) => call<{ waiting: string[] }>(`${base}/waiting`, json("POST", { ids })),
   reorder: (id: string, ids: string[]) => call<Group>(`${base}/groups/${id}/order`, json("PUT", { ids })),
   exportPreview: (groups?: string[]) =>
     call<ExportPreview>(`${base}/execute/preview${groups?.length ? `?${groups.map((g) => `group=${encodeURIComponent(g)}`).join("&")}` : ""}`),

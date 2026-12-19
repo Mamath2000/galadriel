@@ -3,17 +3,22 @@ import { fmt, photos as nPhotos } from "../library/api";
 import { href } from "../router";
 import { atelier, groupLine, isDone, missingText, type AtelierPhoto, type Group, type LotSummary, type RunStatus } from "./api";
 import "./atelier.css";
+import { useDrag } from "./drag";
 import { ExportDialog, RunReport } from "./Export";
 import { GroupEdit } from "./GroupEdit";
 import { TileImage } from "./Mosaic";
 import { ResetDialog } from "./ResetDialog";
 import { Steps } from "./Steps";
+import { Tray } from "./Tray";
 
 const SHOWN = 12; // photos d'une carte repliée
+const NEW = "new"; // zones où déposer, avec les identifiants des groupes
+const TRAY = "tray";
 
 interface Data {
   photos: Map<string, AtelierPhoto>; // validées, de tous les lots
   groups: Group[];
+  waiting: string[]; // zone d'attente, dans l'ordre où on les a sorties
   lots: LotSummary[];
 }
 
@@ -25,7 +30,8 @@ const inPlace = (groups: Group[], shown: Group[] = []) => {
 };
 
 /** Atelier, étape 4 (homelab#490) : les groupes validés de tous les lots. Les modifier, les fusionner, en créer un avec des
- * photos choisies, puis exporter. On sélectionne des groupes (fusion, export) ou des photos, jamais les deux. */
+ * photos choisies, puis exporter. On sélectionne des groupes (fusion, export) ou des photos, jamais les deux. Une photo, ou
+ * toute la sélection, se glisse dans un autre groupe, un nouveau, ou la zone d'attente (homelab#491). */
 export function Groups({ onDone }: { onDone: () => void }) {
   const [data, setData] = useState<Data | null>(null);
   const [run, setRun] = useState<RunStatus | null>(null);
@@ -39,6 +45,7 @@ export function Groups({ onDone }: { onDone: () => void }) {
   const [keep, setKeep] = useState(true); // les photos déplacées gardent les valeurs de leur ancien groupe
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set()); // cartes dépliées
   const [editing, setEditing] = useState<string | null>(null);
+  const { drag, over, grab, zone } = useDrag();
   const [exporting, setExporting] = useState(false);
   const [resetting, setResetting] = useState<{ group: Group; busy: boolean; error: string | null } | null>(null);
 
@@ -48,7 +55,7 @@ export function Groups({ onDone }: { onDone: () => void }) {
     try {
       const [ph, pl, ls] = await Promise.all([atelier.photos("checked"), atelier.plan(), atelier.lots()]);
       if (n !== seq.current) return; // dépassée
-      setData((prev) => ({ photos: new Map(ph.photos.map((p) => [p.id, p])), groups: inPlace(pl.groups, prev?.groups), lots: ls.lots }));
+      setData((prev) => ({ photos: new Map(ph.photos.map((p) => [p.id, p])), groups: inPlace(pl.groups, prev?.groups), waiting: pl.waiting, lots: ls.lots }));
       if (pl.plan_error) setError(`plan.json illisible, à corriger à la main : ${pl.plan_error}`);
       setVersion((v) => v + 1);
     } catch (e) {
@@ -78,7 +85,9 @@ export function Groups({ onDone }: { onDone: () => void }) {
 
   const groups = useMemo(() => data?.groups.filter(isDone) ?? [], [data]);
   const chosen = groups.filter((g) => picked.has(g.id));
-  const sel = groups.flatMap((g) => g.photos.filter((x) => selected.has(x))); // dans l'ordre affiché
+  const tray = (data?.waiting ?? []).filter((x) => data!.photos.has(x));
+  const grouped = groups.flatMap((g) => g.photos.filter((x) => selected.has(x))); // dans l'ordre affiché
+  const sel = [...grouped, ...tray.filter((x) => selected.has(x))];
   const target = chosen.find((g) => g.id === into) ?? chosen[0];
   const scope = chosen.length ? chosen : groups;
   const ready = scope.filter((g) => !g.blocked.length).length;
@@ -104,11 +113,12 @@ export function Groups({ onDone }: { onDone: () => void }) {
     clear();
     setPicked(next);
   };
-  const pickPhoto = (g: Group, id: string, range: boolean) => {
+  /** `list` : les photos du même groupe, ou de la zone d'attente, pour une plage. */
+  const pickPhoto = (list: string[], id: string, range: boolean) => {
     const next = new Set(selected);
-    const from = range && anchor ? g.photos.indexOf(anchor) : -1;
-    const to = g.photos.indexOf(id);
-    if (from >= 0) for (const x of g.photos.slice(Math.min(from, to), Math.max(from, to) + 1)) next.add(x);
+    const from = range && anchor ? list.indexOf(anchor) : -1;
+    const to = list.indexOf(id);
+    if (from >= 0) for (const x of list.slice(Math.min(from, to), Math.max(from, to) + 1)) next.add(x);
     else if (!next.delete(id)) next.add(id);
     clear();
     setSelected(next);
@@ -127,7 +137,15 @@ export function Groups({ onDone }: { onDone: () => void }) {
     await reload();
     setBusy(false);
   };
-  const create = () => act(async () => setEditing((await atelier.createGroup({ photos: sel })).id)); // ouvert : à nommer
+  const create = (ids: string[]) => act(async () => setEditing((await atelier.createGroup({ photos: ids })).id)); // ouvert : à nommer
+  const addTo = (g: Group, ids: string[]) => {
+    const coming = ids.filter((x) => !g.photos.includes(x));
+    if (coming.length) void act(() => atelier.addToGroup(g.id, coming, keep));
+  };
+  const takeOut = (ids: string[]) => {
+    const leaving = ids.filter((x) => !tray.includes(x));
+    if (leaving.length) void act(() => atelier.putWaiting(leaving));
+  };
   const merge = () => target && act(() => atelier.mergeGroups(target.id, chosen.filter((g) => g !== target).map((g) => g.id), keep));
 
   const reset = async () => {
@@ -150,7 +168,40 @@ export function Groups({ onDone }: { onDone: () => void }) {
   const todo = data.lots.filter((l) => l.todo > 0);
   const lateHref = href(todo.length === 1 ? { name: "atelier-edit", id: todo[0].id } : { name: "atelier" });
   const exportLabel = ready || !aside ? `Exporter ${fmt(ready)} groupe${ready > 1 ? "s" : ""}…` : "Archiver les mises de côté…";
-  const movable = groups.filter((g) => !sel.length || !sel.every((x) => g.photos.includes(x)));
+  const movable = [...groups, ...empty].filter((g) => !sel.length || !sel.every((x) => g.photos.includes(x)));
+
+  const tile = (x: AtelierPhoto, list: string[]) => {
+    const on = selected.has(x.id);
+    const pick = (range: boolean) => pickPhoto(list, x.id, range);
+    return (
+      <div
+        key={x.id}
+        role="button"
+        tabIndex={0}
+        className={`at-tile${on ? " on" : ""}${drag.includes(x.id) ? " dragging" : ""}`}
+        aria-pressed={on}
+        aria-label={x.name}
+        title={x.name}
+        onClick={(e) => pick(e.shiftKey)}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" && e.key !== " ") return;
+          e.preventDefault();
+          pick(e.shiftKey);
+        }}
+        {...grab(frozen ? [] : on ? sel : [x.id])}
+      >
+        <TileImage photo={x} />
+        {(x.date || x.place || x.inherited) && <span className="at-owndot" title={x.date || x.place ? "A ses propres valeurs" : "Garde des valeurs de son ancien groupe"} />}
+        {on && <span className="at-tile-ok" aria-hidden="true">✓</span>}
+      </div>
+    );
+  };
+  const photosOf = (ids: string[]) => ids.map((x) => data.photos.get(x)).filter((p): p is AtelierPhoto => !!p);
+  const from = (p: AtelierPhoto) => {
+    const g = data.groups.find((x) => x.id === p.waiting?.group); // son nom a pu changer depuis
+    return g ? (g.label ?? g.name) : (p.waiting?.name ?? "");
+  };
+  const held = drag.length || sel.length;
 
   return (
     <>
@@ -176,8 +227,8 @@ export function Groups({ onDone }: { onDone: () => void }) {
           {error && <p className="error">{error}</p>}
           {run && <RunReport run={run} />}
           {empty.map((g) => (
-            <p key={g.id} className="at-inbox">
-              <span className="at-grow">Le groupe « {g.name} » n'a plus de photo.</span>
+            <p key={g.id} className={`at-inbox at-gempty${over === g.id ? " drop" : ""}`} {...zone(g.id, (ids) => addTo(g, ids), !frozen)}>
+              <span className="at-grow">Le groupe « {g.name} » n'a plus de photo : glissez-en ici, ou supprimez-le.</span>
               <button className="btn small" disabled={frozen} onClick={() => act(() => atelier.deleteGroup(g.id))}>Supprimer</button>
             </p>
           ))}
@@ -191,14 +242,15 @@ export function Groups({ onDone }: { onDone: () => void }) {
               <Card
                 key={g.id}
                 group={g}
-                photos={g.photos.map((x) => data.photos.get(x)).filter((p): p is AtelierPhoto => !!p)}
+                photos={photosOf(g.photos)}
                 picked={picked.has(g.id)}
-                selected={selected}
+                tile={(x) => tile(x, g.photos)}
+                over={over === g.id}
+                drop={zone(g.id, (ids) => addTo(g, ids), !frozen)}
                 open={open.has(g.id)}
                 frozen={frozen}
                 editing={editing === g.id}
                 onPick={() => pickGroup(g)}
-                onPhoto={(id, range) => pickPhoto(g, id, range)}
                 onOpen={() => setOpen((s) => new Set(s.has(g.id) ? [...s].filter((x) => x !== g.id) : [...s, g.id]))}
                 onEdit={() => setEditing(g.id)}
               >
@@ -215,64 +267,65 @@ export function Groups({ onDone }: { onDone: () => void }) {
                 />
               </Card>
             ))}
-            {groups.length > 0 && (
-              <button className="at-newzone" disabled={!sel.length || frozen} onClick={create}>
+            {(groups.length > 0 || tray.length > 0) && (
+              <button className={`at-newzone${over === NEW ? " drop" : ""}`} disabled={!held || frozen} onClick={() => create(sel)} {...zone(NEW, create, !frozen)}>
                 <span className="at-newzone-title">+ Nouveau groupe</span>
-                <span className="at-meta">{sel.length ? `Grouper ${sel.length > 1 ? `les ${fmt(sel.length)} photos sélectionnées` : "la photo sélectionnée"}` : "Sélectionnez d'abord des photos"}</span>
+                <span className="at-meta">
+                  {drag.length
+                    ? `Déposer ici ${drag.length > 1 ? `les ${fmt(drag.length)} photos` : "la photo"}`
+                    : sel.length
+                      ? `Grouper ${sel.length > 1 ? `les ${fmt(sel.length)} photos sélectionnées` : "la photo sélectionnée"}`
+                      : "Glissez des photos ici, ou sélectionnez-les d'abord"}
+                </span>
               </button>
             )}
           </div>
         </main>
 
-        {(chosen.length > 0 || sel.length > 0) && (
-          <footer className="at-mfoot at-gfoot">
-            <strong>
-              {chosen.length ? (chosen.length > 1 ? `${fmt(chosen.length)} groupes sélectionnés` : "1 groupe sélectionné") : sel.length > 1 ? `${fmt(sel.length)} photos sélectionnées` : "1 photo sélectionnée"}
-            </strong>
-            {chosen.length > 1 && target && (
-              <>
-                <label className="at-row at-meta">
-                  Fusionner dans
-                  <select className="at-input at-sort-move" value={target.id} disabled={frozen} onChange={(e) => setInto(e.target.value)}>
-                    {chosen.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-                  </select>
-                </label>
-                <button className="btn small primary" disabled={frozen} onClick={merge}>Fusionner</button>
-                <span className="at-meta">Le nom, la date, le lieu, les tags et les options de ce groupe sont gardés.</span>
-              </>
-            )}
-            {sel.length > 0 && (
-              <>
-                <button className="btn small primary" disabled={frozen} onClick={create}>Nouveau groupe</button>
-                {movable.length > 0 && (
-                  <select className="at-input at-sort-move" aria-label="Déplacer la sélection vers un groupe" value="" disabled={frozen} onChange={(e) => act(() => atelier.addToGroup(e.target.value, sel, keep))}>
-                    <option value="">Déplacer vers…</option>
-                    {movable.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-                  </select>
-                )}
-              </>
-            )}
-            {(chosen.length > 1 || (sel.length > 0 && movable.length > 0)) && (
-              <div className="seg at-seg" role="radiogroup" aria-label={chosen.length ? "Date, lieu et tags des photos fusionnées" : "Date, lieu et tags des photos déplacées"}>
-                <label className={keep ? "on" : ""} title="Elles gardent la date, le lieu et les tags de leur groupe actuel">
-                  <input type="radio" name="keep" checked={keep} onChange={() => setKeep(true)} />
-                  Garder leurs propriétés
-                </label>
-                <label className={!keep ? "on" : ""} title="Elles prennent la date, le lieu et les tags du groupe d'arrivée, sauf ce qui est saisi sur elles">
-                  <input type="radio" name="keep" checked={!keep} onChange={() => setKeep(false)} />
-                  Prendre celles du groupe
-                </label>
-              </div>
-            )}
-            <div className="at-grow" />
-            <button className="btn small" onClick={clear}>Désélectionner</button>
-          </footer>
-        )}
+        <div className="at-gbottom">
+          {(chosen.length > 0 || sel.length > 0) && (
+            <footer className="at-mfoot at-gfoot">
+              <strong>
+                {chosen.length ? (chosen.length > 1 ? `${fmt(chosen.length)} groupes sélectionnés` : "1 groupe sélectionné") : sel.length > 1 ? `${fmt(sel.length)} photos sélectionnées` : "1 photo sélectionnée"}
+              </strong>
+              {chosen.length > 1 && target && (
+                <>
+                  <label className="at-row at-meta">
+                    Fusionner dans
+                    <select className="at-input at-sort-move" value={target.id} disabled={frozen} onChange={(e) => setInto(e.target.value)}>
+                      {chosen.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+                    </select>
+                  </label>
+                  <button className="btn small primary" disabled={frozen} onClick={merge}>Fusionner</button>
+                  <span className="at-meta">Le nom, la date, le lieu, les tags et les options de ce groupe sont gardés.</span>
+                </>
+              )}
+              {sel.length > 0 && (
+                <>
+                  <button className="btn small primary" disabled={frozen} onClick={() => create(sel)}>Nouveau groupe</button>
+                  {movable.length > 0 && (
+                    <select className="at-input at-sort-move" aria-label="Déplacer la sélection vers un groupe" value="" disabled={frozen} onChange={(e) => addTo(movable.find((g) => g.id === e.target.value)!, sel)}>
+                      <option value="">Déplacer vers…</option>
+                      {movable.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+                    </select>
+                  )}
+                  {grouped.length > 0 && <button className="btn small" disabled={frozen} title="Vers la zone d'attente" onClick={() => takeOut(grouped)}>Sortir du groupe</button>}
+                </>
+              )}
+              <div className="at-grow" />
+              <button className="btn small" onClick={clear}>Désélectionner</button>
+            </footer>
+          )}
+          {(groups.length > 0 || tray.length > 0) && (
+            <Tray photos={photosOf(tray)} from={from} tile={(x) => tile(x, tray)} drop={zone(TRAY, takeOut, !frozen)} over={over === TRAY} keep={keep} onKeep={setKeep} />
+          )}
+        </div>
       </div>
 
       {exporting && (
         <ExportDialog
           scope={scope}
+          waiting={tray.length}
           photoOf={(id) => data.photos.get(id)}
           onClose={() => setExporting(false)}
           onFix={(g) => {
@@ -303,17 +356,18 @@ export function Groups({ onDone }: { onDone: () => void }) {
   );
 }
 
-/** Un groupe validé : ses valeurs (ou leur saisie, `children`), puis ses photos, à sélectionner. */
+/** Un groupe validé : ses valeurs (ou leur saisie, `children`), puis ses photos, à sélectionner ou à glisser. */
 function Card(p: {
   group: Group;
   photos: AtelierPhoto[];
   picked: boolean;
-  selected: ReadonlySet<string>;
+  tile: (photo: AtelierPhoto) => React.ReactNode;
+  over: boolean; // on y glisse des photos
+  drop: React.HTMLAttributes<HTMLElement>;
   open: boolean;
   frozen: boolean;
   editing: boolean;
   onPick: () => void;
-  onPhoto: (id: string, range: boolean) => void;
   onOpen: () => void;
   onEdit: () => void;
   children: React.ReactNode;
@@ -329,7 +383,7 @@ function Card(p: {
   const lots = [...new Set(p.photos.map((x) => x.lot_name))];
   const shown = p.open || p.photos.length <= SHOWN ? p.photos : p.photos.slice(0, SHOWN - 1);
   return (
-    <section ref={box} className={`at-gvalid${p.picked ? " on" : ""}`} aria-label={g.name}>
+    <section ref={box} className={`at-gvalid${p.picked ? " on" : ""}${p.over ? " drop" : ""}`} aria-label={g.name} {...p.drop}>
       {p.editing ? (
         p.children
       ) : (
@@ -351,20 +405,7 @@ function Card(p: {
         </div>
       )}
       <div className="at-gphotos">
-        {shown.map((x) => (
-          <button
-            key={x.id}
-            className={`at-tile${p.selected.has(x.id) ? " on" : ""}`}
-            aria-pressed={p.selected.has(x.id)}
-            aria-label={x.name}
-            title={x.name}
-            onClick={(e) => p.onPhoto(x.id, e.shiftKey)}
-          >
-            <TileImage photo={x} />
-            {(x.date || x.place || x.inherited) && <span className="at-owndot" title={x.date || x.place ? "A ses propres valeurs" : "Garde des valeurs de son ancien groupe"} />}
-            {p.selected.has(x.id) && <span className="at-tile-ok" aria-hidden="true">✓</span>}
-          </button>
-        ))}
+        {shown.map(p.tile)}
         {p.photos.length > SHOWN && (
           <button className="btn at-gmore" aria-expanded={p.open} onClick={p.onOpen}>{p.open ? "Replier" : `+ ${fmt(p.photos.length - shown.length)}`}</button>
         )}

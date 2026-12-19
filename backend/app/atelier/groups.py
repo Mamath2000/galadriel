@@ -1,6 +1,7 @@
 """Groupes de l'atelier : date partielle, options de retouche, chemin dans la bibliothèque, plan.
 
-**On groupe avant de retoucher** (homelab#485) : une photo de l'atelier est toujours dans un groupe ou mise de côté.
+**On groupe avant de retoucher** (homelab#485) : une photo de l'atelier est toujours dans un groupe, mise de côté, ou en
+zone d'attente entre deux groupes validés (`Plan.waiting`, homelab#491).
 Chaque lot a un groupe de départ (`Group.start`) où vont les photos sans autre groupe (`Plan.settle`) ; il porte le nom
 du lot tant qu'on ne lui en donne pas un, et disparaît une fois vide. Nom et date sont facultatifs jusqu'à l'export.
 
@@ -253,15 +254,33 @@ class Group(BaseModel):
         return f"{self.name} - {rank:0{width}d}{ext}"
 
 
+class Waiting(BaseModel):
+    """Photo validée sortie de son groupe, à reposer dans un autre (homelab#491). `source` : ce groupe tel qu'elle l'a
+    quitté, sans ses photos. Le JSON de la photo ne change qu'en la reposant, comme si elle venait droit de ce groupe ;
+    reposée dans le même, elle n'a pas changé."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    photo: str
+    source: Group
+
+    @field_validator("photo")
+    @classmethod
+    def _check_photo(cls, v: str) -> str:
+        return check_photo_key(v)
+
+
 class Plan(BaseModel):
     """`plan.json` : les groupes, communs à tous les lots (une photo appartient à un groupe au plus), et l'ordre des
     photos de chaque lot choisi à l'étape Trier (`lots` : lot → noms de base ; les photos absentes de la liste
-    viennent après, par nom). `presets` : dernier préréglage choisi dans chaque lot."""
+    viennent après, par nom). `waiting` : zone d'attente, photos validées hors de tout groupe. `presets` : dernier
+    préréglage choisi dans chaque lot."""
 
     model_config = ConfigDict(extra="forbid")
 
     version: int = PLAN_VERSION
     groups: list[Group] = []
+    waiting: list[Waiting] = []
     lots: dict[str, list[str]] = {}
     presets: dict[str, str] = {}
     # Plan figé (`freeze`, homelab#479) : groupe de chaque photo et rang dans son lot, calculés une fois.
@@ -349,12 +368,16 @@ class Plan(BaseModel):
                 owner[key] = g.id
             # Seulement si la date est saisie : une date héritée change avec la première photo, le conflit est alors
             # vérifié à l'export. Insensible à la casse : la bibliothèque peut être servie par un système de fichiers
-            # qui l'ignore.
-            if g.complete:
+            # qui l'ignore. Un groupe vide n'exporte rien : il ne gêne pas (homelab#491).
+            if g.complete and g.photos:
                 p = g.path.as_posix().casefold()
                 if p in paths:
                     raise ValueError(f"deux groupes pour le même dossier : {g.path.as_posix()}")
                 paths.add(p)
+        for w in self.waiting:
+            if w.photo in owner:
+                raise ValueError(f"photo en attente et dans un groupe, ou deux fois en attente : {w.photo}")
+            owner[w.photo] = ""
         return self
 
     def group(self, group_id: str) -> Group | None:
@@ -376,6 +399,7 @@ class Plan(BaseModel):
         for g in self.groups:
             if key in g.photos:
                 g.photos.remove(key)
+        self.waiting[:] = [w for w in self.waiting if w.photo != key]
         if stem in self.lots.get(lot, []):
             self.lots[lot].remove(stem)
             if not self.lots[lot]:
@@ -387,18 +411,27 @@ class Plan(BaseModel):
             return self._owners.get(key)
         return next((g for g in self.groups if key in g.photos), None)
 
+    def source_of(self, key: str) -> Group | None:
+        """Groupe d'une photo, ou celui qu'elle a quitté si elle est en attente : d'où viennent ses valeurs."""
+        return self.group_of(key) or next((w.source for w in self.waiting if w.photo == key), None)
+
+    def is_waiting(self, key: str) -> bool:
+        return any(w.photo == key for w in self.waiting)
+
     # --- groupe de départ (homelab#485) ---
     def is_settled(self, kept: dict[str, list[str]]) -> bool:
         """Vrai si `settle` n'aurait rien à changer. `kept` : photos non écartées de chaque lot (noms de base)."""
-        if any(self.group_of(f"{lot}/{s}") is None for lot, stems in kept.items() for s in stems):
+        waiting = {w.photo for w in self.waiting}
+        keys = (f"{lot}/{s}" for lot, stems in kept.items() for s in stems)
+        if any(k not in waiting and self.group_of(k) is None for k in keys):
             return False
         return not any(self._stale(g, kept) or _unnumbered(g) for g in self.groups)
 
     def settle(self, kept: dict[str, list[str]]) -> None:
-        """Toute photo non écartée a un groupe : celles qui n'en ont pas (arrivées, reprises, retirées d'un groupe)
-        vont au groupe de départ de leur lot, à leur place dans l'ordre du lot. Un groupe de départ vide disparaît ; un
-        groupe sans nom reçoit son numéro."""
-        owned = {key for g in self.groups for key in g.photos}
+        """Toute photo non écartée ni en attente a un groupe : celles qui n'en ont pas (arrivées, reprises, retirées
+        d'un groupe) vont au groupe de départ de leur lot, à leur place dans l'ordre du lot. Un groupe de départ vide
+        disparaît ; un groupe sans nom reçoit son numéro."""
+        owned = {key for g in self.groups for key in g.photos} | {w.photo for w in self.waiting}
         for lot, stems in kept.items():
             orphans = [s for s in self.ordered(lot, stems) if f"{lot}/{s}" not in owned]
             if orphans:

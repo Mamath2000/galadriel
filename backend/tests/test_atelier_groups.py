@@ -211,7 +211,8 @@ def test_an_inherited_date_can_block_two_groups_for_the_same_folder(paths, clien
     g1 = create(client, label="Noël", photos=ids(A, "a"))
     g2 = create(client, label="noël", photos=ids(A, "b"))
     validate(client, lot_id(A))
-    assert "même dossier" in g2["blocked"][0] and client.get("/api/atelier/execute/preview").json()["ready"] == []
+    assert f"(lot {A}) vise le même dossier" in g2["blocked"][0]
+    assert client.get("/api/atelier/execute/preview").json()["ready"] == []
     client.patch(f"/api/atelier/groups/{g2['id']}", json={"label": "Réveillon"})
     assert sorted(client.get("/api/atelier/execute/preview").json()["ready"]) == sorted([g1["id"], g2["id"]])
 
@@ -749,3 +750,149 @@ def test_cancelling_the_retouch_of_merged_groups_splits_them_by_lot(paths, clien
     (split,) = lot(client, B)["groups"]
     assert split["photos"] == ids(B, "x") and split["options"] is None and split["unchecked"] == 1
     assert [t["name"] for t in split["tags"]] == ["été"] and split["name"].startswith("Groupe ")
+
+
+# --- zone d'attente (homelab#491) -------------------------------------------------------------------------------------
+
+
+def wait_(client, photo_ids):
+    return client.post("/api/atelier/waiting", json={"ids": photo_ids})
+
+
+def waiting(client):
+    return client.get("/api/atelier/plan").json()["waiting"]
+
+
+def test_photos_wait_outside_any_group(paths, client):
+    put(paths, A, "a", "b", "c", "d")
+    g = done(client, "ab", "scans", label="Noël", date="1987", place="Bourges", tags=[{"name": "fête"}])
+    assert wait_(client, ids(A, "b")).json() == {"waiting": ids(A, "b")}
+    assert wait_(client, ids(A, "ba")).json() == {"waiting": ids(A, "ba")}  # déjà en attente : y reste
+    body = groups(client)
+    assert body[g["name"]]["photos"] == [] and A in body  # nommé : il reste, vide ; rien au groupe de départ
+    assert body[A]["photos"] == ids(A, "cd")
+    b = photo(client, f"{A}/b")
+    assert b["group"] is None and b["waiting"] == {"group": g["id"], "name": g["name"]} and b["kind"] == "scans"
+    assert (b["values"]["date"], b["values"]["place"]) == ("1987-xx-xx", "Bourges")
+    # Relu sur le disque, et inchangé dans le JSON de la photo.
+    assert [w.photo for w in Atelier(paths.atelier).read_plan().waiting] == [f"{A}/b", f"{A}/a"]
+    assert stored(paths, f"{A}/b")["state"] == "checked" and not stored(paths, f"{A}/b").get("exif")
+    # Reposées dans un nouveau groupe : il reprend les options de l'ancien, il est validé.
+    new = create(client, photos=ids(A, "ab"))
+    assert new["started"] and new["unchecked"] == 0 and new["options"] == g["options"] and waiting(client) == []
+
+
+def test_only_validated_photos_wait(paths, client):
+    put(paths, A, "a", "b", "c", "d", "e")
+    busy = create(client, photos=ids(A, "ab"))
+    begin(client, busy)
+    client.patch(f"/api/atelier/photos/{pid(f'{A}/a')}", json={"state": "checked"})
+    ok = done(client, "cd", label="Plage", date="1990")
+    client.patch(f"/api/atelier/photos/{pid(f'{A}/d')}", json={"state": "discarded"})
+    for bad in (ids(A, "a"), ids(A, "e"), ids(A, "d"), ids(A, "ce")):  # en retouche, à trier, mise de côté, mélange
+        assert wait_(client, bad).status_code == 409, bad
+    assert wait_(client, ["0" * 16]).status_code == 404
+    assert waiting(client) == [] and groups(client)[ok["name"]]["photos"] == ids(A, "c")
+    assert wait_(client, ids(A, "c")).status_code == 200
+    # Elles ne se reposent pas dans un groupe à retoucher, et ne se remettent pas à vérifier.
+    for g in (busy, groups(client)[A]):
+        assert add(client, g, ids(A, "c")).status_code == 409
+    r = client.patch(f"/api/atelier/photos/{pid(f'{A}/c')}", json={"state": "todo"})
+    assert r.status_code == 409 and "en attente" in r.json()["detail"]
+    assert waiting(client) == ids(A, "c")
+    # Une photo reposée dans le groupe qu'on avait vidé.
+    assert add(client, ok, ids(A, "c")).json()["unchecked"] == 0 and waiting(client) == []
+
+
+@needs_exiftool
+@pytest.mark.parametrize("keep", [True, False])
+@pytest.mark.parametrize("preset", ["phone", "scans"])
+def test_waiting_changes_nothing_to_a_move(paths, client, keep, preset):
+    """Passer par la zone d'attente donne le même résultat qu'un déplacement direct ; revenir, le même qu'avant."""
+    phone_jpeg(paths.atelier / A / "a.jpg", "2026:11:20 10:15:00")
+    phone_jpeg(paths.atelier / A / "b.jpg", "2026:11:20 10:15:00")
+    put(paths, A, "c", "x", "y")
+    source = done(client, "xabc", preset, label="Noël", date="1987", place="Bourges")
+    if preset == "phone":
+        options = {**source["options"], "write_date": True, "gps": "replace"}
+        client.patch(f"/api/atelier/groups/{source['id']}", json={"options": options})
+    target = done(client, "y", "phone", label="Plage", date="1990", place="Royan")
+    before = stored(paths, f"{A}/c")
+    wait_(client, ids(A, "bc"))
+    add(client, source, ids(A, "c"))
+    assert stored(paths, f"{A}/c") == before
+    assert photo(client, f"{A}/c")["values"]["date"] == "1987-xx-xx"
+    add(client, target, ids(A, "a"), keep=keep)
+    add(client, target, ids(A, "b"), keep=keep)
+    assert stored(paths, f"{A}/a") == stored(paths, f"{A}/b")
+    assert photo(client, f"{A}/a")["values"] == photo(client, f"{A}/b")["values"]
+    assert photo(client, f"{A}/b")["values"]["place"] == ("Bourges" if keep else "Royan")
+
+
+def test_a_photo_keeps_its_exif_option_when_its_group_was_retouched_again(paths, client):
+    put(paths, A, "a", "b")
+    g = done(client, "ab", "scans", label="Noël", date="1987")
+    wait_(client, ids(A, "b"))
+    client.post(f"/api/atelier/groups/{g['id']}/reset")
+    assert add(client, g, ids(A, "b")).status_code == 409  # à retoucher de nouveau
+    begin(client, g, PRESETS["phone"].model_dump())
+    client.post(f"/api/atelier/groups/{g['id']}/check")
+    assert add(client, g, ids(A, "b")).status_code == 200
+    assert photo(client, f"{A}/b")["kind"] == "scans" and photo(client, f"{A}/a")["kind"] == "phone"
+
+
+def test_a_waiting_photo_put_aside_keeps_its_values(paths, client):
+    put(paths, A, "a", "b", "c")
+    done(client, "abc", "scans", label="Noël", date="1987", place="Bourges")
+    wait_(client, ids(A, "abc"))
+    client.patch(f"/api/atelier/photos/{pid(f'{A}/a')}", json={"state": "discarded"})
+    client.post("/api/atelier/photos/discard", json={"ids": ids(A, "b")})
+    assert waiting(client) == ids(A, "c")
+    for n in "ab":
+        data = stored(paths, f"{A}/{n}")
+        assert data["exif"] == "erase" and data["inherited"]["place"] == "Bourges"
+
+
+def test_a_waiting_photo_no_longer_validated_goes_back_to_the_start_group(paths, client):
+    """JSON modifié ou fichier retiré à la main : elle serait sinon introuvable à l'écran."""
+    put(paths, A, "a", "b")
+    done(client, "ab", label="Noël", date="1987")
+    wait_(client, ids(A, "ab"))
+    (paths.atelier / A / "a.json").unlink()
+    (paths.atelier / A / "b.jpg").unlink()
+    (paths.atelier / A / "b.json").unlink()
+    assert waiting(client) == [] and groups(client)[A]["photos"] == ids(A, "a")
+
+
+@needs_exiftool
+def test_waiting_photos_are_not_exported(paths, client):
+    put(paths, A, "a", "b", "c")
+    done(client, "abc", "scans", label="Noël", date="1987")
+    wait_(client, ids(A, "b"))
+    client.post("/api/atelier/photos/discard", json={"ids": ids(A, "c")})
+    run(client)
+    assert len(list(paths.library.rglob("*.jpg"))) == 1
+    assert (paths.atelier / A / "b.jpg").exists() and not (paths.atelier / A / "a.jpg").exists()
+    assert waiting(client) == ids(A, "b")  # son groupe, exporté, n'existe plus
+    new = create(client, photos=ids(A, "b"), label="Suite", date="1987")
+    assert new["options"]["exif"] == "erase" and not new["blocked"]
+
+
+def test_archiving_a_lot_empties_its_waiting_photos(paths, client):
+    put(paths, A, "a", "b")
+    done(client, "ab", label="Noël", date="1987")
+    wait_(client, ids(A, "a"))
+    assert client.post(f"/api/atelier/lots/{lot_id(A)}/archive").status_code == 200
+    assert Atelier(paths.atelier).read_plan().waiting == []
+
+
+@needs_exiftool
+def test_an_emptied_group_does_not_block_its_folder(paths, client):
+    put(paths, A, "a", "b")
+    old = done(client, "ab", "scans", label="Ninette", date="1984-11")
+    wait_(client, ids(A, "ab"))
+    new = create(client, photos=ids(A, "ab"), label="Ninette")  # date gardée par ses photos, donc même dossier
+    assert new["path"] == old["path"] and new["blocked"] == []
+    run(client)  # la date héritée est inscrite dans le plan au début de l'export
+    assert len(list((paths.library / old["path"]).glob("*.jpg"))) == 2
+    assert client.get("/api/atelier/execute").json()["status"]["warnings"] == []

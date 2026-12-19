@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
+import { photos as nPhotos } from "../library/api";
+import { href } from "../router";
 import { atelier, photoTransform, STATE_LABEL, type AtelierPhoto, type Group } from "./api";
 
 const LOT_KEY = "galadriel.atelier.lot";
@@ -83,6 +85,15 @@ export function TileImage({ photo }: { photo: AtelierPhoto }) {
       className={photo.rotate % 180 ? "turned" : undefined}
       style={{ transform: photoTransform(photo), filter: photo.bw ? "grayscale(1)" : undefined }}
     />
+  );
+}
+
+/** Photos du lot en zone d'attente (homelab#491) : hors de tout groupe, elles ne se voient que dans Groupes. */
+export function WaitingNote({ n }: { n: number }) {
+  return (
+    <>
+      {nPhotos(n)} de ce lot en zone d'attente, à reposer dans un groupe : <a className="at-link" href={href({ name: "atelier-group" })}>Groupes</a>
+    </>
   );
 }
 

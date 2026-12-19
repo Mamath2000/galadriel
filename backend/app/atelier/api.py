@@ -28,7 +28,7 @@ from ..images import DETECT_MODES, RAW_EXTS, detect_corners, rotate_image, warp_
 from ..metadata import exiftool_available
 from .execute import Busy, PlanRun, Prepared, blockers, is_ready, next_rank
 from .files import CropRatio, InvalidFile, PhotoEntry, PhotoFile, PhotoState, PhotoTag, Source, normalize_raw
-from .groups import Geo, Group, PartialDate, Plan, RetouchOptions
+from .groups import Geo, Group, PartialDate, Plan, RetouchOptions, Waiting
 from .inbox import Inbox, lot_id, raw_pairs
 from .jobs import Job, Jobs
 from .previews import Previews, sneak_peek
@@ -168,6 +168,7 @@ def _values_out(v: Values, shot: Shot | None) -> dict:
 def _photo_out(e: PhotoEntry, plan: Plan, rank: int, dates: dict[str, GroupDate], shot: Shot | None = None) -> dict:
     """`dates` : date effective des groupes (`values.group_dates`) ; `shot` : seulement si l'EXIF est gardé."""
     g = plan.group_of(e.key)
+    left = None if g else plan.source_of(e.key)  # en attente : le groupe quitté
     d = e.data
     old = d.inherited
     return {
@@ -201,7 +202,8 @@ def _photo_out(e: PhotoEntry, plan: Plan, rank: int, dates: dict[str, GroupDate]
         "inherited": {"date": _date(old.date), "place": old.place, "geo": _geo(old.geo), "tags": _tags(old.tags)}
         if old
         else None,  # gardé de l'ancien groupe : prime sur le groupe, pas sur les saisies de la photo
-        "values": _values_out(values_of(d, g, dates[g.id].date if g else None), shot),
+        "values": _values_out(values_of(d, g or left, dates[g.id].date if g else None), shot),
+        "waiting": {"group": left.id, "name": left.name} if left else None,  # en zone d'attente (homelab#491)
         "group": {
             "id": g.id,
             "name": g.dated(dates[g.id].date).name,
@@ -219,7 +221,7 @@ def _photo_out(e: PhotoEntry, plan: Plan, rank: int, dates: dict[str, GroupDate]
 
 def _lot_out(name: str, photos: list[PhotoEntry], plan: Plan) -> dict:
     states = Counter(p.data.state for p in photos)
-    start = [p for p in photos if (g := plan.group_of(p.key)) is None or g.start]  # pas encore dans un autre groupe
+    start = [p for p in photos if (g := plan.source_of(p.key)) is None or g.start]  # pas encore dans un autre groupe
     return {
         "id": lot_id(name),
         "name": name,
@@ -597,8 +599,10 @@ def create_router(
             p, error = plan()
             if error and ({"date", "place"} & update.keys() or update.get("state") == PhotoState.DISCARDED):
                 raise HTTPException(409, f"plan.json illisible, à corriger à la main : {error}")
-            group, was = p.group_of(e.key), e.data.state
+            group, was = p.source_of(e.key), e.data.state
             data = PhotoFile.model_validate({**e.data.model_dump(), **update})
+            if data.state == PhotoState.TODO and p.is_waiting(e.key):
+                raise HTTPException(409, "photo en attente : reposez-la d'abord dans un groupe")
             data = without_group_values(data, group, exif_mode(p, e))
             if group and data.state == PhotoState.DISCARDED:
                 data = moved(data, group, None)
@@ -627,7 +631,7 @@ def create_router(
         def fn(pl: Plan) -> None:
             for e in photos:
                 data = e.data.model_copy(update={"state": PhotoState.DISCARDED})
-                if g := pl.group_of(e.key):
+                if g := pl.source_of(e.key):
                     data = moved(data, g, None)
                 atelier.write_photo(e.key, data)
             for e in photos:
@@ -767,7 +771,8 @@ def create_router(
 
     def check_move(pl: Plan, target: Group, photos: list[PhotoEntry], index: dict[str, PhotoEntry]) -> None:
         """Verrou de la retouche (homelab#490), 409 : une fois commencée, les photos ne quittent leur groupe, ou n'en
-        rejoignent un autre, qu'entre groupes validés. Un groupe vide prend l'état de ce qu'on y met."""
+        rejoignent un autre, qu'entre groupes validés. Un groupe vide prend l'état de ce qu'on y met. Les photos en
+        attente comptent comme celles d'un groupe validé (homelab#491)."""
         coming = [e for e in photos if e.key not in target.photos]
         around = {g.id: g for e in coming if (g := pl.group_of(e.key))}
         if target.photos:
@@ -780,6 +785,10 @@ def create_router(
                 raise HTTPException(
                     409, f"« {done.name} » est validé : il n'échange des photos qu'avec d'autres groupes validés"
                 )
+        if any(pl.is_waiting(e.key) for e in coming) and (
+            "open" in stages.values() or any(e.data.state != PhotoState.CHECKED for e in coming)
+        ):
+            raise HTTPException(409, "les photos en attente ne vont que dans un groupe validé, ou dans un nouveau")
 
     def move(pl: Plan, target: Group, photos: list[PhotoEntry], keep: bool) -> None:
         """Met des photos à la fin du groupe, dans l'ordre donné ; celles qui y sont déjà gardent leur place, celles qui
@@ -788,7 +797,13 @@ def create_router(
         saisi disparaît."""
         here = set(target.photos)
         photos = [e for e in photos if e.key not in here]
-        sources = {e.key: pl.group_of(e.key) for e in photos}
+        if photos and not target.photos and target.complete:  # vérifié avant d'écrire la moindre photo
+            path = target.path.as_posix().casefold()
+            if any(
+                g.photos and g.complete and g.path.as_posix().casefold() == path for g in pl.groups if g is not target
+            ):
+                raise HTTPException(409, f"un autre groupe s'appelle déjà « {target.name} » : mettez-y ces photos")
+        sources = {e.key: pl.source_of(e.key) for e in photos}
         if target.options is None:
             target.options = next((g.options for g in sources.values() if g and g.options), None)
         for e in photos:
@@ -797,14 +812,18 @@ def create_router(
                 data = data.model_copy(update={"state": PhotoState.TODO})
             if data != e.data:
                 atelier.write_photo(e.key, data)  # avant le plan : au pire, une photo garde ses valeurs sans bouger
-        keys = {e.key for e in photos}
-        for g in pl.groups:
-            if g is not target and keys.intersection(g.photos):
-                g.photos[:] = [k for k in g.photos if k not in keys]
+        take_out(pl, {e.key for e in photos}, target)
         target.photos += [e.key for e in photos]
-        left = {g.id for g in sources.values() if g}
-        pl.groups[:] = [g for g in pl.groups if g.photos or g is target or not (g.id in left and g.bare)]
         pl.lots_follow(target, stems_of(target))
+
+    def take_out(pl: Plan, keys: set[str], target: Group | None = None) -> None:
+        """Retire des photos de leurs groupes et de la zone d'attente ; un groupe ainsi vidé (sauf `target`) où rien n'a
+        été saisi disparaît."""
+        left = [g for g in pl.groups if g is not target and keys.intersection(g.photos)]
+        for g in left:
+            g.photos[:] = [k for k in g.photos if k not in keys]
+        pl.groups[:] = [g for g in pl.groups if g.photos or not g.bare or not any(g is x for x in left)]
+        pl.waiting[:] = [w for w in pl.waiting if w.photo not in keys]
 
     def stems_of(g: Group) -> dict[str, list[str]]:
         """Toutes les photos (noms de base) des lots du groupe, mises de côté comprises."""
@@ -820,7 +839,8 @@ def create_router(
         blocked = blockers(p, dates)
         out = [_group_out(g, index, library, dates[g.id], blocked[g.id]) for g in p.groups]
         out.sort(key=lambda g: (g["path"] is None, g["start"], g["name"].casefold()))
-        return _json({"groups": out, "plan_error": error})
+        waiting = [index[w.photo].id for w in p.waiting if w.photo in index]  # dans l'ordre où on les a sorties
+        return _json({"groups": out, "waiting": waiting, "plan_error": error})
 
     @r.get("/photos")
     def all_photos(state: PhotoState | None = None):
@@ -1052,6 +1072,29 @@ def create_router(
         p = change(fn)
         return group_out(gid, p, entries(p))
 
+    @r.post("/waiting")
+    def put_waiting(req: PhotoIds):
+        """Sort des photos de leurs groupes, validés, vers la zone d'attente (homelab#491) : ni exportées ni archivées,
+        jusqu'à ce qu'on les repose (`POST /groups`, `…/photos`). Toutes ou aucune ; `waiting` : la zone d'attente."""
+        index = entries()
+        photos = resolve(req.ids, index)
+
+        def fn(pl: Plan) -> None:
+            leaving = [(e, g) for e in photos if not pl.is_waiting(e.key) for g in [pl.group_of(e.key)]]
+            for e, g in leaving:
+                if g is None:
+                    raise HTTPException(409, f"{e.stem} est mise de côté : reprenez-la d'abord dans un groupe")
+            stages = {g.id: stage(g, index) for _, g in leaving}
+            if late := next((g for _, g in leaving if stages[g.id] != "done"), None):
+                raise HTTPException(409, f"« {late.name} » n'est pas validé : terminez d'abord sa retouche")
+            new = [Waiting(photo=e.key, source=g.model_copy(update={"photos": []})) for e, g in leaving]
+            take_out(pl, {e.key for e, _ in leaving})
+            pl.waiting += new
+
+        p = change(fn)
+        index = entries(p)
+        return {"waiting": [index[w.photo].id for w in p.waiting if w.photo in index]}
+
     @r.put("/groups/{gid}/order")
     def reorder(gid: str, req: PhotoIds):
         """Nouvel ordre : exactement les photos présentes du groupe ; les clés sans image restent à la fin. Leurs lots
@@ -1174,6 +1217,7 @@ def _file_date(e: PhotoEntry) -> datetime | None:
 
 def _remove(plan: Plan, key: str) -> None:
     """Sort une photo mise de côté de son groupe, qui disparaît s'il est vidé sans que rien n'y ait été saisi."""
+    plan.waiting[:] = [w for w in plan.waiting if w.photo != key]
     for g in plan.groups:
         if key in g.photos:
             g.photos.remove(key)

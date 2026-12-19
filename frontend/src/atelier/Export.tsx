@@ -8,6 +8,7 @@ import { TileImage } from "./Mosaic";
  * une année restent dans l'atelier. Les mises de côté des lots terminés partent à l'archive avec l'export. */
 export function ExportDialog(p: {
   scope: Group[];
+  waiting: number; // photos en zone d'attente
   photoOf: (id: string) => AtelierPhoto | undefined;
   onClose: () => void;
   onFix: (g: Group) => void;
@@ -82,6 +83,11 @@ export function ExportDialog(p: {
             );
           })}
         </div>
+        {p.waiting > 0 && (
+          <p className="at-warn">
+            {nPhotos(p.waiting)} en zone d'attente : {p.waiting > 1 ? "elles ne sont pas exportées et restent" : "elle n'est pas exportée et reste"} dans l'atelier.
+          </p>
+        )}
         {archived > 0 && (
           <p className="at-meta">
             Partent aussi à l'archive, sans être exportées : {nPhotos(archived).toLowerCase()} mises de côté (

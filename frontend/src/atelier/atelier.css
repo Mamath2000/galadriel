@@ -451,6 +451,7 @@ p.at-warn { margin: 0; }
 .at-gcards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 560px), 1fr)); gap: 18px; align-items: start; }
 .at-gvalid { padding: 16px; border-radius: 14px; border: 1px solid var(--line); background: var(--card); display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 .at-gvalid.on { border-color: var(--accent); }
+.at-gvalid { scroll-margin: 70px 0 220px; } /* la barre du haut et la zone d'attente restent par-dessus */
 .at-gvalid-head { display: flex; align-items: flex-start; gap: 12px; }
 .at-gvalid-head > input { width: 18px; height: 18px; margin: 5px 0 0; flex: none; accent-color: var(--accent); }
 .at-gvalid-head > .btn { flex: none; }
@@ -464,8 +465,21 @@ button.at-tile { padding: 0; border: 0; font: inherit; color: inherit; }
 .at-gphotos .at-tile img { object-fit: cover; }
 .at-owndot { position: absolute; left: 5px; top: 5px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 50%; background: #7cc4ff; border: 2px solid var(--card); }
 .at-gmore { width: 100%; height: auto; aspect-ratio: 1; padding: 0; justify-content: center; border-radius: 5px; font-size: 13px; }
+/* Zone d'attente (homelab#491), sous la barre de sélection : les deux restent en bas de l'écran. */
+.at-gbottom { position: sticky; bottom: 0; z-index: 2; margin-top: auto; min-width: 0; }
+.at-gbottom .at-mfoot { position: static; }
+.at-tray { padding: 12px 24px 14px; border-top: 2px dashed var(--line-3); background: var(--surface); display: flex; flex-direction: column; gap: 10px; }
+.at-tray.drop { border-top-color: var(--accent); border-top-style: solid; background: var(--accent-bg); }
+.at-tray-head { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; }
+.at-tray h2 { margin: 0; font-size: 14px; font-weight: 600; }
+.at-tray .at-seg label { height: 32px; }
+.at-tray-photos { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+.at-tray-photo { flex: none; width: 104px; display: flex; flex-direction: column; gap: 4px; }
+.at-tray-photo .at-tile { aspect-ratio: 3 / 2; border-radius: 5px; }
+.at-tray-photo .at-tile img { object-fit: cover; }
+.at-tray-photo .at-meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.at-gvalid.drop, .at-gempty.drop { border-color: var(--accent); background: var(--accent-bg); }
 .at-gfoot { border-top-color: #3a3322; background: #17150f; }
-.at-gfoot .at-seg label { flex: none; height: 32px; padding: 0 12px; white-space: nowrap; }
 .at-link { padding: 0; border: 0; background: none; font: inherit; color: var(--accent); text-decoration: underline; cursor: pointer; }
 .at-gedit { display: flex; flex-direction: column; gap: 14px; padding: 14px; border-radius: 12px; border: 1px solid #3a3322; background: #17150f; }
 .at-gedit-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 14px 18px; }

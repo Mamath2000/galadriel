@@ -85,7 +85,8 @@ def test_plan_rules():
     with pytest.raises(ValidationError, match="deux groupes"):
         Plan(groups=[group(photos=[a]), group(photos=[b])])
     with pytest.raises(ValidationError, match="même dossier"):
-        Plan(groups=[group(), group(label="VACANCES")])
+        Plan(groups=[group(photos=[a]), group(label="VACANCES", photos=[b])])
+    Plan(groups=[group(photos=[a]), group()])  # un groupe vide n'exporte rien (homelab#491)
     with pytest.raises(ValidationError, match="identifiant"):
         Plan(groups=[group(id="abcdef"), group(id="abcdef", label="Noël")])
     with pytest.raises(ValidationError, match="double"):

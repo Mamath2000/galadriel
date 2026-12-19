@@ -104,7 +104,7 @@ jamais par un chemin fourni par le client.
 | `GET /api/atelier/tags` | Tags utilisés dans l'atelier, avec leur nombre de photos |
 | `PUT /api/atelier/lots/{id}/order` | Ordre des photos du lot (`ids` : exactement toutes ses photos) ; `409` liste incomplète |
 
-| `GET /api/atelier/plan` | Groupes : `name` (provisoire sans label), `label`, `start` (groupe de départ d'un lot), `date` et `date_origin` (`group` saisie, `photo` ou `exif` héritée), `options`, `started` (retouche commencée), `path` (`null` sans nom ou sans date), `blocked` (ce qui empêche l'export), photos |
+| `GET /api/atelier/plan` | `waiting` (identifiants des photos en zone d'attente) et groupes : `name` (provisoire sans label), `label`, `start` (groupe de départ d'un lot), `date` et `date_origin` (`group` saisie, `photo` ou `exif` héritée), `options`, `started` (retouche commencée), `path` (`null` sans nom ou sans date), `blocked` (ce qui empêche l'export), photos |
 | `POST /api/atelier/groups` | Crée un groupe, tout est facultatif : `label`, `date`, `place`, `geo`, `tags`, `options`, `photos` (identifiants), `keep` |
 | `PATCH /api/atelier/groups/{id}` | Modifie les champs envoyés ; `date` ou `label` à `null` : date héritée, nom provisoire ; `409` si l'EXIF ou le cadre changent après le début de la retouche |
 | `POST /api/atelier/groups/{id}/start` | Commence la retouche : `options` (obligatoire), `preset` (`phone` ou `scans`, proposé ensuite aux autres groupes du lot), et `label`, `date`, `place`, `geo`, `tags` s'ils changent |
@@ -113,6 +113,7 @@ jamais par un chemin fourni par le client.
 | `POST /api/atelier/groups/{id}/reset` | Annule la retouche (voir [Écrans](#écrans)) ; un groupe par lot s'il en réunit plusieurs |
 | `DELETE /api/atelier/groups/{id}` | Ses photos reviennent au groupe de départ de leur lot ; `409` pour un groupe de départ |
 | `POST /api/atelier/groups/{id}/photos` | Ajoute des photos (`ids`), retirées de leur groupe, ou reprises si elles étaient mises de côté ; `keep` (vrai par défaut) : elles gardent les valeurs de l'ancien. `…/photos/remove` les renvoie au groupe de départ, `PUT …/order` règle leur ordre, repris dans celui du lot |
+| `POST /api/atelier/waiting` | Sort des photos (`ids`) de leurs groupes vers la zone d'attente ; toutes ou aucune, `409` si un groupe n'est pas validé. On les repose avec `POST …/groups` ou `…/groups/{id}/photos` ; la photo porte `waiting` (`group`, `name` : le groupe quitté) |
 
 - **Écarter** une photo la retire de son groupe ; la reprendre (`state: todo`) la remet au groupe de départ de son lot, l'ajouter à un groupe la reprend dans celui-ci. Une date ou un lieu égal à celui du groupe n'est pas répété dans le JSON.
 - Vignettes et aperçus sont générés à la demande et gardés dans `GALADRIEL_DATA/atelier-previews/` (régénérés quand
@@ -276,12 +277,20 @@ lieu, les tags, l'EXIF conservé ou effacé, et les photos ; un point bleu marqu
   un groupe par lot, pour redevenir modifiable dans Trier et grouper.
 - **Fusionner** : cocher des groupes, choisir celui qui reste. Il garde son nom, sa date, son lieu, ses tags et ses options ; les
   photos des autres viennent à la suite, chacune avec son option EXIF.
-- **Nouveau groupe** : sélectionner des photos (Maj + clic : une plage), dans un ou plusieurs groupes. **Déplacer vers…** les met
-  dans un groupe existant.
+- **Glisser** une photo, ou toute la sélection en partant d'une de ses photos (homelab#491) : sur un autre groupe (à la fin), sur
+  **Nouveau groupe** ou sur la **zone d'attente**. La sélection (Maj + clic : une plage), dans un ou plusieurs groupes, a aussi des
+  boutons : Nouveau groupe, Déplacer vers…, Sortir du groupe.
+- **Zone d'attente** (homelab#491), en bas de l'écran : des photos sorties de leur groupe, à reposer dans un autre ou dans un nouveau.
+  Chaque miniature rappelle le groupe quitté. Elles restent là tant qu'on ne les repose pas, même après avoir fermé la page, et
+  **ne sont ni exportées ni archivées** ; leur lot reste dans l'atelier. N'y vont que des photos de groupes validés, qui ne se
+  reposent que dans un groupe validé. Passer par là ne change rien : la photo arrive comme par un déplacement direct, et
+  reposée dans le groupe quitté, elle est comme avant (à la fin du groupe).
+- Un groupe nommé qu'on a vidé reste affiché : on peut y glisser des photos, ou le supprimer.
 - Les cartes sont rangées par date, puis par nom, à l'ouverture de l'écran. Elles ne changent plus de place ensuite : un groupe
   créé s'ajoute à la fin, ouvert pour être nommé, et un groupe renommé ou redaté reste où il est.
 - Pour une fusion ou un déplacement, les photos **gardent leurs propriétés** (date, lieu, tags de leur groupe), ou **prennent celles
-  du groupe** d'arrivée. Échap désélectionne.
+  du groupe** d'arrivée : le choix est dans la zone d'attente. Dans un nouveau groupe, elles les gardent toujours. Échap
+  désélectionne.
 - **Ordre** (`#/atelier/groupe/<id>`) : l'ordre des photos du groupe, par glisser-déposer ou Alt+← →, qui donne les numéros des
   fichiers ; aperçu de la photo choisie et lien pour la retoucher.
 
@@ -296,7 +305,7 @@ téléphone n'est jamais repris pour un scan : c'est le lieu du scan. Les lieux 
 
 **Exporter** se lance depuis Groupes : les groupes cochés, sinon tous. Une boîte de dialogue montre pour chacun le dossier, les numéros
 des fichiers et l'EXIF. Un groupe sans nom, sans année, ou qui vise le même dossier qu'un autre reste dans l'atelier : la
-raison est affichée, avec un bouton pour le compléter. Les mises de côté des lots qui n'ont plus rien à valider partent à
+raison est affichée, avec un bouton pour le compléter. Les photos en zone d'attente sont rappelées : elles restent aussi. Les mises de côté des lots qui n'ont plus rien à valider partent à
 l'archive avec l'export ; s'il ne reste qu'elles, le bouton les archive.
 
 L'exécution produit les JPEG dans `library/<YYYY>/<YYYY-MM-DD - Label>/`, efface l'EXIF d'origine,
@@ -308,7 +317,8 @@ groupe au début de son export : les photos qui restent dans l'atelier garderont
 
 ## Groupes
 
-On **groupe avant de retoucher** (homelab#485) : toute photo de l'atelier est dans un groupe ou mise de côté.
+On **groupe avant de retoucher** (homelab#485) : toute photo de l'atelier est dans un groupe, mise de côté, ou en
+[zone d'attente](#écrans) le temps de changer de groupe.
 
 - **Groupe de départ** : chaque lot en a un, avec les photos qui ne sont dans aucun autre. Il porte le nom du lot en
   attendant, suit l'ordre choisi à l'étape Trier et disparaît une fois vide. Les photos qui arrivent ensuite s'y
@@ -336,7 +346,7 @@ celle qu'une photo avait gardée de l'ancien (les tags gardés passent sur la ph
 
 **Verrou de la retouche** (homelab#490), vérifié par le serveur (`409`) : dès que la retouche d'un groupe a commencé, son EXIF et
 son cadre sont figés, et il ne se supprime plus. Ses photos ne partent pas, et d'autres n'y entrent pas, tant qu'elles ne
-sont pas toutes validées ; ensuite, il n'échange des photos qu'avec d'autres groupes validés. Mettre une photo de côté
+sont pas toutes validées ; ensuite, il n'échange des photos qu'avec d'autres groupes validés, ou la zone d'attente. Mettre une photo de côté
 reste possible.
 
 ## Photos du téléphone
@@ -455,6 +465,7 @@ enchaîner sans attendre le développement d'un RAW (une à deux secondes).
       "photos": ["2026-11 - Pixel/20261128_140512", "2026-11 - Pixel/20261128_140530"]
     }
   ],
+  "waiting": [],
   "lots": {
     "2026-11 - Pixel": ["20261128_140530", "20261128_140512", "20261128_140601"]
   },
@@ -476,8 +487,13 @@ enchaîner sans attendre le développement d'un RAW (une à deux secondes).
 | `photos` | Dans l'ordre d'export |
 
 Règles vérifiées à chaque lecture et écriture : une photo appartient à un groupe au plus, deux groupes nommés et datés ne
-visent pas le même dossier (sans tenir compte de la casse), identifiants uniques. Si le conflit vient d'une date
+visent pas le même dossier (sans tenir compte de la casse, ni des groupes vides), identifiants uniques. Si le conflit vient d'une date
 héritée, il est signalé à l'export.
+
+`waiting` est la zone d'attente (homelab#491) : pour chaque photo, sa clé (`photo`) et une copie du groupe quitté, sans ses
+photos (`source`), d'où viennent ses valeurs tant qu'on ne l'a pas reposée. Son JSON ne change qu'à ce moment-là. Une photo qui n'est
+plus validée (JSON modifié à la main) retourne au groupe de départ de son lot. Une version de
+Galadriel antérieure à ce champ ne sait pas lire ce `plan.json`.
 
 `lots` garde l'ordre des photos de chaque lot (noms de base), que suit l'étape Retoucher. Régler l'ordre d'un groupe y
 échange les places de ses photos, sans déplacer les autres. Les photos qui n'y figurent pas

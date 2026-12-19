@@ -18,7 +18,7 @@ Back **FastAPI** (`backend/`), front **React + Vite + TypeScript** (`frontend/`)
 - **Atelier d'import = fichiers, pas de tables** (`app/atelier/`, `InstancePaths.atelier`) : un JSON à côté de chaque photo,
   `plan.json` pour les groupes ; un JSON illisible est signalé, jamais écrasé ; écriture atomique. La base reste un index
   reconstructible de la bibliothèque. Groupe = `<YYYY>/<YYYY-MM-DD - Label>` (`xx` si mois / jour inconnu ; nom et année obligatoires
-  à l'export seulement). **Toute photo est dans un groupe ou mise de côté** (homelab#485) : lire le plan avec
+  à l'export seulement). **Toute photo est dans un groupe, mise de côté ou en attente** (`Plan.waiting`, homelab#485, #491 ; `Plan.source_of` : son groupe, ou celui qu'elle a quitté) : lire le plan avec
   `Atelier.settled_plan()`, le modifier avec `arrange()` ; date, lieu, tags et EXIF d'une photo passent par `atelier/values.py`.
   Retouche commencée (homelab#490) : EXIF et cadre figés, et les photos ne s'échangent qu'entre groupes entièrement validés ; toute route qui
   déplace des photos ou modifie un groupe passe par `check_move()` / `check_open()` (`atelier/api.py`, `409`).

@@ -3,7 +3,7 @@ import { fmt, photos as nPhotos } from "../library/api";
 import { href } from "../router";
 import { atelier, formatGroupDate, optionsText, type AtelierPhoto, type Group, type LotDetail } from "./api";
 import "./atelier.css";
-import { rememberLot, TileImage } from "./Mosaic";
+import { rememberLot, TileImage, WaitingNote } from "./Mosaic";
 import { OptionsDialog } from "./OptionsDialog";
 import { Steps } from "./Steps";
 import { checkAllText, Verify } from "./Verify";
@@ -59,6 +59,7 @@ export function Retouch({ id, group, n }: { id: string; group?: string; n?: numb
   if (!data) return <><Steps current="edit" lotId={id} />{error && <main className="page"><p className="error">{error}</p></main>}</>;
 
   const byId = new Map(data.photos.map((p) => [p.id, p]));
+  const waiting = data.photos.filter((p) => p.waiting).length;
   const left = data.groups.filter((g) => g.unchecked > 0).length;
   return (
     <>
@@ -77,7 +78,8 @@ export function Retouch({ id, group, n }: { id: string; group?: string; n?: numb
         </header>
         {error && <p className="error">{error}</p>}
         {group && !target && <p className="error">Ce groupe n'existe plus ou n'a aucune photo dans ce lot.</p>}
-        {data.groups.length === 0 && (
+        {waiting > 0 && <p className="at-meta"><WaitingNote n={waiting} /></p>}
+        {data.groups.length === 0 && !waiting && (
           <div className="notice">
             Aucune photo à retoucher dans ce lot. <a href={href({ name: "atelier-lot", id })}>Trier le lot</a>
           </div>

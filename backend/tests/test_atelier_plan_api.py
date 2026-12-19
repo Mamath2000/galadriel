@@ -49,8 +49,17 @@ def test_create_invalid(client, photos, body, status):
 
 
 def test_same_folder_conflict(client, photos):
-    new_group(client)
-    r = client.post("/api/atelier/groups", json={"date": "1987-12-24", "label": "noël"})
+    first = new_group(client)
+    empty = new_group(client, label="noël")  # vide, aucun des deux ne gêne l'autre
+    ids = [photos["b1"]]
+    add = f"/api/atelier/groups/{first['id']}/photos"
+    assert client.post(add, json={"ids": ids}).status_code == 200
+    body = {"date": "1987-12-24", "label": "noël", "photos": [photos["a3"]]}
+    r = client.post("/api/atelier/groups", json=body)
+    assert r.status_code == 409 and "s'appelle déjà" in r.json()["detail"]
+    assert client.post(f"/api/atelier/groups/{empty['id']}/photos", json={"ids": [photos["a3"]]}).status_code == 409
+    other = new_group(client, label="Réveillon", photos=[photos["a3"]])
+    r = client.patch(f"/api/atelier/groups/{other['id']}", json={"label": "noël"})
     assert r.status_code == 409 and "même dossier" in r.json()["detail"]
 
 

@@ -55,7 +55,7 @@ def exif_of(data: PhotoFile, group: Group | None) -> Exif | None:
 
 
 def exif_mode(plan: Plan, entry: PhotoEntry) -> Exif | None:
-    return exif_of(entry.data, plan.group_of(entry.key))
+    return exif_of(entry.data, plan.source_of(entry.key))
 
 
 def group_dates(groups: Iterable[Group], index: dict[str, PhotoEntry], shots: Shots) -> dict[str, GroupDate]:
@@ -143,7 +143,11 @@ def without_group_values(data: PhotoFile, group: Group | None, exif: Exif | None
 def moved(data: PhotoFile, source: Group | None, target: Group | None, *, keep: bool = True) -> PhotoFile:
     """Photo qui quitte `source` pour `target` (None : mise de côté, ou retour au groupe de départ). Son option EXIF la
     suit toujours ; `keep` : elle garde aussi les valeurs saisies de l'ancien groupe, et l'EXIF que le nouveau
-    remplacerait (`resolve`) ; sinon elle prend celles du nouveau."""
+    remplacerait (`resolve`) ; sinon elle prend celles du nouveau. De retour dans le groupe quitté (zone d'attente,
+    homelab#491) : elle est comme avant de le quitter."""
+    if keep and source and target and source.id == target.id:
+        mode = exif_of(data, source)
+        return data if exif_of(data, target) == mode else data.model_copy(update={"exif": mode})
     old = data.inherited if keep else None
     if keep and source and (source.date or source.place or source.tags):
         options = source.options or RetouchOptions()

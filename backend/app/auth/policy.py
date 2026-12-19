@@ -176,6 +176,7 @@ _add(
     "/api/atelier/lots/{lid}/sort-by-date",
     "/api/atelier/photos/discard",
     "/api/atelier/photos/{uid}/detect",
+    "/api/atelier/waiting",
 )
 _add("operator", "PATCH", "/api/atelier/groups/{gid}", "/api/atelier/photos/{uid}")
 _add("operator", "DELETE", "/api/atelier/groups/{gid}")
