@@ -3,6 +3,7 @@ import { formatDate, type PhotoFilter, type PhotoPage } from "./api";
 import { useInfinite, usePager } from "./pager";
 import { useSource } from "./source";
 import { Tile } from "./Tile";
+import { VirtualGrid } from "./VirtualGrid";
 import { useViewer } from "./viewer";
 
 /** Grille de photos à défilement continu (pages de l'API par curseur) : liste filtrée ou résultats de recherche. */
@@ -40,9 +41,12 @@ export function PhotoGrid({
   if (!pager.items.length) return <div className="notice">{empty}</div>;
   return (
     <>
-      <div className="grid" style={tile ? ({ "--tile": `${tile}px` } as React.CSSProperties) : undefined}>
-        {pager.items.map((p) => (
-          <Tile key={p.uid} uid={p.uid} label={`Ouvrir la photo, ${formatDate(p)}`} onOpen={() => viewer.open(p.uid, { items: pager.items, more: pager.loadMore })}>
+      <VirtualGrid
+        items={pager.items}
+        getKey={(p) => p.uid}
+        style={tile ? ({ "--tile": `${tile}px` } as React.CSSProperties) : undefined}
+        render={(p) => (
+          <Tile uid={p.uid} label={`Ouvrir la photo, ${formatDate(p)}`} onOpen={() => viewer.open(p.uid, { items: pager.items, more: pager.loadMore })}>
             {share ? (
               <span className="cap">
                 <strong>{formatDate(p)}</strong>
@@ -52,8 +56,8 @@ export function PhotoGrid({
               <span className="date">{formatDate(p)}</span>
             )}
           </Tile>
-        ))}
-      </div>
+        )}
+      />
       <div ref={sentinel} className="sentinel" />
     </>
   );
