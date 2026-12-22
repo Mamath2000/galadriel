@@ -3,7 +3,8 @@
     python galwin/poc/selftest.py [--workdir DOSSIER] [--keep]
 
 Chaque vérification dit OK, ATTENTION (comportement différent de Linux, à connaître), ECHEC ou IGNORE (outil absent).
-Le résultat complet est écrit dans `selftest-report.json` : c'est ce fichier qu'il faut renvoyer.
+Le résultat est écrit dans `selftest-report.json` et le journal du serveur dans `selftest-server.log` : ce sont ces
+deux fichiers qu'il faut renvoyer.
 Ne touche à rien hors du dossier de travail (un dossier temporaire par défaut).
 """
 
@@ -292,45 +293,46 @@ def main() -> int:
 
     @check("serveur + interface")
     def _():
+        import socket
+
         port = free_port(18900)
         senv = dict(env, GALADRIEL_COOKIE_SECURE="false")
         if static_dir():
             senv["GALADRIEL_STATIC"] = str(static_dir())
-        p = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "uvicorn",
-                "app.main:create_app",
-                "--factory",
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(port),
-                "--log-level",
-                "warning",
-            ],
-            env=senv,
-            cwd=BACKEND,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
+        logfile = work / "server.log"  # fichier et non tube : rien ne bloque si le serveur écrit beaucoup
+        cmd = [sys.executable, "-m", "uvicorn", "app.main:create_app", "--factory", "--host", "127.0.0.1"]
+        with logfile.open("wb") as lf:
+            p = subprocess.Popen(
+                cmd + ["--port", str(port), "--log-level", "info"],
+                env=senv,
+                cwd=BACKEND,
+                stdout=lf,
+                stderr=subprocess.STDOUT,
+            )
+        t = time.time()
+
+        def tail() -> str:
+            lines = logfile.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-12:]
+            with socket.socket() as s_:
+                s_.settimeout(2)
+                listening = s_.connect_ex(("127.0.0.1", port)) == 0
+            return (
+                f"processus {'vivant' if p.poll() is None else 'arrêté (code ' + str(p.returncode) + ')'}, port {port} {'ouvert' if listening else 'FERMÉ'} ; journal : "
+                + " | ".join(lines)
+            )
+
         try:
-            t = time.time()
             health = None
-            while time.time() - t < 40:
+            while time.time() - t < 120:
                 if p.poll() is not None:
-                    raise RuntimeError("le serveur s'est arrêté : " + (p.stdout.read() or "")[-400:])
+                    raise RuntimeError("le serveur s'est arrêté : " + tail())
                 try:
-                    health = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=2))
+                    health = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=5))
                     break
                 except OSError:
-                    time.sleep(0.5)
+                    time.sleep(1)
             if not health:
-                raise RuntimeError("pas de réponse sur /api/health en 40 s")
+                raise RuntimeError("pas de réponse sur /api/health en 120 s : " + tail())
             page = "interface non servie (frontend/dist absent)"
             if static_dir():
                 body = (
@@ -346,6 +348,8 @@ def main() -> int:
                 p.wait(10)
             except subprocess.TimeoutExpired:
                 p.kill()
+            keep = Path("selftest-server.log")
+            keep.write_bytes(logfile.read_bytes())  # le journal du serveur reste à côté du rapport
 
     @check("Syncthing")
     def _():
