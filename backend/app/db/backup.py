@@ -92,12 +92,12 @@ def export_file(db: Database, path: Path) -> Path:
     with db.session() as s:
         data = export_data(s)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n")
+    path.write_text(json.dumps(data, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
     return path
 
 
 def import_file(db: Database, path: Path) -> dict[str, int]:
-    data = json.loads(path.read_text())
+    data = json.loads(path.read_text(encoding="utf-8"))
     with db.session() as s:
         return import_data(s, data)
 

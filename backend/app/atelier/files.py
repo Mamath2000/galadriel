@@ -35,6 +35,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
+from .. import fsutil
 from ..images import DETECT_MODES, RAW_EV_MAX, RAW_EXTS, RAW_WB, is_supported
 from .groups import CropRatio, Exif, Geo, PartialDate, PhotoTag, Plan, Waiting, check_photo_key
 
@@ -269,7 +270,7 @@ def write_json_atomic(path: Path, obj: object) -> None:
             f.flush()
             os.fsync(f.fileno())
         os.chmod(tmp, mode)
-        os.replace(tmp, path)
+        fsutil.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise

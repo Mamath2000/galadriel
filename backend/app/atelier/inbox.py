@@ -38,6 +38,7 @@ from pathlib import Path
 import tifffile
 from PIL import Image
 
+from .. import fsutil
 from ..images import RAW_EXTS, is_supported
 from .files import Atelier
 from .groups import check_photo_key
@@ -451,7 +452,7 @@ def _move(src: Path, dest: Path) -> None:
         if e.errno not in (errno.EXDEV, errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EMLINK):
             raise
         _copy(src, dest)
-    src.unlink()
+    fsutil.unlink(src)
 
 
 def _copy(src: Path, dest: Path) -> None:

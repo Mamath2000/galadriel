@@ -111,12 +111,13 @@ def _apply_orientation(img: Image.Image, orientation: int) -> Image.Image:
 
 def embedded_preview(path: Path) -> Image.Image | None:
     """Aperçu JPEG intégré (SubIFD), à défaut de pouvoir développer le RAW."""
-    import subprocess
+
+    from .library.exiftool import run_once
 
     try:
-        out = subprocess.run(["exiftool", "-b", "-PreviewImage", str(path)], capture_output=True, check=True).stdout
+        out = run_once(["-b", "-PreviewImage", str(path)])
         if not out:
-            out = subprocess.run(["exiftool", "-b", "-JpgFromRaw", str(path)], capture_output=True, check=True).stdout
+            out = run_once(["-b", "-JpgFromRaw", str(path)])
         if not out:
             return None
         from PIL import ImageOps

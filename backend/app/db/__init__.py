@@ -7,7 +7,7 @@ SQLite par défaut ; le code n'utilise aucune fonction propre à SQLite et reste
 
 from __future__ import annotations
 
-import fcntl
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -55,6 +55,37 @@ def alembic_config(engine: Engine, schema: str = "instance") -> Config:
     return cfg
 
 
+@contextmanager
+def _exclusive(f) -> Iterator[None]:
+    """Verrou exclusif sur un fichier ouvert, bloquant jusqu'à l'obtention ; relâché à la sortie.
+
+    `fcntl.flock` sous Linux et macOS, `msvcrt.locking` sous Windows (GalWin, homelab#505) : même effet, un seul
+    processus à la fois dans la section."""
+    if sys.platform == "win32":
+        import msvcrt
+
+        f.seek(0)
+        while True:  # LK_LOCK abandonne après 10 s : on réessaie jusqu'à l'obtention
+            try:
+                msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+                break
+            except OSError:
+                continue
+        try:
+            yield
+        finally:
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+    else:
+        import fcntl
+
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
 def sqlite_url(path: Path) -> str:
     return f"sqlite:///{path}"
 
@@ -76,8 +107,7 @@ class Database:
         (Galadriel, console, commande) peuvent ouvrir en même temps."""
         if lock is not None:
             lock.parent.mkdir(parents=True, exist_ok=True)
-            with lock.open("a") as f:
-                fcntl.flock(f, fcntl.LOCK_EX)
+            with lock.open("a") as f, _exclusive(f):
                 return self.upgrade(revision)
         try:
             command.upgrade(self.alembic, revision)

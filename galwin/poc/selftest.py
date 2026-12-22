@@ -25,7 +25,18 @@ import urllib.request
 import uuid
 from pathlib import Path
 
-from common import BACKEND, IS_WIN, env_with_tools, find_exiftool, find_syncthing, free_port, static_dir
+from common import (
+    BACKEND,
+    IS_WIN,
+    POPEN_GROUP,
+    env_with_tools,
+    find_exiftool,
+    find_syncthing,
+    free_port,
+    static_dir,
+    stop,
+    utf8_console,
+)
 
 REPORT: list[dict] = []
 
@@ -84,6 +95,7 @@ def main() -> int:
     ap.add_argument("--workdir", type=Path)
     ap.add_argument("--keep", action="store_true", help="garde le dossier de travail")
     a = ap.parse_args()
+    utf8_console()
     work = Path(a.workdir or tempfile.mkdtemp(prefix="galwin-selftest-"))
     work.mkdir(parents=True, exist_ok=True)
     data = work / "data"
@@ -162,6 +174,40 @@ def main() -> int:
         if r.returncode:
             raise RuntimeError(r.stderr.strip())
         return f"{r.stdout.strip()} ({ex})"
+
+    @check("exiftool unicode")
+    def _():
+        ex = find_exiftool()
+        if not ex:
+            raise Skip("exiftool absent")
+        from PIL import Image
+
+        sys.path.insert(0, str(BACKEND))
+        from app.library.exiftool import ExifTool
+
+        # Same path as a real export: the file name and the written values go through exiftool's stdin as UTF-8.
+        d = work / "unicode"
+        d.mkdir(exist_ok=True)
+        f = d / "Noël été 日本語 #1.jpg"
+        Image.new("RGB", (32, 24), "gray").save(f, "JPEG")
+        desc, kw = "Fête à Noël, 日本語 – été", "Évian"
+        with ExifTool(ex) as et:
+            et.run(
+                [
+                    "-overwrite_original",
+                    "-EXIF:DateTimeOriginal=1985:12:25 10:00:00",
+                    f"-XMP:Description={desc}",
+                    f"-IPTC:Keywords={kw}",
+                    str(f),
+                ]
+            )
+            meta = et.read([f])[0]
+        got = (meta.get("XMP:Description"), meta.get("IPTC:Keywords"))
+        if not meta or got != (desc, kw):
+            raise RuntimeError(
+                f"relecture différente : {got!r} (attendu {(desc, kw)!r}) ; source {meta.get('SourceFile')!r}"
+            )
+        return "nom et valeurs accentués / CJK relus à l'identique"
 
     fs = work / "fs"
     fs.mkdir(exist_ok=True)
@@ -308,6 +354,7 @@ def main() -> int:
                 cwd=BACKEND,
                 stdout=lf,
                 stderr=subprocess.STDOUT,
+                creationflags=POPEN_GROUP,
             )
         t = time.time()
 
@@ -316,9 +363,9 @@ def main() -> int:
             with socket.socket() as s_:
                 s_.settimeout(2)
                 listening = s_.connect_ex(("127.0.0.1", port)) == 0
-            return (
-                f"processus {'vivant' if p.poll() is None else 'arrêté (code ' + str(p.returncode) + ')'}, port {port} {'ouvert' if listening else 'FERMÉ'} ; journal : "
-                + " | ".join(lines)
+            state = "vivant" if p.poll() is None else f"arrêté (code {p.returncode})"
+            return f"processus {state}, port {port} {'ouvert' if listening else 'FERMÉ'} ; journal : " + " | ".join(
+                lines
             )
 
         try:
@@ -343,11 +390,7 @@ def main() -> int:
                 )
             return f"/api/health {health} ; {page} ; démarrage {time.time() - t:.1f} s"
         finally:
-            p.terminate()
-            try:
-                p.wait(10)
-            except subprocess.TimeoutExpired:
-                p.kill()
+            stop(p)
             keep = Path("selftest-server.log")
             keep.write_bytes(logfile.read_bytes())  # le journal du serveur reste à côté du rapport
 
@@ -365,6 +408,7 @@ def main() -> int:
             env=senv,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
+            creationflags=POPEN_GROUP,
         )
         try:
             t = time.time()
@@ -383,11 +427,7 @@ def main() -> int:
                     time.sleep(0.5)
             raise RuntimeError("l'API de Syncthing ne répond pas en 60 s")
         finally:
-            p.terminate()
-            try:
-                p.wait(15)
-            except subprocess.TimeoutExpired:
-                p.kill()
+            stop(p)
 
     bad = [r for r in REPORT if r["status"] == "ECHEC"]
     warn = [r for r in REPORT if r["status"] == "ATTENTION"]

@@ -20,7 +20,7 @@ import logging
 import os
 import threading
 from collections.abc import Callable
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import select
@@ -124,7 +124,7 @@ class InboxNotifier:
     def _notify(self, instance_id: str, photos: int, lots: int, newest: float, local: datetime) -> int:
         ref = f"inbox:{int(newest)}"
         # les dates de la table `mail` sont en UTC sans fuseau
-        utc = local.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
+        utc = local.astimezone(UTC).replace(tzinfo=None)
         since = utc - MIN_GAP
         count = 0
         with self.core.session() as s:

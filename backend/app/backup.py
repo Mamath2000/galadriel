@@ -31,6 +31,7 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from . import fsutil
 from .db import Database, sqlite_url
 from .db import backup as db_backup
 from .instance import InstancePaths, inbox_root
@@ -68,13 +69,13 @@ def now() -> datetime:
 def _write_json(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2))
-    os.replace(tmp, path)
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    fsutil.replace(tmp, path)
 
 
 def _read_json(path: Path) -> dict | None:
     try:
-        return json.loads(path.read_text())
+        return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
 
@@ -183,7 +184,7 @@ def _sqlite_copy(source: Path, target: Path) -> None:
             dst.close()
     finally:
         src.close()
-    os.replace(tmp, target)
+    fsutil.replace(tmp, target)
 
 
 def prepare(paths: InstancePaths, *, wait: float = 1800.0, hours: float = FREEZE_HOURS, idle: bool = False) -> dict:

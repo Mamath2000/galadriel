@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import os
 import shutil
+import signal
 import socket
+import subprocess
 import sys
 from pathlib import Path
 
@@ -23,6 +25,30 @@ ROOT = find_root()
 BACKEND = ROOT / "backend"
 TOOLS = ROOT / "tools"
 IS_WIN = sys.platform == "win32"
+# Own process group on Windows, so that `stop` can send Ctrl+Break to the child alone.
+POPEN_GROUP = subprocess.CREATE_NEW_PROCESS_GROUP if IS_WIN else 0
+
+
+def utf8_console() -> None:
+    """Never die on an accent: replace what the console cannot encode (cp1252, cp850 when output is redirected)."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except (AttributeError, ValueError):
+            pass
+
+
+def stop(proc: subprocess.Popen | None, timeout: float = 15) -> None:
+    """Stop a child politely (Ctrl+Break on Windows, SIGTERM elsewhere: uvicorn and Syncthing then shut down
+    cleanly), then kill it if it is still there after `timeout` seconds. The child needs `creationflags=POPEN_GROUP`."""
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        proc.send_signal(signal.CTRL_BREAK_EVENT if IS_WIN else signal.SIGTERM)
+        proc.wait(timeout)
+    except (subprocess.TimeoutExpired, OSError):
+        proc.kill()
+        proc.wait(10)
 
 
 def static_dir() -> Path | None:

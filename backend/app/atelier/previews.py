@@ -16,6 +16,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+from .. import fsutil
 from ..images import RAW_EXTS, load_image_ex
 
 THUMB = 320
@@ -51,7 +52,7 @@ def _save(img: Image.Image, out: Path, fmt: str, **opts) -> None:
     os.close(fd)
     try:
         img.save(tmp, fmt, **opts)
-        os.replace(tmp, out)
+        fsutil.replace(tmp, out)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
@@ -106,8 +107,8 @@ class Previews:
             img, source = _open(src, PREVIEW, fast_raw=False, raw=raw)
             img.thumbnail((PREVIEW, PREVIEW), Image.Resampling.LANCZOS)
             _save(img, out, "JPEG", quality=88)
-            meta.write_text(source)
-        return out, meta.read_text()
+            meta.write_text(source, encoding="utf-8")
+        return out, meta.read_text(encoding="utf-8")
 
     def drop(self, uid: str) -> None:
         """Supprime les vignettes et aperçus d'une photo (archivée)."""

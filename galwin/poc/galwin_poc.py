@@ -1,6 +1,7 @@
 """Lanceur du POC GalWin (homelab#505) : le backend Galadriel et son interface dans une fenêtre, sur ce PC.
 
-    python galwin/poc/galwin_poc.py [--data DOSSIER] [--owner NOM] [--port N] [--syncthing] [--browser]
+    python galwin/poc/galwin_poc.py [--data DOSSIER] [--owner NOM] [--port N] [--library DOSSIER]
+                                    [--syncthing] [--browser]
 
 Au premier lancement, crée une instance « galwin » et son propriétaire : le mot de passe temporaire s'affiche
 une seule fois dans cette console. Ensuite démarre le serveur sur 127.0.0.1, et ouvre une fenêtre (WebView2 via
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import signal
 import subprocess
@@ -23,7 +25,19 @@ import uuid
 import webbrowser
 from pathlib import Path
 
-from common import BACKEND, default_data, env_with_tools, find_exiftool, find_syncthing, free_port, static_dir
+from common import (
+    BACKEND,
+    IS_WIN,
+    POPEN_GROUP,
+    default_data,
+    env_with_tools,
+    find_exiftool,
+    find_syncthing,
+    free_port,
+    static_dir,
+    stop,
+    utf8_console,
+)
 
 INSTANCE = "galwin"
 
@@ -53,6 +67,32 @@ def ensure_instance(env: dict, owner: str) -> None:
     print(r.stdout)  # la bannière porte le mot de passe temporaire, affiché une seule fois
 
 
+def link_library(data: Path, target: Path) -> None:
+    """Make `instances/<id>/library` point at `target` (an existing folder, ideally on a local NTFS disk).
+
+    The instance layout is fixed (`InstancePaths.under`), so the library is redirected with a directory junction
+    (`mklink /J`, no admin rights needed) or a symlink elsewhere. Done once, while the library is still empty.
+    Keep `target` on the same volume as the data folder if you can: imports use hard links, which cannot cross
+    volumes (the code falls back to copy + delete, slower)."""
+    target = target.resolve()
+    target.mkdir(parents=True, exist_ok=True)
+    lib = data / "instances" / INSTANCE / "library"
+    if lib.resolve() == target:
+        return
+    if lib.is_symlink() or (lib.is_dir() and not any(lib.iterdir())):
+        os.rmdir(lib)  # removes an empty folder or a junction; a symlink to a folder too on Windows
+    else:
+        raise SystemExit(f"{lib} contient déjà des fichiers : déplacez-les vers {target} puis relancez.")
+    lib.parent.mkdir(parents=True, exist_ok=True)
+    if IS_WIN:
+        r = subprocess.run(["cmd", "/c", "mklink", "/J", str(lib), str(target)], capture_output=True, text=True)
+        if r.returncode:
+            raise SystemExit("mklink /J a échoué : " + (r.stdout + r.stderr).strip())
+    else:
+        lib.symlink_to(target, target_is_directory=True)
+    print(f"Bibliothèque : {target}")
+
+
 def start_syncthing(data: Path) -> subprocess.Popen | None:
     st = find_syncthing()
     if not st:
@@ -70,6 +110,7 @@ def start_syncthing(data: Path) -> subprocess.Popen | None:
         env=env,
         stdout=(home / "syncthing.log").open("ab"),
         stderr=subprocess.STDOUT,
+        creationflags=POPEN_GROUP,
     )
     for _ in range(60):
         try:
@@ -89,9 +130,11 @@ def main() -> int:
     ap.add_argument(
         "--port", type=int, default=0, help="port local du serveur (défaut : un port libre à partir de 18765)"
     )
+    ap.add_argument("--library", type=Path, help="dossier existant de la bibliothèque (défaut : sous --data)")
     ap.add_argument("--syncthing", action="store_true", help="démarre aussi Syncthing (tools/syncthing)")
     ap.add_argument("--browser", action="store_true", help="navigateur par défaut au lieu de la fenêtre WebView2")
     a = ap.parse_args()
+    utf8_console()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # `finally` arrête alors serveur et Syncthing
     data = a.data.resolve()
     data.mkdir(parents=True, exist_ok=True)
@@ -103,6 +146,8 @@ def main() -> int:
     )
     print(f"Données : {data}\nexiftool : {find_exiftool() or 'ABSENT (python galwin/poc/fetch_tools.py)'}\n")
     ensure_instance(env, a.owner)
+    if a.library:
+        link_library(data, a.library)
 
     port = a.port or free_port(18765)
     log = (data.parent / "galwin.log").open("ab")
@@ -124,6 +169,7 @@ def main() -> int:
         env=env,
         stdout=log,
         stderr=subprocess.STDOUT,
+        creationflags=POPEN_GROUP,
     )
     st = start_syncthing(data) if a.syncthing else None
     url = f"http://127.0.0.1:{port}/"
@@ -156,11 +202,7 @@ def main() -> int:
     finally:
         for p in (st, server):
             if p and p.poll() is None:
-                p.terminate()
-                try:
-                    p.wait(10)
-                except subprocess.TimeoutExpired:
-                    p.kill()
+                stop(p)
     return 0
 
 

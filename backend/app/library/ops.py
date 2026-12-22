@@ -40,6 +40,7 @@ from pathlib import Path, PurePosixPath
 from sqlalchemy import delete, exists, or_, select
 from sqlalchemy.orm import Session, aliased
 
+from .. import fsutil
 from ..db import Database
 from ..db.models import AlbumTag, Favorite, Folder, LibraryOp, LibraryOpItem, OpStatus, Photo, PhotoTag, Tag
 from ..images import IMAGE_EXTS, RAW_EXTS
@@ -527,15 +528,15 @@ def _move_file(src: Path, dst: Path) -> None:
     except OSError:
         if os.path.lexists(dst):
             raise FileExistsError(dst) from None
-        os.rename(src, dst)
+        fsutil.rename(src, dst)
         return
-    os.unlink(src)
+    fsutil.unlink(src)
 
 
 def _move_dir(src: Path, dst: Path) -> None:
     if os.path.lexists(dst):
         raise FileExistsError(dst)
-    os.rename(src, dst)
+    fsutil.rename(src, dst)
 
 
 class Executor:
@@ -875,7 +876,7 @@ class LibraryOps:
                 src, dst = thumbs.thumb_path(self.thumbs, old, size), thumbs.thumb_path(self.thumbs, new, size)
                 if src.is_file():
                     dst.parent.mkdir(parents=True, exist_ok=True)
-                    os.replace(src, dst)
+                    fsutil.replace(src, dst)
             (self.previews / old[:2] / f"{old}.jpg").unlink(missing_ok=True)
 
     def _restore(self, deleted: dict) -> None:
@@ -982,7 +983,7 @@ class LibraryOps:
                             ["-overwrite_original", "-n", "-charset", "filename=utf8", f"-json={tmp.name}", str(path)]
                         )
                     finally:
-                        os.unlink(tmp.name)
+                        fsutil.unlink(tmp.name, missing_ok=True)
                 if _read_tags(et, [path], tags).get(str(path), {}) != values:
                     errors.append(f"{rel} : valeurs non rétablies")
                 items.append(("meta", rel, None))

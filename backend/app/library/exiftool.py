@@ -31,6 +31,20 @@ TAGS = [
 _READY = b"{ready}"
 
 
+def run_once(args: list[str], *, timeout: float | None = None) -> bytes:
+    """One-shot exiftool call, returns its standard output.
+
+    The arguments go through stdin (`-@ -`) as UTF-8 and not on the command line: on Windows exiftool decodes the
+    command line with the ANSI code page, which mangles a file name outside it (Japanese, emoji...)."""
+    return subprocess.run(
+        ["exiftool", "-charset", "filename=utf8", "-@", "-"],
+        input="\n".join(args).encode("utf-8"),
+        capture_output=True,
+        check=True,
+        timeout=timeout,
+    ).stdout
+
+
 class ExifToolError(RuntimeError):
     pass
 
@@ -70,6 +84,8 @@ class ExifTool:
         if any("\n" in a for a in args):
             raise ValueError("argument exiftool sur plusieurs lignes")
         with self._lock:
+            # File names are UTF-8 on the wire; exiftool assumes the system code page on Windows without this.
+            args = ["-charset", "filename=utf8", *args]
             self._proc.stdin.write(("\n".join(args) + "\n-execute\n").encode())
             self._proc.stdin.flush()
             out = bytearray()

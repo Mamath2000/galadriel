@@ -10,7 +10,6 @@ from __future__ import annotations
 import base64
 import os
 import shutil
-import subprocess
 import threading
 from collections.abc import Callable
 from datetime import date, datetime
@@ -24,12 +23,13 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Select, and_, exists, func, or_, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
+from .. import fsutil
 from ..audit import record
 from ..db import Database, queries
 from ..db.models import Album, AlbumMatch, DatePrecision, Favorite, Folder, Photo, PhotoTag, Tag, TagCategory
 from ..images import load_image, orientation_for
 from . import search, thumbs, writer
-from .exiftool import ExifTool
+from .exiftool import ExifTool, run_once
 from .job import ScanJob
 from .scope import Scope, request_scope
 
@@ -151,13 +151,8 @@ def strip_gps(src: Path, out: Path) -> None:
     tmp = out.with_name(f"{out.stem}.tmp{out.suffix}")
     shutil.copyfile(src, tmp)
     try:
-        subprocess.run(
-            ["exiftool", "-q", "-overwrite_original", "-GPS:all=", "-XMP-exif:GPS*=", str(tmp)],
-            check=True,
-            capture_output=True,
-            timeout=60,
-        )
-        os.replace(tmp, out)
+        run_once(["-q", "-overwrite_original", "-GPS:all=", "-XMP-exif:GPS*=", str(tmp)], timeout=60)
+        fsutil.replace(tmp, out)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
@@ -971,7 +966,7 @@ def create_router(
                 out.parent.mkdir(parents=True, exist_ok=True)
                 tmp = out.with_suffix(".tmp")
                 img.save(tmp, "JPEG", quality=90)
-                os.replace(tmp, out)
+                fsutil.replace(tmp, out)
         return out, "image/jpeg"
 
     @r.get("/photos/{uid}/image")

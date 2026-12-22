@@ -35,6 +35,7 @@ from pathlib import Path, PurePosixPath
 from PIL import Image, ImageOps
 from sqlalchemy import select
 
+from .. import fsutil
 from ..db import Database
 from ..db.models import Photo
 from ..images import is_supported, load_image_ex, orientation_for, rotate_image, warp_quad
@@ -240,9 +241,9 @@ def place_file(tmp: Path, dest: Path) -> None:
     except OSError:  # système de fichiers sans liens durs
         if dest.exists():
             raise FileExistsError(dest) from None
-        os.rename(tmp, dest)
+        fsutil.rename(tmp, dest)
         return
-    tmp.unlink()
+    fsutil.unlink(tmp)
 
 
 def write_photo(item: Item, dest: Path, et: ExifTool) -> dict:

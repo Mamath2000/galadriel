@@ -5,11 +5,11 @@ WebP plutôt que JPEG : deux fois plus léger à qualité égale sur des scans (
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 
 from PIL import Image, ImageOps
 
+from .. import fsutil
 from ..images import RAW_EXTS, load_image
 
 # Grille (Explorer, chronologie) et visionneuse sur petit écran ; l'image complète est servie à part.
@@ -43,7 +43,7 @@ def make_thumbs(src: Path, root: Path, uid: str) -> None:
         out.parent.mkdir(parents=True, exist_ok=True)
         tmp = out.with_suffix(".tmp")
         img.save(tmp, "WEBP", quality=QUALITY, method=4)
-        os.replace(tmp, out)
+        fsutil.replace(tmp, out)
 
 
 def remove_thumbs(root: Path, uid: str) -> None:

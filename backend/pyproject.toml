@@ -19,6 +19,7 @@ dependencies = [
   "imagecodecs>=2024.1",  # décodage JPEG XL des DNG Samsung
   "sqlalchemy>=2.0.30",
   "alembic>=1.13",
+  "tzdata; sys_platform == 'win32'",  # Windows has no system IANA database (zoneinfo)
 ]
 
 [project.optional-dependencies]
