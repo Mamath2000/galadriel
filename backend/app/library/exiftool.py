@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import threading
 from pathlib import Path
@@ -110,6 +111,7 @@ class ExifTool:
         args = ["-json", "-G", "-n", "-charset", "filename=utf8", "-api", "largefilesupport=1", *TAGS]
         body = self.run(args + [str(p) for p in paths])
         rows = json.loads(body) if body else []
-        by_path = {r.get("SourceFile"): r for r in rows}
+        # exiftool may echo `C:/dir/f.jpg` for `C:\dir\f.jpg` on Windows: compare normalized paths.
+        by_path = {os.path.normcase(os.path.normpath(r.get("SourceFile", ""))): r for r in rows}
         # Fichier illisible : exiftool l'omet de la sortie ; on rend un dictionnaire vide à sa place.
-        return [by_path.get(str(p), {}) for p in paths]
+        return [by_path.get(os.path.normcase(os.path.normpath(str(p))), {}) for p in paths]

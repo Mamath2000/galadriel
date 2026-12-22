@@ -192,7 +192,7 @@ def main() -> int:
         Image.new("RGB", (32, 24), "gray").save(f, "JPEG")
         desc, kw = "Fête à Noël, 日本語 – été", "Évian"
         with ExifTool(ex) as et:
-            et.run(
+            out = et.run(
                 [
                     "-overwrite_original",
                     "-EXIF:DateTimeOriginal=1985:12:25 10:00:00",
@@ -202,10 +202,12 @@ def main() -> int:
                 ]
             )
             meta = et.read([f])[0]
+            raw = et.run(["-json", "-G", "-XMP:Description", "-IPTC:Keywords", str(f)])
         got = (meta.get("XMP:Description"), meta.get("IPTC:Keywords"))
         if not meta or got != (desc, kw):
             raise RuntimeError(
-                f"relecture différente : {got!r} (attendu {(desc, kw)!r}) ; source {meta.get('SourceFile')!r}"
+                f"écriture : {out[:200]!r} ; lecture brute : {raw[:300]!r} ; "
+                f"relecture : {got!r} (attendu {(desc, kw)!r})"
             )
         return "nom et valeurs accentués / CJK relus à l'identique"
 

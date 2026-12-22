@@ -75,7 +75,10 @@ def link_library(data: Path, target: Path) -> None:
     Keep `target` on the same volume as the data folder if you can: imports use hard links, which cannot cross
     volumes (the code falls back to copy + delete, slower)."""
     target = target.resolve()
-    target.mkdir(parents=True, exist_ok=True)
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise SystemExit(f"Dossier de bibliothèque inutilisable ({target}) : {e}") from None
     lib = data / "instances" / INSTANCE / "library"
     if lib.resolve() == target:
         return
