@@ -3,6 +3,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { formatDate, type PhotoDetail, type PhotoItem } from "./api";
 import { store } from "./folderParts";
 import { useSource } from "./source";
+import { hostFullscreen } from "./hostWindow";
 import "./slideshow.css";
 
 type Order = "name" | "date" | "list" | "random";
@@ -154,6 +155,7 @@ function address(uid: string | null, order: Order): string {
 }
 
 function requestFullscreen(): void {
+  if (hostFullscreen(true)) return;
   const element = document.documentElement;
   if (!document.fullscreenElement && typeof element.requestFullscreen === "function") {
     void element.requestFullscreen().catch(() => {});
@@ -161,6 +163,7 @@ function requestFullscreen(): void {
 }
 
 function exitFullscreen(): void {
+  if (hostFullscreen(false)) return;
   if (document.fullscreenElement && typeof document.exitFullscreen === "function") {
     void document.exitFullscreen().catch(() => {});
   }

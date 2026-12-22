@@ -204,7 +204,19 @@ def main() -> int:
                 raise ImportError
             import webview
 
-            webview.create_window("GalWin", url, width=1500, height=950)
+            class Bridge:
+                """Exposed to the page as `window.pywebview.api` (see frontend/src/library/hostWindow.ts)."""
+
+                def __init__(self) -> None:
+                    self.full = False
+
+                def set_fullscreen(self, on: bool) -> bool:
+                    if bool(on) != self.full:
+                        win.toggle_fullscreen()
+                        self.full = bool(on)
+                    return self.full
+
+            win = webview.create_window("GalWin", url, width=1500, height=950, js_api=Bridge())
             webview.start(storage_path=str(data.parent / "webview"), private_mode=False)  # le cookie de session survit
         except ImportError:
             print("Fenêtre non disponible (pywebview) : navigateur par défaut. Ctrl-C pour arrêter.")
