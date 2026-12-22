@@ -74,7 +74,8 @@ def link_library(data: Path, target: Path) -> None:
     (`mklink /J`, no admin rights needed) or a symlink elsewhere. Done once, while the library is still empty.
     Keep `target` on the same volume as the data folder if you can: imports use hard links, which cannot cross
     volumes (the code falls back to copy + delete, slower)."""
-    target = target.resolve()
+    # `"W:\Nos Photos\"` in PowerShell reaches us as `W:\Nos Photos"` (the backslash escapes the quote): clean it up.
+    target = Path(str(target).strip().strip('"').rstrip("\\")).resolve()
     try:
         target.mkdir(parents=True, exist_ok=True)
     except OSError as e:
@@ -88,9 +89,19 @@ def link_library(data: Path, target: Path) -> None:
         raise SystemExit(f"{lib} contient déjà des fichiers : déplacez-les vers {target} puis relancez.")
     lib.parent.mkdir(parents=True, exist_ok=True)
     if IS_WIN:
+        # A junction only reaches local volumes; a mapped network drive (W:) needs a symbolic link, which Windows
+        # allows without admin rights once Developer Mode is on (Settings > System > For developers).
         r = subprocess.run(["cmd", "/c", "mklink", "/J", str(lib), str(target)], capture_output=True, text=True)
         if r.returncode:
-            raise SystemExit("mklink /J a échoué : " + (r.stdout + r.stderr).strip())
+            try:
+                lib.symlink_to(target, target_is_directory=True)
+            except OSError as e:
+                lib.mkdir(exist_ok=True)  # leave the instance usable, with its empty library
+                raise SystemExit(
+                    f"Lien vers {target} impossible.\n  jonction : {(r.stdout + r.stderr).strip()}\n"
+                    f"  lien symbolique : {e}\n"
+                    "Active le mode développeur (Paramètres > Système > Espace développeurs) puis relance."
+                ) from None
     else:
         lib.symlink_to(target, target_is_directory=True)
     print(f"Bibliothèque : {target}")
